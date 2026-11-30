@@ -322,6 +322,14 @@
 .arcade-shell .match-commandbar .arcade-icon-button { min-width: 40px; width: 40px; height: 40px; }
 .arcade-shell .fullscreen-button, .arcade-shell .arena-exit-fullscreen { background: #37250f; color: #ffdf96; border-color: #a27131; }
 .arcade-shell .live-game { min-height: 0; border: 5px solid #a87433; border-radius: 15px; box-shadow: inset 0 0 0 2px #4c2b0b, 0 1px 0 #e4ad5f; background: #201c10; }
+.arcade-shell .live-game::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 52%, #110c0966 100%);
+}
 .arcade-shell .live-game .arena-canvas { height: max(415px, calc(100dvh - 116px)); min-height: 0; }
 .arcade-shell .live-game .arena-head {
   min-height: 58px;
@@ -347,8 +355,14 @@
 .arcade-shell .inventory-hud { top: 67px; left: 8px; }
 .arcade-shell .combat-hud > div, .arcade-shell .inventory-hud > span, .arcade-shell .control-tip { background: #281b0ddc; border-color: #c7934b87; color: #fff0c7; }
 .arcade-shell .combat-hud svg, .arcade-shell .combat-hud bdi, .arcade-shell .inventory-hud small { color: #ffd578; }
-.arcade-shell .coin-alert { top: 134px; min-width: 0; padding: 4px 8px; }
+.arcade-shell .coin-alert { top: 122px; min-width: 0; padding: 4px 8px; border-color: #cda14c; box-shadow: none; animation: arena-coin-toast 4s forwards; }
+.arcade-shell .coin-alert svg { width: 15px; }
+.arcade-shell .coin-alert b { font-size: 12px; }
 .arcade-shell .coin-alert span { display: none; }
+@keyframes arena-coin-toast {
+  0%, 72% { opacity: 1; }
+  100% { opacity: 0; }
+}
 .arcade-shell .joystick-base { border: 1px solid #e0ab55; background: radial-gradient(circle at center, #8d652a5c 32%, #1d160be6 74%); }
 .arcade-shell .joystick-knob { border-color: #e2af56; background: radial-gradient(at 30% 25%, #d3a854, #553719 75%); color: #ffe6a7; }
 .arcade-shell .virtual-joystick.active .joystick-base, .arcade-shell .virtual-joystick.active .joystick-knob { border-color: #ffdd79; }
@@ -400,5 +414,6 @@ body:has(.game-app-shell) .pwa-install { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .arcade-wheel-face { transition-duration: .1s; }
-  .arcade-shell .coin-alert, .arcade-shell .power-dock button.speed-active { animation: none; }
+  .arcade-shell .coin-alert { animation-timing-function: steps(1, end); }
+  .arcade-shell .power-dock button.speed-active { animation: none; }
 }

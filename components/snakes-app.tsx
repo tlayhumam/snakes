@@ -17,6 +17,7 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiRequest } from "@/lib/api";
+import { createArenaCoin, createSnakeArt, drawArenaSnake } from "@/lib/arena-art";
 
 type View = "lobby" | "game" | "leaderboard" | "wallet" | "roulette" | "snake" | "referrals" | "settings" | "store" | "vs-plus" | "admin" | "login" | "register";
 type SnakeStyle = { primary: string; secondary: string; pattern: "dots" | "bands" | "stars" };
@@ -55,67 +56,50 @@ const navItems: Array<{ view: View; href: string; label: string; icon: typeof Ho
   { view: "admin", href: "/admin", label: "دخول الإدارة", icon: ShieldCheck },
 ];
 
-function drawSnake(ctx: CanvasRenderingContext2D, points: Array<[number, number]>, primary: string, secondary: string, pattern = "dots", width = 22) {
-  if (points.length < 2) return;
-  const body = new Path2D();
-  points.forEach(([x, y], index) => index ? body.lineTo(x, y) : body.moveTo(x, y));
-  ctx.lineJoin = "round";
-  ctx.lineCap = "round";
-  ctx.strokeStyle = "#1d1309";
-  ctx.lineWidth = width + 5;
-  ctx.stroke(body);
-  ctx.strokeStyle = secondary;
-  ctx.lineWidth = width;
-  ctx.stroke(body);
-  ctx.strokeStyle = primary;
-  ctx.lineWidth = width * .78;
-  ctx.stroke(body);
-  ctx.lineCap = "butt";
-  ctx.strokeStyle = "rgba(24,12,4,.27)";
-  ctx.lineWidth = width * .84;
-  ctx.setLineDash(pattern === "bands" ? [3, 9] : pattern === "stars" ? [1, 15] : [1, 8]);
-  ctx.stroke(body);
-  ctx.setLineDash([]);
-  ctx.lineCap = "round";
-  ctx.strokeStyle = "rgba(255,239,182,.44)";
-  ctx.lineWidth = width * .19;
-  ctx.stroke(body);
-
-  const [hx, hy] = points[points.length - 1];
-  const [px, py] = points[points.length - 2];
+function drawValueTag(
+  ctx: CanvasRenderingContext2D, x: number, y: number, value: number, caption: string,
+  snakeWidth: number, zoom: number, self = false,
+) {
   ctx.save();
-  ctx.translate(hx, hy);
-  ctx.rotate(Math.atan2(hy - py, hx - px));
-  const head = ctx.createLinearGradient(0, -width / 2, 0, width / 2);
-  head.addColorStop(0, secondary);
-  head.addColorStop(.44, primary);
-  head.addColorStop(1, "#4e3317");
+  ctx.translate(x, y - snakeWidth * .65);
+  ctx.scale(1 / zoom, 1 / zoom);
+  const price = "$" + value.toFixed(2);
+  ctx.font = self ? "bold 12px Tahoma, Arial" : "bold 10px Tahoma, Arial";
+  const priceWidth = ctx.measureText(price).width;
+  const captionWidth = ctx.measureText(caption).width;
+  const height = self ? 23 : 17;
+  const width = priceWidth + captionWidth + (self ? 31 : 16);
+  const left = -width / 2;
+  const top = -height - 5;
   ctx.beginPath();
-  ctx.ellipse(width * .12, 0, width * .77, width * .56, 0, 0, Math.PI * 2);
-  ctx.fillStyle = head;
+  ctx.roundRect(left, top, width, height, height / 2);
+  ctx.fillStyle = self ? "#2b1e10f5" : "#181910c9";
   ctx.fill();
-  ctx.strokeStyle = "#281909";
-  ctx.lineWidth = Math.max(1.2, width * .07);
-  ctx.stroke();
-  for (const side of [-1, 1]) {
-    const eyeY = width * .26 * side;
+  if (self) {
+    ctx.strokeStyle = "#ffd273";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = "#f9cc66";
+    const crown = left + 8;
+    const base = top + 15;
     ctx.beginPath();
-    ctx.arc(width * .24, eyeY, width * .2, 0, Math.PI * 2);
-    ctx.fillStyle = "#fff1a9";
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(width * .31, eyeY, width * .105, 0, Math.PI * 2);
-    ctx.fillStyle = "#1b110b";
+    ctx.moveTo(crown, base - 7);
+    ctx.lineTo(crown + 3, base - 4);
+    ctx.lineTo(crown + 5, base - 8);
+    ctx.lineTo(crown + 8, base - 4);
+    ctx.lineTo(crown + 11, base - 7);
+    ctx.lineTo(crown + 9, base);
+    ctx.lineTo(crown + 2, base);
+    ctx.closePath();
     ctx.fill();
   }
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = self ? "#fff5ce" : "#dfd6bd";
+  ctx.fillText(caption, left + (self ? 23 : 5), top + height / 2);
+  ctx.fillStyle = "#ffdc86";
+  ctx.fillText(price, left + width - priceWidth - 6, top + height / 2);
   ctx.restore();
-}
-
-function drawValueTag(ctx: CanvasRenderingContext2D, x: number, y: number, value: number, caption: string, snakeWidth: number) {
-  const label = `$${value.toFixed(2)}`; ctx.font = "900 12px Arial"; const width = Math.max(54, ctx.measureText(label).width + 18); const top = y - snakeWidth * 1.25 - 34;
-  ctx.shadowColor = "rgba(0,0,0,.5)"; ctx.shadowBlur = 8; ctx.fillStyle = "rgba(27,18,7,.9)"; ctx.strokeStyle = "#bf8837"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.roundRect(x - width / 2, top, width, 25, 7); ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0;
-  ctx.fillStyle = "#ffe66f"; ctx.textAlign = "center"; ctx.fillText(label, x, top + 17);
-  ctx.font = "800 8px Tahoma, Arial"; ctx.fillStyle = "rgba(255,255,255,.72)"; ctx.fillText(caption, x, top - 5);
 }
 
 function VirtualJoystick({ onSteer, disabled }: { onSteer: (x: number, y: number, active: boolean) => void; disabled: boolean }) {
@@ -142,23 +126,28 @@ function Arena({ interactive = false, style, entryValue = .1, onStats, controls,
     const worldWidth = 4200; const worldHeight = 2800;
     const fieldFoodCount = 560;
     const controller = controls ?? fallbackControls;
-    const compactTouchView = window.matchMedia("(pointer: coarse)").matches;
+    const touchPointer = window.matchMedia("(pointer: coarse)");
+    const playerSkin = style ?? defaultSnake;
+    const playerArt = createSnakeArt(playerSkin.primary, playerSkin.secondary, playerSkin.pattern);
+    const botArt = botPalette.map(([primary, accent], index) => createSnakeArt(primary, accent, index % 3 === 0 ? "bands" : "dots"));
+    const rewardArt = challengeMode ? createSnakeArt("#d69b29", "#fff1a2", "stars") : null;
+    const coinArt = createArenaCoin();
     const tiles = document.createElement("canvas");
     const tileSize = 32;
     tiles.width = tiles.height = tileSize * 4;
     const tileCtx = tiles.getContext("2d");
     let floor: CanvasPattern | null = null;
     if (tileCtx) {
-      const stoneColors = ["#1e241b", "#292c20", "#24281e", "#313024", "#1a2018"];
+      const stoneColors = ["#24261c", "#28291e", "#25271e", "#2b2c21", "#22251a"];
       for (let row = 0; row < 4; row++) {
         for (let column = 0; column < 4; column++) {
           const x = column * tileSize;
           const y = row * tileSize;
-          tileCtx.fillStyle = "#12140e";
+          tileCtx.fillStyle = "#1a1c14";
           tileCtx.fillRect(x, y, tileSize, tileSize);
           tileCtx.fillStyle = stoneColors[(row * 3 + column + (row + column) % 2) % stoneColors.length];
           tileCtx.fillRect(x + 1, y + 1, tileSize - 2, tileSize - 2);
-          tileCtx.fillStyle = "rgba(247,217,134,.075)";
+          tileCtx.fillStyle = "#f7d9860a";
           tileCtx.fillRect(x + 2, y + 2, tileSize - 4, 1);
           tileCtx.fillRect(x + 2, y + 2, 1, tileSize - 4);
         }
@@ -167,7 +156,7 @@ function Arena({ interactive = false, style, entryValue = .1, onStats, controls,
     }
     let frame = 0; let animation = 0; let kills = 0; let collectedMass = 0; let bodyLimit = 54; let roundScore = 0; let collectedStars = 0; let snkCoins = 0; let playerDead = false; let lastReport = ""; let coinBatchSpawned = false;
     const player = { x: worldWidth / 2, y: worldHeight / 2, angle: 0, body: [] as Array<[number, number]>, initialized: false };
-    const camera = { x: 0, y: 0, initialized: false };
+    const camera = { x: 0, y: 0, viewW: 0, viewH: 0 };
     const starPellets: Array<{ x: number; y: number; color: string; size: number; value: number }> = [];
     const goldCoins: Array<{ x: number; y: number; expiresAt: number }> = [];
     const consumedFieldPellets = new Set<number>();
@@ -185,8 +174,12 @@ function Arena({ interactive = false, style, entryValue = .1, onStats, controls,
       ctx.fillStyle = "#181910";
       ctx.fillRect(0, 0, w, h);
       if (interactive) {
-        const zoom = controller.current.cameraWide ? (compactTouchView ? .58 : .8) : (compactTouchView ? .88 : 1.28);
-        const viewW = w / zoom; const viewH = h / zoom;
+        const compact = touchPointer.matches || w <= 560 || h <= 440;
+        const normalZoom = compact ? .8 : 1.16;
+        const wideZoom = compact ? .58 : .8;
+        const zoom = Math.max(controller.current.cameraWide ? wideZoom : normalZoom, w / worldWidth, h / worldHeight);
+        const viewW = w / zoom;
+        const viewH = h / zoom;
         bots.forEach((bot, index) => {
           if (!bot.alive) return;
           if (!bot.initialized) {
@@ -204,7 +197,14 @@ function Arena({ interactive = false, style, entryValue = .1, onStats, controls,
           bot.body.push([bot.x, bot.y]); if (bot.body.length > bot.bodyLimit) bot.body.shift();
         });
         if (!player.initialized) { for (let segment = bodyLimit; segment >= 0; segment--) player.body.push([player.x - segment * 4.7, player.y]); player.initialized = true; reportStats(); }
-        if (!camera.initialized) { camera.x = Math.max(0, player.x - viewW / 2); camera.y = Math.max(0, player.y - viewH / 2); camera.initialized = true; }
+        if (camera.viewW !== viewW || camera.viewH !== viewH) {
+          const centerX = camera.viewW ? camera.x + camera.viewW / 2 : player.x;
+          const centerY = camera.viewH ? camera.y + camera.viewH / 2 : player.y;
+          camera.x = Math.max(0, Math.min(worldWidth - viewW, centerX - viewW / 2));
+          camera.y = Math.max(0, Math.min(worldHeight - viewH, centerY - viewH / 2));
+          camera.viewW = viewW;
+          camera.viewH = viewH;
+        }
         if (!playerDead) { if (controller.current.steering && Math.hypot(controller.current.steerX, controller.current.steerY) > .12) { const wanted = Math.atan2(controller.current.steerY, controller.current.steerX); const diff = ((wanted - player.angle + Math.PI * 3) % (Math.PI * 2)) - Math.PI; player.angle += Math.max(-.062, Math.min(.062, diff)); } const playerSpeed = controller.current.speed ? 4.28 : 2.6; player.x += Math.cos(player.angle) * playerSpeed; player.y += Math.sin(player.angle) * playerSpeed; player.body.push([player.x, player.y]); if (player.body.length > bodyLimit) player.body.shift(); }
 
         if (frame > 45) bots.forEach((bot, index) => {
@@ -235,11 +235,58 @@ function Arena({ interactive = false, style, entryValue = .1, onStats, controls,
         const foodColors = ["#ffc45a", "#ffda6a", "#ee9430", "#94d3aa", "#79a9ba"];
         for (let i = 0; i < fieldFoodCount; i++) { if (consumedFieldPellets.has(i)) continue; const px = 80 + ((i * 197 + 31) % (worldWidth - 160)); const py = 80 + ((i * 139 + 53) % (worldHeight - 160)); if (px < camera.x - 14 || px > camera.x + viewW + 14 || py < camera.y - 14 || py > camera.y + viewH + 14) continue; const color = foodColors[i % foodColors.length]; ctx.shadowColor = color; ctx.shadowBlur = 11; ctx.beginPath(); ctx.fillStyle = color; ctx.arc(px, py, 3.2 + i % 4 * .72, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0; }
         starPellets.forEach(pellet => { if (pellet.x < camera.x - 15 || pellet.x > camera.x + viewW + 15 || pellet.y < camera.y - 15 || pellet.y > camera.y + viewH + 15) return; ctx.save(); ctx.translate(pellet.x, pellet.y); ctx.rotate(frame / 28); ctx.shadowColor = "#ffe66f"; ctx.shadowBlur = 18; ctx.fillStyle = "#ffe66f"; ctx.beginPath(); for (let point = 0; point < 10; point++) { const radius = point % 2 ? pellet.size * .46 : pellet.size; const angle = -Math.PI / 2 + point * Math.PI / 5; const x = Math.cos(angle) * radius; const y = Math.sin(angle) * radius; if (point) ctx.lineTo(x, y); else ctx.moveTo(x, y); } ctx.closePath(); ctx.fill(); ctx.restore(); });
-        goldCoins.forEach(coin => { if (coin.x < camera.x - 60 || coin.x > camera.x + viewW + 60 || coin.y < camera.y - 60 || coin.y > camera.y + viewH + 60) return; ctx.shadowColor = "#ffd858"; ctx.shadowBlur = 18; ctx.fillStyle = "#f4b918"; ctx.strokeStyle = "#fff0a5"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(coin.x, coin.y, 15, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0; ctx.fillStyle = "#513500"; ctx.font = "900 8px Arial"; ctx.textAlign = "center"; ctx.fillText("SNK", coin.x, coin.y + 3); ctx.fillStyle = "#ffe176"; ctx.font = "900 10px Arial"; ctx.fillText("SNK 0.03", coin.x, coin.y - 23); });
-        ctx.strokeStyle = "#694013"; ctx.lineWidth = 21; ctx.strokeRect(12, 12, worldWidth - 24, worldHeight - 24); ctx.strokeStyle = "#e1a446"; ctx.lineWidth = 5; ctx.strokeRect(22, 22, worldWidth - 44, worldHeight - 44);
-        bots.forEach((bot, index) => { if (!bot.alive || bot.x < camera.x - 180 || bot.x > camera.x + viewW + 180 || bot.y < camera.y - 180 || bot.y > camera.y + viewH + 180) return; const colors = botPalette[index % botPalette.length]; const botWidth = 18 + index % 5; drawSnake(ctx, bot.body, colors[0], colors[1], index % 3 === 0 ? "bands" : "dots", botWidth); drawValueTag(ctx, bot.x, bot.y, bot.value + bot.roundScore, `BOT ${String(index + 1).padStart(2, "0")}`, botWidth); });
-        if (challengeMode) { const rewardPoints: Array<[number, number]> = []; const rewardX = worldWidth / 2 + Math.cos(frame / 150) * 470; const rewardY = worldHeight / 2 + Math.sin(frame / 110) * 310; for (let i = 18; i >= 0; i--) rewardPoints.push([rewardX - i * 5, rewardY + Math.sin(frame / 24 - i * .45) * 22]); drawSnake(ctx, rewardPoints, "#ffd858", "#ffffff", "stars", 18); drawValueTag(ctx, rewardX, rewardY, 200, "جائزة VS+", 18); }
-        const playerWidth = 28 + Math.min(collectedStars * .6, 14); if (controller.current.speed) { ctx.save(); ctx.globalAlpha = .24; ctx.shadowColor = "#ffe176"; ctx.shadowBlur = 24; ctx.strokeStyle = "#ffe176"; ctx.lineWidth = playerWidth + 15; ctx.beginPath(); player.body.forEach(([x, y], index) => index ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke(); ctx.restore(); } drawSnake(ctx, player.body, style?.primary ?? "#ef4f4f", style?.secondary ?? "#fff4d1", style?.pattern, playerWidth); drawValueTag(ctx, player.x, player.y, entryValue + roundScore, controller.current.speed ? "أنت • سرعة ×1.65" : "أنت", playerWidth);
+        goldCoins.forEach(coin => {
+          if (coin.x < camera.x - 24 || coin.x > camera.x + viewW + 24 || coin.y < camera.y - 24 || coin.y > camera.y + viewH + 24) return;
+          ctx.drawImage(coinArt, coin.x - 23, coin.y - 23, 46, 46);
+        });
+        ctx.strokeStyle = "#513618";
+        ctx.lineWidth = 21;
+        ctx.strokeRect(12, 12, worldWidth - 24, worldHeight - 24);
+        ctx.strokeStyle = "#bc9048";
+        ctx.lineWidth = 4;
+        ctx.strokeRect(22, 22, worldWidth - 44, worldHeight - 44);
+
+        const isVisible = (x: number, y: number, margin: number) =>
+          x >= camera.x - margin && x <= camera.x + viewW + margin &&
+          y >= camera.y - margin && y <= camera.y + viewH + margin;
+        for (let index = 0; index < bots.length; index++) {
+          const bot = bots[index];
+          if (bot.alive && isVisible(bot.x, bot.y, 180)) {
+            drawArenaSnake(ctx, bot.body, botArt[index % botArt.length], 18 + index % 5);
+          }
+        }
+        if (rewardArt) {
+          const rewardPoints: Array<[number, number]> = [];
+          const rewardX = worldWidth / 2 + Math.cos(frame / 150) * 470;
+          const rewardY = worldHeight / 2 + Math.sin(frame / 110) * 310;
+          for (let i = 18; i >= 0; i--) {
+            rewardPoints.push([rewardX - i * 5, rewardY + Math.sin(frame / 24 - i * .45) * 22]);
+          }
+          drawArenaSnake(ctx, rewardPoints, rewardArt, 18);
+          drawValueTag(ctx, rewardX, rewardY, 200, "جائزة VS+", 18, zoom);
+        }
+
+        const playerWidth = 28 + Math.min(collectedStars * .6, 14);
+        if (controller.current.speed) {
+          ctx.save();
+          ctx.strokeStyle = "#fbd26e4d";
+          ctx.lineWidth = playerWidth + 6;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.beginPath();
+          player.body.forEach(([x, y], index) => index ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+          ctx.stroke();
+          ctx.restore();
+        }
+        drawArenaSnake(ctx, player.body, playerArt, playerWidth);
+        for (let index = 0; index < bots.length; index++) {
+          const bot = bots[index];
+          if (bot.alive && isVisible(bot.x, bot.y, 24)) {
+            drawValueTag(ctx, bot.x, bot.y, bot.value + bot.roundScore, "BOT " + (index + 1), 18 + index % 5, zoom);
+          }
+        }
+        drawValueTag(ctx, player.x, player.y, entryValue + roundScore,
+          controller.current.speed ? "أنت • سرعة" : "أنت", playerWidth, zoom, true);
       }
       frame++; animation = requestAnimationFrame(draw);
     };
