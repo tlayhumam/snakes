@@ -4,11 +4,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Activity, ArrowDownToLine, ArrowUpFromLine, ChevronLeft, CircleDollarSign,
-  Bot, Camera, Check, Clipboard, Clock3, Coins, Crown, Crosshair, Gamepad2, Gauge,
-  Gift, Home, Magnet, Maximize2, Menu, Minimize2, PackageOpen, Palette,
+  Bot, Camera, Check, Clipboard, Clock3, Coins, Crown, Crosshair, Gamepad2,
+  Eye, Gift, Home, Magnet, Maximize2, Menu, Minimize2, PackageOpen, Palette,
   Play, Settings2, Share2, ShieldCheck, ShoppingBag, SlidersHorizontal,
-  Sparkles, Star, Swords, Ticket, Trophy, UserRoundPlus, Users, Video, Volume2,
-  WalletCards, Wifi, X, Zap,
+  Sparkles, Star, Swords, Ticket, Trophy, Users, Video, Volume2,
+  WalletCards, X, Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,7 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiRequest } from "@/lib/api";
 
-type View = "lobby" | "game" | "wallet" | "roulette" | "snake" | "referrals" | "settings" | "store" | "vs-plus" | "admin" | "login" | "register";
+type View = "lobby" | "game" | "leaderboard" | "wallet" | "roulette" | "snake" | "referrals" | "settings" | "store" | "vs-plus" | "admin" | "login" | "register";
 type SnakeStyle = { primary: string; secondary: string; pattern: "dots" | "bands" | "stars" };
 type ArenaStats = { kills: number; players: number; mass: number; value: number; dead: boolean; roundScore: number; stars: number; snkCoins: number; coinDropActive: boolean };
 type ArenaControls = { magnetUntil: number; speed: boolean; cameraWide: boolean; steering: boolean; steerX: number; steerY: number };
@@ -27,38 +27,93 @@ function Link({ href, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement> 
   return <a {...props} href={href} />;
 }
 
-const leaders = [["ليث", "$1.40"], ["نور", "$0.95"], ["كريم", "$0.80"], ["سما", "$0.55"], ["آدم", "$0.40"]];
+const leaders = [
+  { name: "ليث", earnings: 140, kills: 12 }, { name: "نور", earnings: 95, kills: 14 },
+  { name: "كريم", earnings: 80, kills: 8 }, { name: "سما", earnings: 55, kills: 9 },
+  { name: "آدم", earnings: 40, kills: 4 },
+];
+const tiers = ["0.01", "0.10", "1.00"] as const;
+const defaultSnake: SnakeStyle = { primary: "#a8bb42", secondary: "#ffc65c", pattern: "bands" };
+const snakeStyleKey = "snakes-skin";
+const primaryTabs = [
+  { view: "lobby", href: "/", label: "الرئيسية", icon: Home },
+  { view: "leaderboard", href: "/leaderboard", label: "الصدارة", icon: Trophy },
+  { view: "store", href: "/store", label: "المتجر", icon: ShoppingBag },
+] as const;
 const botNames = ["برق", "نمر", "شبح", "صقر", "موج", "لهب", "ورد", "رعد", "نسر", "فهد", "نور", "سيف", "نجم", "قمر", "ذئب", "ريح", "شمس", "لؤلؤ", "شاهين", "كوبرا", "زمرّد", "عنبر", "مرجان", "ياسمين", "رمح", "أطلس", "وادي", "جبل", "بركان"];
 const botPalette = [
-  ["#56d6aa", "#fff4d1"], ["#ffd858", "#173e68"], ["#718ef2", "#ffffff"],
-  ["#f27c68", "#fff3db"], ["#d66bea", "#fff1a8"], ["#42bfe7", "#ffffff"],
+  ["#acba44", "#fcd487"], ["#e7a03b", "#ffdf88"], ["#588dc5", "#f2d875"],
+  ["#d65035", "#eaa759"], ["#b56698", "#ffbd81"], ["#428866", "#e7c660"],
 ];
 const navItems: Array<{ view: View; href: string; label: string; icon: typeof Home }> = [
-  { view: "lobby", href: "/", label: "الرئيسية", icon: Home },
   { view: "roulette", href: "/roulette", label: "الروليت", icon: Gift },
   { view: "vs-plus", href: "/vs-plus", label: "تحديات VS+", icon: Swords },
   { view: "snake", href: "/snake", label: "تصميم الثعبان", icon: Palette },
   { view: "referrals", href: "/referrals", label: "الإحالات", icon: Users },
   { view: "wallet", href: "/wallet", label: "المحفظة", icon: WalletCards },
-  { view: "store", href: "/store", label: "المتجر", icon: ShoppingBag },
   { view: "settings", href: "/settings", label: "الإعدادات", icon: Settings2 },
+  { view: "admin", href: "/admin", label: "دخول الإدارة", icon: ShieldCheck },
 ];
 
 function drawSnake(ctx: CanvasRenderingContext2D, points: Array<[number, number]>, primary: string, secondary: string, pattern = "dots", width = 22) {
   if (points.length < 2) return;
-  const path = () => { ctx.beginPath(); points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); };
-  ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "rgba(0,0,0,.34)"; ctx.lineWidth = width + 7; path(); ctx.stroke();
-  ctx.shadowColor = primary; ctx.shadowBlur = 10; ctx.strokeStyle = primary; ctx.lineWidth = width; path(); ctx.stroke(); ctx.shadowBlur = 0;
-  ctx.save(); ctx.globalAlpha = .13; ctx.fillStyle = "white"; for (let index = 3; index < points.length - 2; index += 4) { const [x, y] = points[index]; ctx.beginPath(); ctx.arc(x, y, width * .43, 0, Math.PI * 2); ctx.fill(); } ctx.restore();
-  ctx.strokeStyle = secondary; ctx.lineWidth = Math.max(3, width * .23); ctx.setLineDash(pattern === "bands" ? [8, 12] : pattern === "stars" ? [2, 18] : [3, 14]); ctx.stroke(); ctx.setLineDash([]);
-  const [hx, hy] = points.at(-1)!; const [px, py] = points.at(-2)!; const angle = Math.atan2(hy - py, hx - px); const dx = Math.cos(angle); const dy = Math.sin(angle); const nx = -dy; const ny = dx; const headX = hx + dx * width * .12; const headY = hy + dy * width * .12; const head = width * .7;
-  ctx.fillStyle = primary; ctx.beginPath(); ctx.arc(headX, headY, head, 0, Math.PI * 2); ctx.fill();
-  [-1, 1].forEach(side => { const eyeX = headX + dx * width * .42 + nx * width * .25 * side; const eyeY = headY + dy * width * .42 + ny * width * .25 * side; ctx.fillStyle = "white"; ctx.beginPath(); ctx.arc(eyeX, eyeY, Math.max(3.3, width * .2), 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = "#071a2c"; ctx.beginPath(); ctx.arc(eyeX + dx * width * .06, eyeY + dy * width * .06, Math.max(1.6, width * .085), 0, Math.PI * 2); ctx.fill(); });
+  const body = new Path2D();
+  points.forEach(([x, y], index) => index ? body.lineTo(x, y) : body.moveTo(x, y));
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "#1d1309";
+  ctx.lineWidth = width + 5;
+  ctx.stroke(body);
+  ctx.strokeStyle = secondary;
+  ctx.lineWidth = width;
+  ctx.stroke(body);
+  ctx.strokeStyle = primary;
+  ctx.lineWidth = width * .78;
+  ctx.stroke(body);
+  ctx.lineCap = "butt";
+  ctx.strokeStyle = "rgba(24,12,4,.27)";
+  ctx.lineWidth = width * .84;
+  ctx.setLineDash(pattern === "bands" ? [3, 9] : pattern === "stars" ? [1, 15] : [1, 8]);
+  ctx.stroke(body);
+  ctx.setLineDash([]);
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "rgba(255,239,182,.44)";
+  ctx.lineWidth = width * .19;
+  ctx.stroke(body);
+
+  const [hx, hy] = points[points.length - 1];
+  const [px, py] = points[points.length - 2];
+  ctx.save();
+  ctx.translate(hx, hy);
+  ctx.rotate(Math.atan2(hy - py, hx - px));
+  const head = ctx.createLinearGradient(0, -width / 2, 0, width / 2);
+  head.addColorStop(0, secondary);
+  head.addColorStop(.44, primary);
+  head.addColorStop(1, "#4e3317");
+  ctx.beginPath();
+  ctx.ellipse(width * .12, 0, width * .77, width * .56, 0, 0, Math.PI * 2);
+  ctx.fillStyle = head;
+  ctx.fill();
+  ctx.strokeStyle = "#281909";
+  ctx.lineWidth = Math.max(1.2, width * .07);
+  ctx.stroke();
+  for (const side of [-1, 1]) {
+    const eyeY = width * .26 * side;
+    ctx.beginPath();
+    ctx.arc(width * .24, eyeY, width * .2, 0, Math.PI * 2);
+    ctx.fillStyle = "#fff1a9";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(width * .31, eyeY, width * .105, 0, Math.PI * 2);
+    ctx.fillStyle = "#1b110b";
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 function drawValueTag(ctx: CanvasRenderingContext2D, x: number, y: number, value: number, caption: string, snakeWidth: number) {
   const label = `$${value.toFixed(2)}`; ctx.font = "900 12px Arial"; const width = Math.max(54, ctx.measureText(label).width + 18); const top = y - snakeWidth * 1.25 - 34;
-  ctx.shadowColor = "rgba(0,0,0,.5)"; ctx.shadowBlur = 8; ctx.fillStyle = "rgba(3,10,18,.9)"; ctx.strokeStyle = "#f3cf54"; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(x - width / 2, top, width, 25, 7); ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0;
+  ctx.shadowColor = "rgba(0,0,0,.5)"; ctx.shadowBlur = 8; ctx.fillStyle = "rgba(27,18,7,.9)"; ctx.strokeStyle = "#bf8837"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.roundRect(x - width / 2, top, width, 25, 7); ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0;
   ctx.fillStyle = "#ffe66f"; ctx.textAlign = "center"; ctx.fillText(label, x, top + 17);
   ctx.font = "800 8px Tahoma, Arial"; ctx.fillStyle = "rgba(255,255,255,.72)"; ctx.fillText(caption, x, top - 5);
 }
@@ -88,6 +143,28 @@ function Arena({ interactive = false, style, entryValue = .1, onStats, controls,
     const fieldFoodCount = 560;
     const controller = controls ?? fallbackControls;
     const compactTouchView = window.matchMedia("(pointer: coarse)").matches;
+    const tiles = document.createElement("canvas");
+    const tileSize = 32;
+    tiles.width = tiles.height = tileSize * 4;
+    const tileCtx = tiles.getContext("2d");
+    let floor: CanvasPattern | null = null;
+    if (tileCtx) {
+      const stoneColors = ["#1e241b", "#292c20", "#24281e", "#313024", "#1a2018"];
+      for (let row = 0; row < 4; row++) {
+        for (let column = 0; column < 4; column++) {
+          const x = column * tileSize;
+          const y = row * tileSize;
+          tileCtx.fillStyle = "#12140e";
+          tileCtx.fillRect(x, y, tileSize, tileSize);
+          tileCtx.fillStyle = stoneColors[(row * 3 + column + (row + column) % 2) % stoneColors.length];
+          tileCtx.fillRect(x + 1, y + 1, tileSize - 2, tileSize - 2);
+          tileCtx.fillStyle = "rgba(247,217,134,.075)";
+          tileCtx.fillRect(x + 2, y + 2, tileSize - 4, 1);
+          tileCtx.fillRect(x + 2, y + 2, 1, tileSize - 4);
+        }
+      }
+      floor = ctx.createPattern(tiles, "repeat");
+    }
     let frame = 0; let animation = 0; let kills = 0; let collectedMass = 0; let bodyLimit = 54; let roundScore = 0; let collectedStars = 0; let snkCoins = 0; let playerDead = false; let lastReport = ""; let coinBatchSpawned = false;
     const player = { x: worldWidth / 2, y: worldHeight / 2, angle: 0, body: [] as Array<[number, number]>, initialized: false };
     const camera = { x: 0, y: 0, initialized: false };
@@ -104,7 +181,9 @@ function Arena({ interactive = false, style, entryValue = .1, onStats, controls,
     const draw = () => {
       const rect = canvas.getBoundingClientRect(); const dpr = Math.min(window.devicePixelRatio || 1, 2); const w = rect.width; const h = rect.height;
       if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) { canvas.width = Math.floor(w * dpr); canvas.height = Math.floor(h * dpr); }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0); const g = ctx.createLinearGradient(0, 0, w, h); g.addColorStop(0, "#142b43"); g.addColorStop(.55, "#091827"); g.addColorStop(1, "#040b12"); ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = "#181910";
+      ctx.fillRect(0, 0, w, h);
       if (interactive) {
         const zoom = controller.current.cameraWide ? (compactTouchView ? .58 : .8) : (compactTouchView ? .88 : 1.28);
         const viewW = w / zoom; const viewH = h / zoom;
@@ -151,21 +230,16 @@ function Arena({ interactive = false, style, entryValue = .1, onStats, controls,
         desiredX = Math.max(0, Math.min(Math.max(0, worldWidth - viewW), desiredX)); desiredY = Math.max(0, Math.min(Math.max(0, worldHeight - viewH), desiredY)); camera.x += (desiredX - camera.x) * .09; camera.y += (desiredY - camera.y) * .09;
 
         ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, -camera.x * dpr * zoom, -camera.y * dpr * zoom);
-        const grid = 64; ctx.strokeStyle = "rgba(255,255,255,.038)"; ctx.lineWidth = 1;
-        for (let x = Math.floor(camera.x / grid) * grid; x <= camera.x + viewW + grid; x += grid) { ctx.beginPath(); ctx.moveTo(x, camera.y); ctx.lineTo(x, camera.y + viewH); ctx.stroke(); }
-        for (let y = Math.floor(camera.y / grid) * grid; y <= camera.y + viewH + grid; y += grid) { ctx.beginPath(); ctx.moveTo(camera.x, y); ctx.lineTo(camera.x + viewW, y); ctx.stroke(); }
-        const foodColors = ["#70dfb7", "#ffd858", "#ff7f73", "#7fc7ff", "#e784f4"];
+        ctx.fillStyle = floor ?? "#24271b";
+        ctx.fillRect(camera.x, camera.y, viewW, viewH);
+        const foodColors = ["#ffc45a", "#ffda6a", "#ee9430", "#94d3aa", "#79a9ba"];
         for (let i = 0; i < fieldFoodCount; i++) { if (consumedFieldPellets.has(i)) continue; const px = 80 + ((i * 197 + 31) % (worldWidth - 160)); const py = 80 + ((i * 139 + 53) % (worldHeight - 160)); if (px < camera.x - 14 || px > camera.x + viewW + 14 || py < camera.y - 14 || py > camera.y + viewH + 14) continue; const color = foodColors[i % foodColors.length]; ctx.shadowColor = color; ctx.shadowBlur = 11; ctx.beginPath(); ctx.fillStyle = color; ctx.arc(px, py, 3.2 + i % 4 * .72, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0; }
         starPellets.forEach(pellet => { if (pellet.x < camera.x - 15 || pellet.x > camera.x + viewW + 15 || pellet.y < camera.y - 15 || pellet.y > camera.y + viewH + 15) return; ctx.save(); ctx.translate(pellet.x, pellet.y); ctx.rotate(frame / 28); ctx.shadowColor = "#ffe66f"; ctx.shadowBlur = 18; ctx.fillStyle = "#ffe66f"; ctx.beginPath(); for (let point = 0; point < 10; point++) { const radius = point % 2 ? pellet.size * .46 : pellet.size; const angle = -Math.PI / 2 + point * Math.PI / 5; const x = Math.cos(angle) * radius; const y = Math.sin(angle) * radius; if (point) ctx.lineTo(x, y); else ctx.moveTo(x, y); } ctx.closePath(); ctx.fill(); ctx.restore(); });
         goldCoins.forEach(coin => { if (coin.x < camera.x - 60 || coin.x > camera.x + viewW + 60 || coin.y < camera.y - 60 || coin.y > camera.y + viewH + 60) return; ctx.shadowColor = "#ffd858"; ctx.shadowBlur = 18; ctx.fillStyle = "#f4b918"; ctx.strokeStyle = "#fff0a5"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(coin.x, coin.y, 15, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0; ctx.fillStyle = "#513500"; ctx.font = "900 8px Arial"; ctx.textAlign = "center"; ctx.fillText("SNK", coin.x, coin.y + 3); ctx.fillStyle = "#ffe176"; ctx.font = "900 10px Arial"; ctx.fillText("SNK 0.03", coin.x, coin.y - 23); });
-        ctx.shadowColor = "rgba(239,79,79,.82)"; ctx.shadowBlur = 22; ctx.strokeStyle = "#ef5b58"; ctx.lineWidth = 18; ctx.strokeRect(12, 12, worldWidth - 24, worldHeight - 24); ctx.shadowBlur = 0; ctx.strokeStyle = "rgba(255,255,255,.72)"; ctx.lineWidth = 2; ctx.setLineDash([12, 12]); ctx.strokeRect(25, 25, worldWidth - 50, worldHeight - 50); ctx.setLineDash([]);
+        ctx.strokeStyle = "#694013"; ctx.lineWidth = 21; ctx.strokeRect(12, 12, worldWidth - 24, worldHeight - 24); ctx.strokeStyle = "#e1a446"; ctx.lineWidth = 5; ctx.strokeRect(22, 22, worldWidth - 44, worldHeight - 44);
         bots.forEach((bot, index) => { if (!bot.alive || bot.x < camera.x - 180 || bot.x > camera.x + viewW + 180 || bot.y < camera.y - 180 || bot.y > camera.y + viewH + 180) return; const colors = botPalette[index % botPalette.length]; const botWidth = 18 + index % 5; drawSnake(ctx, bot.body, colors[0], colors[1], index % 3 === 0 ? "bands" : "dots", botWidth); drawValueTag(ctx, bot.x, bot.y, bot.value + bot.roundScore, `BOT ${String(index + 1).padStart(2, "0")}`, botWidth); });
         if (challengeMode) { const rewardPoints: Array<[number, number]> = []; const rewardX = worldWidth / 2 + Math.cos(frame / 150) * 470; const rewardY = worldHeight / 2 + Math.sin(frame / 110) * 310; for (let i = 18; i >= 0; i--) rewardPoints.push([rewardX - i * 5, rewardY + Math.sin(frame / 24 - i * .45) * 22]); drawSnake(ctx, rewardPoints, "#ffd858", "#ffffff", "stars", 18); drawValueTag(ctx, rewardX, rewardY, 200, "جائزة VS+", 18); }
         const playerWidth = 28 + Math.min(collectedStars * .6, 14); if (controller.current.speed) { ctx.save(); ctx.globalAlpha = .24; ctx.shadowColor = "#ffe176"; ctx.shadowBlur = 24; ctx.strokeStyle = "#ffe176"; ctx.lineWidth = playerWidth + 15; ctx.beginPath(); player.body.forEach(([x, y], index) => index ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke(); ctx.restore(); } drawSnake(ctx, player.body, style?.primary ?? "#ef4f4f", style?.secondary ?? "#fff4d1", style?.pattern, playerWidth); drawValueTag(ctx, player.x, player.y, entryValue + roundScore, controller.current.speed ? "أنت • سرعة ×1.65" : "أنت", playerWidth);
-      } else {
-        ctx.strokeStyle = "rgba(255,255,255,.05)"; ctx.lineWidth = 1; for (let x = 0; x < w; x += 32) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); } for (let y = 0; y < h; y += 32) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
-        for (let i = 0; i < 34; i++) { const px = (i * 83 + 31) % Math.max(w, 1); const py = (i * 47 + 53) % Math.max(h, 1); ctx.beginPath(); ctx.fillStyle = i % 3 ? "#70dfb7" : "#ffd858"; ctx.arc(px, py, 2.5 + i % 2, 0, Math.PI * 2); ctx.fill(); }
-        [{ c: "#ef4f4f", a: "#fff4d1", y: .35, p: 0 }, { c: "#4fc798", a: "#fff4d1", y: .62, p: 1.7 }, { c: "#ffd858", a: "#16385f", y: .82, p: 3.2 }].forEach((s, n) => { const pts: Array<[number, number]> = []; for (let i = 0; i < 14; i++) pts.push([w * (.12 + n * .25) + i * 8 + Math.sin(frame / 48 + s.p) * 18, h * s.y + Math.sin(i * .46 + frame / 24 + s.p) * 18]); drawSnake(ctx, pts, s.c, s.a); });
       }
       frame++; animation = requestAnimationFrame(draw);
     };
@@ -174,31 +248,72 @@ function Arena({ interactive = false, style, entryValue = .1, onStats, controls,
   return <canvas ref={canvasRef} className="arena-canvas" aria-label={interactive ? "حلبة سنيكس كبيرة بعصا تحكم" : "معاينة حلبة سنيكس"} />;
 }
 
+function BalanceLink({ balance }: { balance: number }) {
+  return <Link href="/wallet" className="arcade-balance">
+    <Coins aria-hidden="true" />
+    <span><bdi>{"$" + (balance / 100).toFixed(2)}</bdi><small>رصيد تجريبي</small></span>
+    <span className="balance-plus" aria-hidden="true">+</span>
+  </Link>;
+}
+
 function Header({ active, balance }: { active: View; balance: number }) {
-  const [open, setOpen] = useState(false);
-  return <>
-    <header className="topbar">
-      <Link href="/wallet" className="balance-card"><span className="eyebrow">رصيدك التجريبي</span><strong><bdi>${(balance / 100).toFixed(2)}</bdi></strong><Coins /></Link>
-      <Link href="/" className="brand"><span className="brand-mark">S</span><div><strong>SNAKES</strong><small>سنيكس</small></div></Link>
-      <Button variant="outline" size="icon" className="menu-button" onClick={() => setOpen(!open)} aria-label={open ? "إغلاق القائمة" : "فتح القائمة"} aria-expanded={open} aria-controls="main-navigation"><Menu /></Button>
-    </header>
-    <div className="demo-banner">رصيد تجريبي — بلا قيمة نقدية</div>
-    <nav id="main-navigation" className={`quick-nav ${open ? "expanded" : ""}`} aria-label="التنقل الرئيسي">
-      {navItems.map(item => <Link key={item.view} href={item.href} className={active === item.view ? "active" : ""}><item.icon />{item.label}</Link>)}
+  return <header className="arcade-header">
+    <BalanceLink balance={balance} />
+    {active !== "lobby" && <Link href="/" className="arcade-wordmark">SNAKES</Link>}
+    <Link href={active === "lobby" ? "/settings" : "/"} className="arcade-icon-button"
+      aria-label={active === "lobby" ? "الإعدادات" : "الرئيسية"}>
+      {active === "lobby" ? <Settings2 /> : <Home />}
+    </Link>
+  </header>;
+}
+
+function BottomNav({ active }: { active: View }) {
+  return <div className="arcade-nav-wrap">
+    <nav className="arcade-nav" aria-label="التنقل الرئيسي">
+      {primaryTabs.map(item => <Link key={item.view} href={item.href} aria-current={active === item.view ? "page" : undefined}>
+        <item.icon aria-hidden="true" /><span>{item.label}</span>
+      </Link>)}
+      <details className="arcade-more">
+        <summary><Menu aria-hidden="true" /><span>المزيد</span></summary>
+        <div className="arcade-more-menu">
+          {navItems.map(item => <Link key={item.view} href={item.href} aria-current={active === item.view ? "page" : undefined}>
+            <item.icon aria-hidden="true" />{item.label}
+          </Link>)}
+        </div>
+      </details>
     </nav>
-  </>;
+  </div>;
 }
 
 function Lobby() {
   const router = useRouter();
+  const [tier, setTier] = useState<(typeof tiers)[number]>(tiers[0]);
   useEffect(() => { const doc = document as Document & { modelContext?: { registerTool: (tool: unknown, options?: unknown) => void } }; if (!doc.modelContext?.registerTool) return; const c = new AbortController(); void doc.modelContext.registerTool({ name: "start_demo_round", title: "ابدأ جولة تجريبية", description: "يفتح حلبة سنيكس التجريبية بالفئة المحددة.", inputSchema: { type: "object", properties: { tier: { type: "string", enum: ["0.01", "0.10", "1.00"] } }, required: ["tier"], additionalProperties: false }, annotations: { readOnlyHint: false, untrustedContentHint: false }, execute(input: unknown) { const selected = (input as { tier: string }).tier; router.push(`/game?tier=${selected}`); return { status: "opening", tier: selected }; } }, { signal: c.signal }); return () => c.abort(); }, [router]);
-  return <section className="simple-lobby" aria-label="ابدأ اللعب">
-    <div className="lobby-arena" aria-hidden="true"><Arena /></div>
-    <Button asChild className="lobby-play-button"><Link href="/game?tier=0.01"><Play />العب الآن</Link></Button>
+  return <section className="arcade-lobby" aria-label="ابدأ اللعب">
+    <div className="arcade-lobby-art">
+      <Crown aria-hidden="true" />
+      <h1 className="arcade-wordmark">SNAKES</h1>
+    </div>
+    <div className="arcade-lobby-actions">
+      <Link href={`/game?tier=${tier}`} className="arcade-cta">
+        <Play aria-hidden="true" />
+        <span>العب الآن<small>جولة واحدة · 30 مشاركاً</small></span>
+      </Link>
+      <fieldset className="arcade-tiers">
+        <legend>اختر فئة الجولة</legend>
+        <div>
+          {tiers.map((amount, index) => <label key={amount}>
+            <input type="radio" name="tier" value={amount} checked={tier === amount} onChange={() => setTier(amount)} />
+            <span><bdi>{"$" + amount}</bdi><small>الفئة {index + 1}</small></span>
+          </label>)}
+        </div>
+      </fieldset>
+      <p className="arcade-demo">رصيد تجريبي — بلا قيمة نقدية</p>
+    </div>
   </section>;
 }
 
-function GameView() {
+function GameView({ balance, style }: { balance: number; style: SnakeStyle }) {
   const searchParams = useSearchParams(); const selectedTier = Number(searchParams.get("tier") ?? ".10"); const tierValue = [.01, .1, 1].includes(selectedTier) ? selectedTier : .1; const challengeMode = searchParams.get("mode") === "vs";
   const [seconds, setSeconds] = useState(300); const [queued, setQueued] = useState(true); const [expanded, setExpanded] = useState(false); const [arenaStats, setArenaStats] = useState<ArenaStats>({ kills: 0, players: 30, mass: 54, value: tierValue, dead: false, roundScore: 0, stars: 0, snkCoins: 0, coinDropActive: false }); const arenaRef = useRef<HTMLDivElement>(null); const nativeFullscreen = useRef(false);
   const controlsRef = useRef<ArenaControls>({ magnetUntil: 0, speed: false, cameraWide: false, steering: false, steerX: 0, steerY: 0 });
@@ -233,27 +348,32 @@ function GameView() {
     return () => { window.removeEventListener("keydown", keyDown); window.removeEventListener("keyup", keyUp); window.removeEventListener("blur", releaseControls); };
   }, [engageSpeed, releaseSpeed, steerSnake]);
   const time = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-  const rank = Math.max(1, 6 - arenaStats.kills);
   return <section className="play-experience"><div className="game-stage">
     <div className="match-commandbar">
-      <div className="match-brand"><span className="brand-mark">S</span><div><b>{challengeMode ? "VS+ CREATOR ARENA" : "SNAKES ARENA"}</b><small><span className="live-dot" /> {challengeMode ? "تحدٍ عالمي مباشر" : "مباراة مباشرة"}</small></div></div>
-      <div className="command-metrics"><span><Users /> <bdi>{arenaStats.players} / 30</bdi><small>اللاعبون</small></span><span><Wifi /> <bdi>28 ms</bdi><small>الاتصال</small></span><span><Zap /> <bdi>${tierValue.toFixed(2)}</bdi><small>الجولة</small></span></div>
-      <button className="fullscreen-button" onClick={() => void toggleFullscreen()} aria-label={expanded ? "الخروج من ملء الشاشة" : "ملء الشاشة"}>{expanded ? <Minimize2 /> : <Maximize2 />}<span>{expanded ? "تصغير" : "ملء الشاشة"}</span></button>
+      <Link href="/" className="arcade-icon-button" aria-label="مغادرة الجولة"><Home /></Link>
+      <button className="fullscreen-button" onClick={() => void toggleFullscreen()} aria-label={expanded ? "الخروج من ملء الشاشة" : "ملء الشاشة"}>
+        {expanded ? <Minimize2 /> : <Maximize2 />}<span>{expanded ? "تصغير" : "ملء الشاشة"}</span>
+      </button>
     </div>
-    <div className="match-leaders" aria-label="أفضل خمسة لاعبين"><span className="leaders-title"><Trophy /> الصدارة</span>{leaders.map(([name, amount], index) => <div key={name} className={index === 0 ? "leader-first" : ""}><b>{index + 1}</b><span>{name}</span><bdi>{amount}</bdi></div>)}</div>
-    <div className={`arena-card live-game ${expanded ? "is-expanded" : ""}`} ref={arenaRef}><div className="arena-head"><div><span className="live-dot" /> {queued ? "تجهيز الغرفة" : arenaStats.dead ? "تم إقصاؤك" : "الجولة جارية"}</div><strong>{time}</strong><span><Bot /> {queued ? "إضافة اللاعبين الآليين…" : `${Math.max(0, arenaStats.players - (arenaStats.dead ? 0 : 1))} BOT + ${arenaStats.dead ? "مشاهدة" : "أنت"}`}</span></div><Arena interactive entryValue={tierValue} onStats={setArenaStats} controls={controlsRef} challengeMode={challengeMode} />
+    <div className={`arena-card live-game ${expanded ? "is-expanded" : ""}`} ref={arenaRef}>
+      <div className="arena-head">
+        <div className="arcade-round-timer"><strong><bdi>{time}</bdi></strong><small><Bot /> <bdi>{arenaStats.players}/30</bdi> مشاركاً</small></div>
+        <div className="arcade-match-kills"><span>الإقصاءات</span><strong>{arenaStats.kills}</strong></div>
+        <BalanceLink balance={balance} />
+      </div>
+      <Arena interactive style={style} entryValue={tierValue} onStats={setArenaStats} controls={controlsRef} challengeMode={challengeMode} />
       {expanded && <button className="arena-exit-fullscreen" onClick={() => void toggleFullscreen()} aria-label="الخروج من ملء الشاشة"><Minimize2 /><span>تصغير</span></button>}
-      <div className="combat-hud"><div><Crosshair /><span>الإقصاءات</span><b>{arenaStats.kills}</b></div><div className="risk-score"><Sparkles /><span>نقاط الجولة</span><bdi>SNK {arenaStats.roundScore.toFixed(3)}</bdi></div><div><Crown /><span>الترتيب</span><b>#{rank}</b></div><div><Activity /><span>القيمة</span><bdi>${arenaStats.value.toFixed(3)}</bdi></div></div>
+      <div className="combat-hud"><div className="risk-score"><Sparkles /><span>نقاط الجولة</span><bdi>SNK {arenaStats.roundScore.toFixed(3)}</bdi></div><div><Activity /><span>القيمة</span><bdi>${arenaStats.value.toFixed(3)}</bdi></div></div>
       <div className="inventory-hud"><span><Star /> {arenaStats.stars}<small>نجمة</small></span><span className="coin-slot"><Coins /> {arenaStats.snkCoins}<small>SNK 0.03</small></span></div>
       {arenaStats.coinDropActive && <div className="coin-alert"><Coins /><div><b>هطول عملات SNK</b><span>30 عملة • تختفي خلال 30 ثانية</span></div></div>}
       <VirtualJoystick onSteer={steerSnake} disabled={queued || arenaStats.dead} />
-      <div className="power-dock" aria-label="مزايا الجولة"><button className={activePowers.magnet ? "active" : ""} disabled={!inventory.magnet || arenaStats.dead} onClick={activateMagnet}><Magnet /><span>المغناطيس</span><b>{activePowers.magnet ? "8ث" : inventory.magnet}</b></button><button className={activePowers.speed ? "active speed-active" : ""} disabled={!inventory.speed || arenaStats.dead} onPointerDown={startSpeed} onPointerUp={stopSpeed} onPointerCancel={stopSpeed} onKeyDown={event => { if (event.key === " " || event.key === "Enter") { event.preventDefault(); engageSpeed(); } }} onKeyUp={event => { if (event.key === " " || event.key === "Enter") releaseSpeed(); }} onBlur={releaseSpeed}><Gauge /><span>{activePowers.speed ? "تسارع نشط" : "اضغط مطولاً"}</span><b>{activePowers.speed ? "×1.65" : inventory.speed}</b></button><button className={activePowers.camera ? "active" : ""} disabled={!activePowers.camera && !inventory.camera} onClick={toggleCamera}><Camera /><span>كاميرا واسعة</span><b>{activePowers.camera ? "ON" : inventory.camera}</b></button></div>
+      <div className="power-dock" aria-label="مزايا الجولة"><button className={activePowers.magnet ? "active" : ""} disabled={!inventory.magnet || arenaStats.dead} onClick={activateMagnet}><Magnet /><span>المغناطيس</span><b>{activePowers.magnet ? "8ث" : inventory.magnet}</b></button><button className={activePowers.speed ? "active speed-active" : ""} disabled={(!inventory.speed && !activePowers.speed) || arenaStats.dead} onPointerDown={startSpeed} onPointerUp={stopSpeed} onPointerCancel={stopSpeed} onLostPointerCapture={releaseSpeed} onKeyDown={event => { if (event.key === " " || event.key === "Enter") { event.preventDefault(); engageSpeed(); } }} onKeyUp={event => { if (event.key === " " || event.key === "Enter") releaseSpeed(); }} onBlur={releaseSpeed}><Zap /><span>{activePowers.speed ? "تسارع نشط" : "اضغط مطولاً"}</span><b>{activePowers.speed ? "×1.65" : inventory.speed}</b></button><button className={activePowers.camera ? "active" : ""} disabled={!activePowers.camera && !inventory.camera} onClick={toggleCamera}><Camera /><span>كاميرا واسعة</span><b>{activePowers.camera ? "ON" : inventory.camera}</b></button></div>
       <div className="control-tip"><span className="control-orbit"><Crosshair /></span><span><b>الكمبيوتر</b> الأسهم للتوجيه • اضغط مطولاً على Space للتسارع</span></div>
-      <div className="kill-feed"><span><b>الإقصاء</b> يحوّل قيمة الثعبان إلى 8 نجوم</span><span><b>البقاء للنهاية</b> يحفظ نقاط الجولة في إجمالك</span></div>
+
       {queued && <div className="queue-cover"><div className="spinner-ring" /><h1>اكتملت الغرفة</h1><p>أنت و29 لاعباً آلياً — تبدأ الجولة الآن</p></div>}
       {!queued && arenaStats.dead && <div className="queue-cover death-cover"><Crosshair /><h1>تم إقصاؤك</h1><p>فقدت نقاط الجولة المؤقتة، بينما بقيت عملات SNK التي جمعتها في خانة المخزون.</p><button onClick={() => window.location.reload()}>العب من جديد</button></div>}
     </div>
-    <div className="match-footer"><span><ShieldCheck /> الخادم هو المصدر المعتمد للنتائج • عالم 4200 × 2800</span><span className="demo-pill">رصيد تجريبي — بلا قيمة نقدية</span><Link href="/">مغادرة الجولة</Link></div>
+    <div className="match-footer"><span><ShieldCheck /> جولة تدريبية مع لاعبين آليين · عالم 4200 × 2800</span><span className="demo-pill">رصيد تجريبي — بلا قيمة نقدية</span><Link href="/">مغادرة الجولة</Link></div>
   </div></section>;
 }
 
@@ -263,38 +383,223 @@ function WalletView({ balance, setBalance }: { balance: number; setBalance: Reac
 }
 function Ledger() { return <section className="paper-card content-card ledger"><div className="section-heading"><span>آخر الحركات</span><Activity /></div>{[["مكافأة تسجيل", "+ 3 تذاكر", "اليوم"], ["ربح إقصاء", "+ $0.01", "قبل 12 دقيقة"], ["دخول جولة", "− تذكرة", "قبل 14 دقيقة"]].map(row => <div className="ledger-row" key={row[0]}><div><b>{row[0]}</b><span>{row[2]}</span></div><strong>{row[1]}</strong></div>)}</section>; }
 
+const wheelPrizes = [
+  { label: "$0.01 رصيد", icon: Coins }, { label: "تذكرة $0.01", icon: Ticket },
+  { label: "$0.05 رصيد", icon: Star }, { label: "تذكرة $0.10", icon: Zap },
+  { label: "قسيمة متجر", icon: Gift }, { label: "تذكرة $1.00", icon: Crown },
+];
+
 function RouletteView() {
-  const [spins, setSpins] = useState(3); const [angle, setAngle] = useState(0); const [result, setResult] = useState(""); const [busy, setBusy] = useState(false);
-  const spin = async () => { if (!spins || busy) return; setBusy(true); setResult(""); const rewards = ["$0.01 رصيد", "تذكرة $0.01", "$0.05 رصيد", "تذكرة $0.10", "قسيمة متجر", "تذكرة $1.00"]; const index = Math.floor(Math.random() * 3); try { await apiRequest("/api/roulette/spin", { method: "POST" }); } catch {} setAngle(a => a + 1440 + index * 60 + 18); setSpins(s => s - 1); window.setTimeout(() => { setResult(`ربحت ${rewards[index]}`); setBusy(false); }, 1650); };
-  return <Page title="روليت المكافآت" subtitle="الجوائز الأقل تكلفة أكثر احتمالاً"><section className="roulette-layout"><div className="wheel-wrap"><div className="wheel-pointer" /><div className="reward-wheel" style={{ transform: `rotate(${angle}deg)` }}><span>1¢</span><span>جولة</span><span>5¢</span><span>10¢</span><span>قسيمة</span><span>$1</span></div><div className="wheel-center">S</div></div><div className="paper-card spin-panel"><Sparkles /><span className="eyebrow">لفاتك المتاحة</span><strong className="spin-count">{spins}</strong><Button onClick={spin} disabled={!spins || busy} className="play-button">{busy ? "تدور الآن…" : "لفّ الروليت"}</Button>{result && <div className="prize-result">{result}</div>}<p className="microcopy">يُحسم الناتج على الخادم قبل بدء الحركة. كل الجوائز تجريبية.</p></div></section></Page>;
+  const [spins, setSpins] = useState(3);
+  const [angle, setAngle] = useState(0);
+  const [result, setResult] = useState("");
+  const [busy, setBusy] = useState(false);
+  const spin = async () => {
+    if (!spins || busy) return;
+    setBusy(true);
+    setResult("");
+    const index = Math.floor(Math.random() * 3);
+    try {
+      await apiRequest("/api/roulette/spin", { method: "POST" });
+    } catch {
+      // Keep the practice wheel available when the account API is unavailable.
+    }
+    setAngle(current => {
+      const stop = (360 - (index * 60 + 30)) % 360;
+      return current + 1440 + (stop - current % 360 + 360) % 360;
+    });
+    setSpins(current => current - 1);
+    window.setTimeout(() => {
+      setResult(`ربحت ${wheelPrizes[index].label}`);
+      setBusy(false);
+    }, 1650);
+  };
+  return <Page title="روليت المكافآت">
+    <section className="arcade-roulette">
+      <div className="arcade-wheel" dir="ltr" aria-hidden="true">
+        <div className="arcade-wheel-pointer" />
+        <div className="arcade-wheel-face" style={{ transform: `rotate(${angle}deg)` }}>
+          {wheelPrizes.map(({ icon: Icon, label }, index) =>
+            <div className="arcade-wheel-prize" style={{ "--slice": `${index * 60 + 30}deg` } as React.CSSProperties} key={label}>
+              <Icon />
+            </div>
+          )}
+        </div>
+        <div className="arcade-wheel-hub"><Star /></div>
+      </div>
+      <div className="arcade-spin-actions">
+        <button type="button" className="arcade-cta" disabled={!spins || busy} onClick={() => void spin()}>
+          <Sparkles aria-hidden="true" /><span>{busy ? "تدور الآن…" : "لفّ الروليت"}<small>{spins} لفات متاحة</small></span>
+        </button>
+        <div aria-live="polite">{result && <p className="arcade-result">{result}</p>}</div>
+        <small>رصيد تجريبي — بلا قيمة نقدية</small>
+      </div>
+    </section>
+  </Page>;
+}
+
+const skinPresets = [
+  { name: "الملك الأحمر", primary: "#d64c37", secondary: "#f1ae54", hue: 0 },
+  { name: "الزمرد", primary: "#a8bb42", secondary: "#ffc65c", hue: 52 },
+  { name: "الياقوت الأزرق", primary: "#527ddd", secondary: "#d1ebff", hue: 196 },
+  { name: "الأرجواني", primary: "#b54d97", secondary: "#ffd0ed", hue: 301 },
+  { name: "الذهبي", primary: "#e59c28", secondary: "#fff1a0", hue: 26 },
+  { name: "العاجي", primary: "#b6a78b", secondary: "#fff1cc", hue: 0, desaturate: .8 },
+  { name: "النحاسي", primary: "#986634", secondary: "#ffb86c", hue: 18, brightness: .72 },
+  { name: "المرجاني", primary: "#e37579", secondary: "#ffe8ce", hue: 332 },
+];
+const accentColors = ["#ef4f4f", "#4fc798", "#ffd858", "#4d7bea", "#923cba", "#f58b41"];
+
+function skinFilter(index: number) {
+  const skin = skinPresets[index];
+  return `hue-rotate(${skin.hue}deg) saturate(${1 - (skin.desaturate ?? 0)}) brightness(${skin.brightness ?? 1})`;
 }
 
 function SnakeDesigner({ style, setStyle }: { style: SnakeStyle; setStyle: (s: SnakeStyle) => void }) {
-  const colors = ["#ef4f4f", "#4fc798", "#ffd858", "#4d7bea", "#923cba", "#f58b41"];
-  return <Page title="تصميم ثعبانك" subtitle="اختر ألوانك ونمطك قبل دخول الحلبة"><div className="designer-layout"><section className="arena-card designer-preview"><Arena style={style} /><div className="designer-name">SNAKES • HUMAM</div></section><section className="paper-card content-card"><Label>اللون الأساسي</Label><div className="color-row">{colors.map(c => <button key={c} aria-label={`اختيار اللون ${c}`} className={style.primary === c ? "selected" : ""} style={{ background: c }} onClick={() => setStyle({ ...style, primary: c })} />)}</div><Label>لون الزخرفة</Label><div className="color-row">{colors.map(c => <button key={c} aria-label={`اختيار اللون ${c}`} className={style.secondary === c ? "selected" : ""} style={{ background: c }} onClick={() => setStyle({ ...style, secondary: c })} />)}</div><Label>النمط</Label><div className="pattern-row">{(["dots", "bands", "stars"] as const).map(p => <button key={p} className={style.pattern === p ? "active" : ""} onClick={() => setStyle({ ...style, pattern: p })}>{p === "dots" ? "نقاط" : p === "bands" ? "شرائط" : "نجوم"}</button>)}</div><Button className="wide-button" onClick={() => void apiRequest("/api/profile/snake", { method: "PATCH", body: JSON.stringify(style) })}>حفظ التصميم</Button></section></div></Page>;
+  const [saved, setSaved] = useState("");
+  const index = Math.max(0, skinPresets.findIndex(skin => skin.primary === style.primary));
+  const choose = (next: number) => {
+    const skin = skinPresets[(next + skinPresets.length) % skinPresets.length];
+    setSaved("");
+    setStyle({ ...style, primary: skin.primary, secondary: skin.secondary });
+  };
+  const save = () => {
+    try {
+      window.localStorage.setItem(snakeStyleKey, JSON.stringify(style));
+      setSaved("تم حفظ التصميم على هذا الجهاز.");
+    } catch {
+      setSaved("تعذّر حفظ التصميم على هذا الجهاز.");
+    }
+    void apiRequest("/api/profile/snake", { method: "PATCH", body: JSON.stringify(style) }).catch(() => undefined);
+  };
+  return <Page title="تصميم الثعبان">
+    <section className="arcade-designer">
+      <div className="arcade-skin-preview">
+        <div className="arcade-skin-art" style={{ filter: skinFilter(index) }} aria-hidden="true" />
+        <button className="arcade-icon-button skin-prev" type="button" aria-label="المظهر السابق" onClick={() => choose(index - 1)}><ChevronLeft /></button>
+        <button className="arcade-icon-button skin-next" type="button" aria-label="المظهر التالي" onClick={() => choose(index + 1)}><ChevronLeft /></button>
+        <strong className="arcade-skin-name">{skinPresets[index].name}</strong>
+      </div>
+      <div className="arcade-skin-controls">
+        <div className="arcade-skins" role="group" aria-label="المظاهر">
+          {skinPresets.map((skin, i) => <button key={skin.name} aria-label={skin.name} aria-pressed={index === i} type="button" onClick={() => choose(i)}>
+            <span style={{ filter: skinFilter(i) }} aria-hidden="true" />
+            {index === i && <Check aria-hidden="true" />}
+          </button>)}
+        </div>
+        <div className="arcade-segments" role="group" aria-label="النمط">
+          {(["dots", "bands", "stars"] as const).map(pattern =>
+            <button key={pattern} type="button" aria-pressed={pattern === style.pattern}
+              onClick={() => { setSaved(""); setStyle({ ...style, pattern }); }}>
+              {pattern === "dots" ? "نقاط" : pattern === "bands" ? "شرائط" : "نجوم"}
+            </button>
+          )}
+        </div>
+        <details className="arcade-accent-picker">
+          <summary>لون الزخرفة</summary>
+          <div role="group" aria-label="لون الزخرفة">
+            {accentColors.map(color => <button key={color} type="button" aria-label={color}
+              aria-pressed={color === style.secondary} style={{ backgroundColor: color }}
+              onClick={() => { setSaved(""); setStyle({ ...style, secondary: color }); }} />)}
+          </div>
+        </details>
+        <button className="arcade-cta" type="button" onClick={save}>حفظ التصميم</button>
+        <div aria-live="polite">{saved && <p className="arcade-result">{saved}</p>}</div>
+      </div>
+    </section>
+  </Page>;
 }
 
 function ReferralsView() {
-  const [copied, setCopied] = useState(false); const code = "SNAKES-HM25";
-  return <Page title="الإحالات" subtitle="شارك سنيكس واكسب جولات ولفات"><div className="stats-grid"><Stat icon={Users} value="25" label="إجمالي الإحالات" /><Stat icon={ShieldCheck} value="10" label="إحالات نشطة" /><Stat icon={CircleDollarSign} value="$1.72" label="عمولات تجريبية" /></div><section className="paper-card referral-card"><UserRoundPlus /><div><span className="eyebrow">رابط دعوتك</span><h2>ادعُ صديقاً إلى الحلبة</h2><p>تحصل عند التسجيل على 3 جولات $0.01 و3 لفات. وبعد أول إيداع مؤهل تحصل على 5 جولات $0.10 و5 لفات.</p></div><div className="referral-code"><bdi>snakes.game/r/{code}</bdi><Button onClick={() => { void navigator.clipboard?.writeText(`https://snakes.game/r/${code}`); setCopied(true); }}><Clipboard />{copied ? "تم النسخ" : "نسخ"}</Button></div></section><section className="paper-card content-card"><div className="section-heading"><span>كيف تعمل العمولة؟</span><Share2 /></div><p>عندما يربح صديق نشط من إقصاء لاعب، تحصل أنت على 20% من حصة سنيكس. لا يُخصم شيء من ربح صديقك.</p></section></Page>;
+  const [status, setStatus] = useState("");
+  const code = "SNAKES-HM25";
+  const invitePath = `/register?ref=${code}`;
+  const copyInvite = async () => {
+    try {
+      await navigator.clipboard.writeText(new URL(invitePath, window.location.origin).href);
+      setStatus("تم نسخ رابط الدعوة.");
+    } catch {
+      setStatus("تعذّر النسخ. يمكنك فتح الرابط ونسخه من شريط العنوان.");
+    }
+  };
+  return <Page title="الإحالات">
+    <section className="arcade-referrals">
+      <div className="arcade-referral-art" aria-hidden="true" />
+      <div className="arcade-referral-panel">
+        <h2>ادعُ أصدقاءك واكسب مكافآت</h2>
+        <div className="arcade-referral-rewards">
+          <div><Gift aria-hidden="true" /><strong>عند التسجيل</strong><span>3 جولات <bdi>$0.01</bdi> و3 لفات</span></div>
+          <div><Ticket aria-hidden="true" /><strong>بعد أول إيداع مؤهل</strong><span>5 جولات <bdi>$0.10</bdi> و5 لفات</span></div>
+        </div>
+        <div className="arcade-referral-link">
+          <span>رابط الدعوة التجريبي</span>
+          <div><Link href={invitePath}><bdi>{code}</bdi></Link>
+            <button type="button" onClick={() => void copyInvite()} aria-label="نسخ رابط الدعوة"><Clipboard /></button></div>
+        </div>
+        <button type="button" className="arcade-cta" onClick={() => void copyInvite()}><Share2 /> نسخ رابط الدعوة</button>
+        <div aria-live="polite">{status && <p className="arcade-result">{status}</p>}</div>
+        <p>تحصل أيضاً على 20% من حصة سنيكس من أرباح الإقصاء لكل إحالة نشطة.</p>
+      </div>
+    </section>
+  </Page>;
 }
 
 function SettingsView() {
-  const [sound, setSound] = useState(true); const [music, setMusic] = useState(false); const [vibration, setVibration] = useState(true);
-  return <Page title="الإعدادات" subtitle="اضبط التحكم والصوت بما يناسب لعبك"><div className="settings-grid"><section className="paper-card content-card"><Setting icon={Volume2} label="المؤثرات الصوتية"><Switch checked={sound} onCheckedChange={setSound} /></Setting><Setting icon={Sparkles} label="الموسيقى"><Switch checked={music} onCheckedChange={setMusic} /></Setting><Setting icon={Activity} label="الاهتزاز"><Switch checked={vibration} onCheckedChange={setVibration} /></Setting></section><section className="paper-card content-card"><Setting icon={SlidersHorizontal} label="حساسية التوجيه"><Slider defaultValue={[62]} max={100} step={1} /></Setting><Setting icon={Gamepad2} label="جودة الرسوم"><div className="quality-pills"><button>منخفضة</button><button className="active">متوسطة</button><button>عالية</button></div></Setting></section></div></Page>;
+  const [sound, setSound] = useState(true);
+  const [music, setMusic] = useState(false);
+  const [vibration, setVibration] = useState(true);
+  const [quality, setQuality] = useState("متوسطة");
+  return <Page title="الإعدادات">
+    <section className="arcade-settings">
+      <div className="arcade-account">
+        <div className="arcade-avatar" aria-hidden="true"><Crown /></div>
+        <div><strong>ملف اللاعب</strong><small>الحساب التجريبي</small></div>
+        <Link href="/login" className="arcade-compact-cta">تسجيل الدخول</Link>
+      </div>
+      <div className="paper-card content-card">
+        <Setting icon={Volume2} label="المؤثرات الصوتية"><Switch aria-label="المؤثرات الصوتية" checked={sound} onCheckedChange={setSound} /></Setting>
+        <Setting icon={Sparkles} label="الموسيقى"><Switch aria-label="الموسيقى" checked={music} onCheckedChange={setMusic} /></Setting>
+        <Setting icon={Activity} label="الاهتزاز"><Switch aria-label="الاهتزاز" checked={vibration} onCheckedChange={setVibration} /></Setting>
+        <Setting icon={SlidersHorizontal} label="حساسية التوجيه"><Slider aria-label="حساسية التوجيه" defaultValue={[62]} max={100} step={1} /></Setting>
+        <Setting icon={Gamepad2} label="جودة الرسوم"><div className="arcade-segments quality-pills">
+          {["منخفضة", "متوسطة", "عالية"].map(option => <button key={option} type="button" aria-pressed={option === quality}
+            onClick={() => setQuality(option)}>{option}</button>)}
+        </div></Setting>
+      </div>
+    </section>
+  </Page>;
 }
-function Setting({ icon: Icon, label, children }: { icon: typeof Home; label: string; children: React.ReactNode }) { return <div className="setting-row"><span><Icon />{label}</span>{children}</div>; }
+
+function Setting({ icon: Icon, label, children }: { icon: typeof Home; label: string; children: React.ReactNode }) {
+  return <div className="setting-row"><span><Icon />{label}</span>{children}</div>;
+}
 
 function StoreView() {
   const [inventory, setInventory] = useState({ magnet: 0, speed: 0, camera: 0, premiumSpin: 0 }); const [notice, setNotice] = useState("");
   const products = [
     { code: "magnet", title: "المغناطيس", description: "اجذب نجوم الإقصاء البعيدة لمدة 8 ثوانٍ.", price: "$0.25", units: "استخدام واحد", icon: Magnet, tone: "mint" },
-    { code: "speed", title: "دفعة السرعة", description: "اضغط مطولاً للتسارع واترك الزر للعودة للسرعة الطبيعية.", price: "$0.15", units: "3 دفعات", icon: Gauge, tone: "coral" },
-    { code: "camera", title: "كاميرا الجمهور", description: "رؤية افتراضية واسعة لتتبّع توزيع العملات والنجوم.", price: "$0.50", units: "جولة واحدة", icon: Camera, tone: "blue" },
+    { code: "speed", title: "دفعة السرعة", description: "اضغط مطولاً للتسارع واترك الزر للعودة للسرعة الطبيعية.", price: "$0.15", units: "3 دفعات", icon: Zap, tone: "coral" },
+    { code: "camera", title: "كاميرا الجمهور", description: "رؤية افتراضية واسعة لتتبّع توزيع العملات والنجوم.", price: "$0.50", units: "جولة واحدة", icon: Eye, tone: "blue" },
     { code: "premiumSpin", apiCode: "premium_spin", title: "لفة روليت خاصة", description: "لفة بسعر خاص ضمن عجلة الجوائز المميزة.", price: "$0.10", units: "لفة واحدة", icon: Ticket, tone: "yellow" },
   ] as const;
   const purchase = async (product: typeof products[number]) => { setNotice("جارٍ تجهيز الميزة…"); try { await apiRequest("/api/store/purchase", { method: "POST", body: JSON.stringify({ item_code: "apiCode" in product ? product.apiCode : product.code, quantity: 1 }) }); } catch {} setInventory(current => ({ ...current, [product.code]: current[product.code] + (product.code === "speed" ? 3 : 1) })); setNotice(`تمت إضافة ${product.title} إلى مخزونك التجريبي.`); };
-  return <Page title="متجر المزايا" subtitle="جهّز جولتك بالمغناطيس والسرعة والكاميرا واللفات الخاصة"><section className="store-hero"><div><span className="eyebrow">SNK LOADOUT</span><h2>اختر ميزتك قبل دخول الحلبة</h2><p>تظهر أزرار المزايا المشتراة أسفل شاشة اللعب، ويظل تفعيلها بيد اللاعب.</p></div><div className="store-balance"><PackageOpen /><span>مخزونك</span><strong>{Object.values(inventory).reduce((sum, count) => sum + count, 0)}</strong></div></section>{notice && <div className="success-note">{notice}</div>}<div className="product-grid">{products.map(product => <article className={`paper-card product-card ${product.tone}`} key={product.code}><span className="product-icon"><product.icon /></span><div><span className="eyebrow">{product.units}</span><h3>{product.title}</h3><p>{product.description}</p></div><div className="product-buy"><strong><bdi>{product.price}</bdi></strong><Button onClick={() => void purchase(product)}>شراء تجريبي</Button></div><span className="owned-badge">المخزون: {inventory[product.code]}</span></article>)}</div><section className="paper-card store-note"><ShieldCheck /><div><b>مزايا عادلة وخاضعة للخادم</b><span>لا تغيّر أي ميزة قواعد الاصطدام أو نتيجة الإقصاء. جميع المشتريات تجريبية.</span></div></section></Page>;
+  return <Page title="متجر المزايا">
+    <section className="arcade-shop">
+      <div className="arcade-shop-heading"><PackageOpen /><h2>المزايا</h2>
+        <span>في المخزون <bdi>{Object.values(inventory).reduce((sum, count) => sum + count, 0)}</bdi></span>
+      </div>
+      <div className="arcade-product-list">
+        {products.map(product => <article className="arcade-product" key={product.code}>
+          <span className="product-icon"><product.icon /></span>
+          <div><h3>{product.title}</h3><p>{product.description}</p><small>{product.units} · المخزون {inventory[product.code]}</small></div>
+          <button type="button" className="arcade-compact-cta" onClick={() => void purchase(product)} aria-label={`شراء تجريبي: ${product.title} ${product.price}`}><bdi>{product.price}</bdi></button>
+        </article>)}
+      </div>
+      <div aria-live="polite">{notice && <p className="arcade-result">{notice}</p>}</div>
+      <Link href="/roulette" className="arcade-cta"><Gift /> فتح الروليت</Link>
+      <p className="arcade-demo">رصيد تجريبي — بلا قيمة نقدية</p>
+    </section>
+  </Page>;
 }
 
 function VsPlusView() {
@@ -310,18 +615,64 @@ function AdminView() {
 
 function AuthView({ register = false }: { register?: boolean }) {
   const [message, setMessage] = useState("");
+  const referral = useSearchParams().get("ref") ?? "";
   const submit = async (e: React.FormEvent<HTMLFormElement>) => { e.preventDefault(); const fd = new FormData(e.currentTarget); const body = { email: fd.get("email"), password: fd.get("password"), referral_code: fd.get("referral") || undefined }; try { const result = await apiRequest(register ? "/api/auth/register" : "/api/auth/login", { method: "POST", body: JSON.stringify(body) }); setMessage(result ? "تم بنجاح. جارٍ فتح اللوبي…" : "وضع العرض: تم التحقق من النموذج."); } catch { setMessage("تعذر الاتصال بالخادم. يمكنك متابعة العرض التجريبي."); } };
-  return <div className="auth-shell"><Link href="/" className="brand"><span className="brand-mark">S</span><div><strong>SNAKES</strong><small>سنيكس</small></div></Link><form className="paper-card auth-card" onSubmit={submit}><span className="eyebrow">رصيد تجريبي — بلا قيمة نقدية</span><h1>{register ? "أنشئ حسابك" : "أهلاً بعودتك"}</h1><p>{register ? "ستحصل على 3 جولات $0.01 و3 لفات روليت." : "ادخل إلى رصيدك وجولاتك المحفوظة."}</p><Label htmlFor="email">البريد الإلكتروني</Label><Input id="email" name="email" type="email" required placeholder="name@example.com" className="ltr-input" /><Label htmlFor="password">كلمة المرور</Label><Input id="password" name="password" type="password" required minLength={8} className="ltr-input" />{register && <><Label htmlFor="referral">رمز الإحالة — اختياري</Label><Input id="referral" name="referral" className="ltr-input" placeholder="SNAKES-HM25" /></>}<Button className="play-button" type="submit">{register ? "إنشاء الحساب" : "تسجيل الدخول"}</Button>{message && <div className="success-note">{message}</div>}<Link className="auth-switch" href={register ? "/login" : "/register"}>{register ? "لديك حساب؟ سجّل الدخول" : "لا تملك حساباً؟ أنشئ واحداً"}</Link></form></div>;
+  return <div className="auth-shell"><Link href="/" className="brand"><span className="brand-mark">S</span><div><strong>SNAKES</strong><small>سنيكس</small></div></Link><form className="paper-card auth-card" onSubmit={submit}><span className="eyebrow">رصيد تجريبي — بلا قيمة نقدية</span><h1>{register ? "أنشئ حسابك" : "أهلاً بعودتك"}</h1><p>{register ? "ستحصل على 3 جولات $0.01 و3 لفات روليت." : "ادخل إلى رصيدك وجولاتك المحفوظة."}</p><Label htmlFor="email">البريد الإلكتروني</Label><Input id="email" name="email" type="email" required placeholder="name@example.com" className="ltr-input" /><Label htmlFor="password">كلمة المرور</Label><Input id="password" name="password" type="password" required minLength={8} className="ltr-input" />{register && <><Label htmlFor="referral">رمز الإحالة — اختياري</Label><Input id="referral" name="referral" defaultValue={referral} className="ltr-input" placeholder="SNAKES-HM25" /></>}<Button className="play-button" type="submit">{register ? "إنشاء الحساب" : "تسجيل الدخول"}</Button>{message && <div className="success-note">{message}</div>}<Link className="auth-switch" href={register ? "/login" : "/register"}>{register ? "لديك حساب؟ سجّل الدخول" : "لا تملك حساباً؟ أنشئ واحداً"}</Link></form></div>;
 }
 
-function Page({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) { return <section className="page-content"><div className="page-title"><div><span className="eyebrow">SNAKES</span><h1>{title}</h1><p>{subtitle}</p></div><Link href="/" className="back-link">العودة للحلبة <ChevronLeft /></Link></div>{children}</section>; }
+function LeaderboardView() {
+  const [sort, setSort] = useState<"earnings" | "kills">("earnings");
+  const sorted = [...leaders].sort((a, b) => b[sort] - a[sort]);
+  return <Page title="لوحة الصدارة">
+    <section className="arcade-leaderboard">
+      <Trophy className="arcade-leaderboard-trophy" aria-hidden="true" />
+      <div className="arcade-segments" role="group" aria-label="ترتيب اللاعبين">
+        <button type="button" aria-pressed={sort === "earnings"} onClick={() => setSort("earnings")}>الأرباح</button>
+        <button type="button" aria-pressed={sort === "kills"} onClick={() => setSort("kills")}>الإقصاءات</button>
+      </div>
+      <Table>
+        <caption>بيانات تجريبية</caption>
+        <TableHeader><TableRow><TableHead>الترتيب</TableHead><TableHead>اللاعب</TableHead><TableHead>الإقصاءات</TableHead><TableHead>الأرباح</TableHead></TableRow></TableHeader>
+        <TableBody>
+          {sorted.map(({ name, kills, earnings }, index) => <TableRow key={name}>
+            <TableCell><span className="arcade-rank">{index + 1}</span></TableCell>
+            <TableCell><span className="arcade-ranked-player"><span aria-hidden="true">{name[0]}</span>{name}</span></TableCell>
+            <TableCell><bdi>{kills}</bdi></TableCell>
+            <TableCell><bdi>{"$" + (earnings / 100).toFixed(2)}</bdi></TableCell>
+          </TableRow>)}
+        </TableBody>
+      </Table>
+    </section>
+  </Page>;
+}
+
+function Page({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) {
+  return <section className="page-content arcade-page">
+    <div className="arcade-page-title"><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div>
+    {children}
+  </section>;
+}
 function Stat({ icon: Icon, value, label }: { icon: typeof Home; value: string; label: string }) { return <div className="paper-card stat-card"><Icon /><div><strong><bdi>{value}</bdi></strong><span>{label}</span></div></div>; }
 
 export function SnakesApp({ initialView }: { initialView: View }) {
-  const [balance, setBalance] = useState(12); const [snakeStyle, setSnakeStyle] = useState<SnakeStyle>({ primary: "#ef4f4f", secondary: "#fff4d1", pattern: "dots" });
+  const [balance, setBalance] = useState(12);
+  const [snakeStyle, setSnakeStyle] = useState<SnakeStyle>(defaultSnake);
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(snakeStyleKey) ?? "null");
+      const skin = skinPresets.find(preset => preset.primary === saved?.primary);
+      if (skin && ["dots", "bands", "stars"].includes(saved.pattern)) {
+        const secondary = accentColors.includes(saved.secondary) ? saved.secondary : skin.secondary;
+        setSnakeStyle({ primary: skin.primary, secondary, pattern: saved.pattern });
+      }
+    } catch {
+      // Storage can be unavailable in private browsing.
+    }
+  }, []);
   let content: React.ReactNode;
   switch (initialView) {
-    case "game": content = <GameView />; break;
+    case "game": content = <GameView balance={balance} style={snakeStyle} />; break;
+    case "leaderboard": content = <LeaderboardView />; break;
     case "wallet": content = <WalletView balance={balance} setBalance={setBalance} />; break;
     case "roulette": content = <RouletteView />; break;
     case "snake": content = <SnakeDesigner style={snakeStyle} setStyle={setSnakeStyle} />; break;
@@ -335,5 +686,10 @@ export function SnakesApp({ initialView }: { initialView: View }) {
     default: content = <Lobby />;
   }
   if (initialView === "login" || initialView === "register") return content;
-  return <main className={`app-shell ${initialView === "game" ? "game-app-shell" : ""} ${initialView === "lobby" ? "lobby-app-shell" : ""}`} dir="rtl"><Header active={initialView} balance={balance} />{content}<footer className="app-footer"><span>Snakes Prototype</span><span>جميع الأرصدة والعمليات تجريبية</span><Link href="/admin">دخول الإدارة</Link></footer></main>;
+  const isGame = initialView === "game";
+  return <main className={`app-shell arcade-shell ${isGame ? "game-app-shell" : ""}`} data-view={initialView} dir="rtl">
+    {!isGame && <Header active={initialView} balance={balance} />}
+    {content}
+    {!isGame && <BottomNav active={initialView} />}
+  </main>;
 }

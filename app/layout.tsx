@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { PwaInstallPrompt } from "@/components/pwa-install-prompt";
 import "./globals.css";
+import "./arcade.css";
 
 export const metadata: Metadata = {
   title: "Snakes — سنيكس",

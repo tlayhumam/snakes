@@ -1,4 +1,4 @@
-const CACHE_NAME = "snakes-shell-v4";
+const CACHE_NAME = "snakes-shell-v5";
 const SHELL = ["/", "/manifest.webmanifest", "/favicon.svg", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", event => {
@@ -20,7 +20,10 @@ self.addEventListener("fetch", event => {
   if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
 
   if (request.mode === "navigate") {
-    event.respondWith(fetch(request).catch(() => caches.match("/")).then(response => response || Response.error()));
+    event.respondWith(fetch(request).catch(async () => {
+      if (url.pathname === "/") return await caches.match("/") ?? Response.error();
+      return Response.error();
+    }));
     return;
   }
 
