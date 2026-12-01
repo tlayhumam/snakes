@@ -398,6 +398,19 @@ body:has(.game-app-shell) .pwa-install { display: none; }
   .arcade-page-title { margin-bottom: 17px; }
   .arcade-shell .match-footer { display: none; }
   .arcade-shell .live-game .arena-canvas { height: max(405px, calc(100dvh - var(--match-bar) - 16px)); }
+  .arcade-shell .live-game.is-expanded .arena-head, .arcade-shell .live-game:fullscreen .arena-head {
+    padding-left: max(54px, calc(env(safe-area-inset-left) + 48px));
+  }
+  .arcade-shell .arena-exit-fullscreen {
+    left: max(5px, env(safe-area-inset-left));
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+  .arcade-shell .arena-exit-fullscreen span { display: none; }
+  .arena-round-score { min-width: 0; }
+  .arena-round-counts { gap: 5px; }
   .arcade-shell .control-tip { display: none; }
   .arcade-shell .virtual-joystick { width: 108px; left: max(6px, env(safe-area-inset-left)); bottom: 9px; }
   .arcade-shell .joystick-base { width: 92px; }
