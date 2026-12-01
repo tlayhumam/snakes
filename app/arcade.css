@@ -315,7 +315,7 @@
 .arcade-spin-actions .arcade-cta { width: min(100%, 265px); }
 .arcade-spin-actions > small { color: #fff2c9; text-shadow: 0 1px #321905; }
 
-.arcade-shell.game-app-shell { --match-bar: 50px; min-height: 100dvh; padding: 0; background: #1c130a; }
+.arcade-shell.game-app-shell { --match-bar: 50px; --arena-hud-height: 58px; min-height: 100dvh; padding: 0; background: #1c130a; }
 .arcade-shell .play-experience { width: min(100%, 1440px); margin: 0 auto; }
 .arcade-shell .game-stage { background: #20160a; border-color: #78501d; border-radius: 0; box-shadow: none; padding: 5px 8px; }
 .arcade-shell .match-commandbar { display: flex; justify-content: space-between; min-height: var(--match-bar); padding: 0 0 5px; }
@@ -332,10 +332,11 @@
 }
 .arcade-shell .live-game .arena-canvas { height: max(415px, calc(100dvh - 116px)); min-height: 0; }
 .arcade-shell .live-game .arena-head {
-  min-height: 58px;
+  min-height: var(--arena-hud-height);
   display: flex;
   direction: ltr;
   justify-content: space-between;
+  align-items: center;
   gap: 7px;
   padding: 4px 10px;
   border-bottom: 1px solid #d2993d;
@@ -343,19 +344,22 @@
   background: linear-gradient(#ffdd79, #e6a12c);
   box-shadow: inset 0 1px #ffeb9e, 0 4px 9px #140d06a6;
 }
-.arcade-round-timer { display: grid; min-width: 85px; align-content: center; }
-.arcade-round-timer strong { font-size: 26px; line-height: 1; }
-.arcade-round-timer small { display: flex; gap: 4px; align-items: center; font-size: 12px; font-weight: 800; direction: rtl; justify-content: start; white-space: nowrap; }
-.arcade-shell .arcade-round-timer svg { width: 13px; height: 13px; color: #60300a; }
-.arcade-match-kills { display: grid; gap: 2px; padding: 4px 7px; text-align: center; border: 1px solid #9c6825; border-radius: 7px; background: #3d250c; color: #ffe5a4; }
-.arcade-match-kills span { font-size: 11px; }
-.arcade-match-kills strong { font-size: 18px; line-height: 1; }
-.arena-head .arcade-balance { direction: rtl; box-shadow: none; }
-.arcade-shell .combat-hud { top: 67px; right: 8px; }
-.arcade-shell .inventory-hud { top: 67px; left: 8px; }
-.arcade-shell .combat-hud > div, .arcade-shell .inventory-hud > span, .arcade-shell .control-tip { background: #281b0ddc; border-color: #c7934b87; color: #fff0c7; }
-.arcade-shell .combat-hud svg, .arcade-shell .combat-hud bdi, .arcade-shell .inventory-hud small { color: #ffd578; }
-.arcade-shell .coin-alert { top: 122px; min-width: 0; padding: 4px 8px; border-color: #cda14c; box-shadow: none; animation: arena-coin-toast 4s forwards; }
+.arcade-round-timer { display: grid; gap: 3px; align-content: center; }
+.arcade-shell .arcade-round-timer strong { font-size: 24px; line-height: 1; }
+.arena-round-counts, .arena-round-counts > span, .arena-pickups, .arena-pickups > span { display: flex; align-items: center; }
+.arena-round-counts { gap: 7px; font-size: 11px; font-weight: 800; }
+.arena-round-counts > span { gap: 3px; }
+.arcade-shell .arena-round-counts svg { width: 12px; height: 12px; color: #72400a; }
+.arena-round-score { display: grid; justify-items: center; min-width: 92px; gap: 1px; line-height: 1.07; }
+.arena-round-score > span { font-size: 11px; font-weight: 800; direction: rtl; }
+.arcade-shell .arena-round-score strong { font-size: clamp(14px, 3vw, 19px); white-space: nowrap; }
+.arena-round-score small { font-size: 11px; color: #65360e; font-weight: 700; }
+.arena-pickups { min-height: 32px; padding: 0 7px; gap: 6px; border: 1px solid #9c6825; border-radius: 9px; background: #38230d; color: #fff0c0; font-size: 13px; font-weight: 900; }
+.arena-pickups > span { min-width: 25px; justify-content: center; gap: 4px; }
+.arena-pickups > span + span { padding-left: 6px; border-left: 1px solid #98703b; }
+.arcade-shell .arena-pickups svg { width: 14px; height: 14px; color: #ffce6d; }
+.arcade-shell .control-tip { background: #281b0ddc; border-color: #c7934b87; color: #fff0c7; }
+.arcade-shell .coin-alert { top: calc(var(--arena-hud-height) + 6px); min-width: 0; padding: 4px 8px; border-color: #cda14c; box-shadow: none; animation: arena-coin-toast 4s forwards; }
 .arcade-shell .coin-alert svg { width: 15px; }
 .arcade-shell .coin-alert b { font-size: 12px; }
 .arcade-shell .coin-alert span { display: none; }
@@ -377,9 +381,10 @@
 .arcade-shell .match-footer svg, .arcade-shell .match-footer a { color: #f9cb76; }
 .arcade-shell .queue-cover, .arcade-shell .death-cover { background: #23170de0; }
 .arcade-shell .queue-cover p { color: #f2d99f; }
+.arcade-shell .death-cover .arena-death-reason { font-weight: 800; color: #ffe9ae; }
 .arcade-shell .live-game.is-expanded, .arcade-shell .live-game:fullscreen { border: 0; border-radius: 0; }
 .arcade-shell .live-game.is-expanded .arena-canvas, .arcade-shell .live-game:fullscreen .arena-canvas { height: auto; flex: 1; }
-.arcade-shell .live-game.is-expanded .arena-head, .arcade-shell .live-game:fullscreen .arena-head { flex: 0 0 58px; padding-left: max(55px, env(safe-area-inset-left)); }
+.arcade-shell .live-game.is-expanded .arena-head, .arcade-shell .live-game:fullscreen .arena-head { flex: 0 0 var(--arena-hud-height); padding-left: max(49px, calc(env(safe-area-inset-left) + 42px)); }
 body:has(.arcade-shell:not(.game-app-shell)) .pwa-install { bottom: calc(72px + env(safe-area-inset-bottom)); }
 body:has(.game-app-shell) .pwa-install { display: none; }
 
@@ -403,13 +408,12 @@ body:has(.game-app-shell) .pwa-install { display: none; }
 
 @media (orientation: landscape) and (max-height: 620px) {
   .arcade-shell .game-stage { padding: 2px 5px; }
-  .arcade-shell.game-app-shell { --match-bar: 44px; }
+  .arcade-shell.game-app-shell { --match-bar: 44px; --arena-hud-height: 46px; }
   .arcade-shell .live-game .arena-canvas { height: calc(100dvh - var(--match-bar) - 13px); }
-  .arcade-shell .live-game .arena-head { min-height: 46px; }
-  .arcade-shell .live-game.is-expanded .arena-head, .arcade-shell .live-game:fullscreen .arena-head { flex-basis: 46px; }
-  .arcade-shell .combat-hud, .arcade-shell .inventory-hud { top: 51px; }
-  .arcade-shell .coin-alert { top: 51px; }
-  .arcade-shell .arena-head .arcade-balance { min-height: 38px; }
+  .arcade-shell .arcade-round-timer strong { font-size: 21px; }
+  .arena-round-score { grid-template-columns: auto auto; column-gap: 6px; justify-content: center; }
+  .arena-round-score > small { grid-column: 2; grid-row: 1; }
+  .arena-round-score > strong { grid-column: 1 / -1; grid-row: 2; }
 }
 
 @media (prefers-reduced-motion: reduce) {

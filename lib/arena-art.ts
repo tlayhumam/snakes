@@ -14,6 +14,19 @@ function paintSprite(size: number, paint: (ctx: CanvasRenderingContext2D) => voi
   return sprite;
 }
 
+function traceSnakeHead(path: CanvasRenderingContext2D | Path2D) {
+  path.moveTo(15, 48);
+  path.bezierCurveTo(15, 32, 25, 22, 43, 22);
+  path.bezierCurveTo(54, 22, 61, 29, 68, 32);
+  path.bezierCurveTo(79, 35, 83, 40, 83, 48);
+  path.bezierCurveTo(83, 56, 79, 61, 68, 64);
+  path.bezierCurveTo(61, 67, 54, 74, 43, 74);
+  path.bezierCurveTo(25, 74, 15, 64, 15, 48);
+  path.closePath();
+}
+
+let playerHeadOutline: Path2D | undefined;
+
 export function createSnakeArt(primary: string, accent: string, pattern: Pattern): SnakeArt {
   const body = paintSprite(64, ctx => {
     const shade = ctx.createRadialGradient(23, 19, 1, 29, 28, 34);
@@ -66,14 +79,7 @@ export function createSnakeArt(primary: string, accent: string, pattern: Pattern
     ctx.strokeStyle = "#1b130b";
     ctx.lineWidth = 3.5;
     ctx.beginPath();
-    ctx.moveTo(15, 48);
-    ctx.bezierCurveTo(15, 32, 25, 22, 43, 22);
-    ctx.bezierCurveTo(54, 22, 61, 29, 68, 32);
-    ctx.bezierCurveTo(79, 35, 83, 40, 83, 48);
-    ctx.bezierCurveTo(83, 56, 79, 61, 68, 64);
-    ctx.bezierCurveTo(61, 67, 54, 74, 43, 74);
-    ctx.bezierCurveTo(25, 74, 15, 64, 15, 48);
-    ctx.closePath();
+    traceSnakeHead(ctx);
     ctx.fill();
     ctx.stroke();
 
@@ -119,6 +125,7 @@ export function drawArenaSnake(
   points: readonly Point[],
   art: SnakeArt,
   width: number,
+  playerHighlight = false,
 ) {
   if (points.length < 2) return;
   const spacing = width * .34;
@@ -144,7 +151,116 @@ export function drawArenaSnake(
   ctx.translate(hx, hy);
   ctx.rotate(Math.atan2(hy - py, hx - px));
   const headSize = width * 2.04;
+  if (playerHighlight) {
+    if (!playerHeadOutline) {
+      playerHeadOutline = new Path2D();
+      traceSnakeHead(playerHeadOutline);
+    }
+    ctx.save();
+    ctx.translate(-headSize / 2, -headSize / 2);
+    ctx.scale(headSize / art.head.width, headSize / art.head.height);
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "#a26324";
+    ctx.lineWidth = 17;
+    ctx.stroke(playerHeadOutline);
+    ctx.strokeStyle = "#ffedb2";
+    ctx.lineWidth = 11;
+    ctx.stroke(playerHeadOutline);
+    ctx.restore();
+  }
   ctx.drawImage(art.head, -headSize / 2, -headSize / 2, headSize, headSize);
+  ctx.restore();
+}
+
+export function drawArenaPickup(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  color: string,
+  progress: number,
+) {
+  if (progress < 0 || progress >= 1) return;
+  const radius = 5 + progress * 21;
+  ctx.save();
+  ctx.globalAlpha *= 1 - progress;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.8 - progress;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.lineCap = "round";
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  for (let spark = 0; spark < 6; spark++) {
+    const angle = spark * Math.PI / 3 + .28;
+    const inner = radius + 3 + progress * (spark % 2 + 2);
+    const outer = inner + 2 + (1 - progress) * 4;
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+    ctx.moveTo(x + dx * inner, y + dy * inner);
+    ctx.lineTo(x + dx * outer, y + dy * outer);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function drawArenaBoostTrail(
+  ctx: CanvasRenderingContext2D,
+  points: readonly Point[],
+  frame: number,
+  width: number,
+) {
+  if (points.length < 2) return;
+  const [x, y] = points[0];
+  const next = points[Math.min(4, points.length - 1)];
+  const tailDx = next[0] - x;
+  const tailDy = next[1] - y;
+  const tailLength = Math.hypot(tailDx, tailDy);
+  if (tailLength < .01) return;
+
+  const dx = tailDx / tailLength;
+  const dy = tailDy / tailLength;
+  const sway = Math.sin(frame * .19) * width * .12;
+  const wakeX = x - dx * width * 1.7 + dy * sway;
+  const wakeY = y - dy * width * 1.7 - dx * sway;
+  const wake = new Path2D();
+  wake.moveTo(wakeX, wakeY);
+  wake.quadraticCurveTo(x - dx * width * .6, y - dy * width * .6, x, y);
+
+  const tail = new Path2D();
+  tail.moveTo(x, y);
+  let distance = 0;
+  for (let i = 1; i < Math.min(points.length, 40); i++) {
+    const [px, py] = points[i - 1];
+    const [qx, qy] = points[i];
+    distance += Math.hypot(qx - px, qy - py);
+    tail.lineTo(qx, qy);
+    if (distance >= width * 3.5) break;
+  }
+
+  ctx.save();
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  const outer = ctx.createLinearGradient(wakeX, wakeY, x, y);
+  outer.addColorStop(0, "#ffad3200");
+  outer.addColorStop(1, "#ff9f3a55");
+  ctx.strokeStyle = outer;
+  ctx.lineWidth = width * .93;
+  ctx.stroke(wake);
+  ctx.strokeStyle = "#ff9f3a55";
+  ctx.lineWidth = width * 1.28;
+  ctx.stroke(tail);
+
+  const core = ctx.createLinearGradient(wakeX, wakeY, x, y);
+  core.addColorStop(0, "#ffbd4a00");
+  core.addColorStop(.4, "#ffc55a72");
+  core.addColorStop(1, "#fff0a8eb");
+  ctx.strokeStyle = core;
+  ctx.lineWidth = width * .37;
+  ctx.stroke(wake);
+  ctx.strokeStyle = "#ffd269a0";
+  ctx.lineWidth = width * 1.08;
+  ctx.stroke(tail);
   ctx.restore();
 }
 
