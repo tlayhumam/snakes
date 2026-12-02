@@ -18,6 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiRequest } from "@/lib/api";
 import { createArenaCoin, createSnakeArt, drawArenaBoostTrail, drawArenaPickup, drawArenaSnake } from "@/lib/arena-art";
+import { isCrashVibrationEnabled, saveCrashVibration, vibrateOnCrash } from "@/lib/crash-vibration";
 
 type View = "lobby" | "game" | "leaderboard" | "wallet" | "roulette" | "snake" | "referrals" | "settings" | "store" | "vs-plus" | "admin" | "login" | "register";
 type SnakeStyle = { primary: string; secondary: string; pattern: "dots" | "bands" | "stars" };
@@ -259,6 +260,7 @@ function Arena({ interactive = false, style, entryValue = .1, onStats, controls,
             controller.current.speed = false;
             roundScore = 0;
             reportStats();
+            vibrateOnCrash();
           }
         }
         if (!deathCause) {
@@ -727,6 +729,7 @@ function SettingsView() {
   const [sound, setSound] = useState(true);
   const [music, setMusic] = useState(false);
   const [vibration, setVibration] = useState(true);
+  useEffect(() => { setVibration(isCrashVibrationEnabled()); }, []);
   const [quality, setQuality] = useState("متوسطة");
   return <Page title="الإعدادات">
     <section className="arcade-settings">
@@ -738,7 +741,12 @@ function SettingsView() {
       <div className="paper-card content-card">
         <Setting icon={Volume2} label="المؤثرات الصوتية"><Switch aria-label="المؤثرات الصوتية" checked={sound} onCheckedChange={setSound} /></Setting>
         <Setting icon={Sparkles} label="الموسيقى"><Switch aria-label="الموسيقى" checked={music} onCheckedChange={setMusic} /></Setting>
-        <Setting icon={Activity} label="الاهتزاز"><Switch aria-label="الاهتزاز" checked={vibration} onCheckedChange={setVibration} /></Setting>
+        <Setting icon={Activity} label="الاهتزاز">
+          <Switch aria-label="الاهتزاز" checked={vibration} onCheckedChange={enabled => {
+            setVibration(enabled);
+            saveCrashVibration(enabled);
+          }} />
+        </Setting>
         <Setting icon={SlidersHorizontal} label="حساسية التوجيه"><Slider aria-label="حساسية التوجيه" defaultValue={[62]} max={100} step={1} /></Setting>
         <Setting icon={Gamepad2} label="جودة الرسوم"><div className="arcade-segments quality-pills">
           {["منخفضة", "متوسطة", "عالية"].map(option => <button key={option} type="button" aria-pressed={option === quality}
