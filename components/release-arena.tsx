@@ -1,10 +1,10 @@
 "use client";
 
-import { Camera, ChartNoAxesColumn, Clock3, Coins, House, Magnet, Maximize, Minimize, Shield, Skull, Sprout, Trophy, UserRound, Users, Zap } from "lucide-react";
+import { ArrowUpRight, Camera, ChartNoAxesColumn, Clock3, Coins, House, Magnet, Maximize, Minimize, Shield, Skull, Trophy, UserRound, Users, Zap } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
-  createArenaCoin, createArenaGlint, createArenaTerrain, createSnakeArt,
+  createArenaCoin, createArenaGlint, createSnakeArt,
   drawArenaBoostTrail, drawArenaPickup, drawArenaSnake,
 } from "@/lib/arena-art";
 import { vibrateOnCrash } from "@/lib/crash-vibration";
@@ -69,8 +69,8 @@ const arenaKeys: Record<string, Point> = {
   ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0],
 };
 const powers = [
-  { code: "magnet", label: "المغناطيس", icon: Magnet, inventory: "magnets" },
   { code: "speed", label: "دَفعة السرعة", icon: Zap, inventory: "speed_boosts" },
+  { code: "magnet", label: "المغناطيس", icon: Magnet, inventory: "magnets" },
   { code: "camera", label: "الرؤية الواسعة", icon: Camera, inventory: "cameras" },
 ] as const;
 const notificationTime = 3_000;
@@ -136,6 +136,7 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
   const [knob, setKnob] = useState<Point>([0, 0]);
   const hostRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const radarRef = useRef<HTMLCanvasElement>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const homeRef = useRef(onHome);
   const sceneRef = useRef<RenderState>(frameState());
@@ -207,9 +208,6 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
           setPhase("running");
           setArenaMusic(null);
           arenaSound("start");
-          if (payload.human_players < payload.players) {
-            announce("تضم الجولة لاعبين آليين للتدريب");
-          }
           break;
         case "snapshot": {
           const now = performance.now();
@@ -288,17 +286,24 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
     const context = canvas?.getContext("2d");
     if (!canvas || !context || phase !== "running") return;
     const coin = createArenaCoin();
-    const star = pickupSprite("#e2f563");
-    const terrain = context.createPattern(createArenaTerrain(), "repeat");
+    const star = pickupSprite("#ffc844");
     const art = new Map<string, ReturnType<typeof createSnakeArt>>();
-    const glints = ["#4bedff", "#ea79ff", "#f7bb67", "#80efad"].map(createArenaGlint);
-    const particles = ["#76f5d477", "#d0a5ff77", "#f7d48666", "#86bded62"].map((color, band) => ({
+    const floor = new Image();
+    const face = new Image();
+    let terrain: CanvasPattern | null = null;
+    floor.onload = () => { terrain = context.createPattern(floor, "repeat"); };
+    face.onload = () => art.clear();
+    floor.src = "/snickz-arena-floor.webp";
+    face.src = "/snickz-arena-head.webp";
+    const radar = radarRef.current?.getContext("2d");
+    let lastRadar: Snapshot | null = null;
+    const particles = ["#4bedff", "#ef4eeb", "#ffcb46", "#7d86ff", "#70ff88"].map((color, band) => ({
       color,
-      sprite: glints[band],
-      dots: Array.from({ length: 44 }, (_, i) => ({
+      sprite: createArenaGlint(color),
+      dots: Array.from({ length: 51 }, (_, i) => ({
         x: ((i * 371 + band * 137 + 51) % 1400) / 1400,
         y: ((i * 173 + band * 83 + 77) % 900) / 900,
-        size: i % 4 === 0 ? 8 + (i % 5) * 2.2 : .8 + (i % 3) * .3,
+        size: i % 4 === 0 ? 17 + (i % 7) * 2.8 : 1 + (i % 3) * .32,
         shimmer: (i * 2.399 + band * 1.51) % (Math.PI * 2),
       })),
     }));
@@ -318,13 +323,13 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
-      lighting = context.createRadialGradient(width * .43, height * .38, 0, width * .58, height * .53, Math.max(width, height) * .78);
-      lighting.addColorStop(0, "#10448746");
-      lighting.addColorStop(.45, "#1d225b07");
-      lighting.addColorStop(1, "#0908179c");
-      mist = context.createRadialGradient(width * .86, height * .21, 0, width * .86, height * .21, Math.max(width, height) * .65);
-      mist.addColorStop(0, "#7c43be38");
-      mist.addColorStop(.56, "#4322791b");
+      lighting = context.createRadialGradient(width * .44, height * .42, 0, width * .49, height * .49, Math.max(width, height) * .69);
+      lighting.addColorStop(0, "#1769aa44");
+      lighting.addColorStop(.42, "#07102500");
+      lighting.addColorStop(1, "#020409e0");
+      mist = context.createRadialGradient(width * .78, height * .23, 0, width * .78, height * .23, Math.max(width, height) * .58);
+      mist.addColorStop(0, "#9726d039");
+      mist.addColorStop(.58, "#451d7420");
       mist.addColorStop(1, "#28134a00");
     };
     const observer = new ResizeObserver(resize);
@@ -346,6 +351,20 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
       context.fillStyle = "#0e1020";
       context.fillRect(0, 0, width, height);
       if (!state) return;
+      if (radar && lastRadar !== state) {
+        lastRadar = state;
+        radar.clearRect(0, 0, 144, 144);
+        for (const snake of state.snakes) {
+          if (!snake.alive) continue;
+          const isPlayer = snake.id === scene.playerId;
+          const x = 72 + (snake.x / scene.width - .5) * 98;
+          const y = 72 + (snake.y / scene.height - .5) * 98;
+          radar.beginPath();
+          radar.fillStyle = isPlayer ? "#fff3a3" : snake.color;
+          radar.arc(x, y, isPlayer ? 4.7 : 2.65, 0, Math.PI * 2);
+          radar.fill();
+        }
+      }
       const amount = Math.min(1, (now - scene.receivedAt) / 100);
       const previous = new Map(scene.before?.snakes.map(snake => [snake.id, snake]));
       const player = state.snakes.find(snake => snake.id === scene.playerId);
@@ -366,14 +385,8 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
       const cameraX = -camera[0] * worldScale;
       const cameraY = -camera[1] * worldScale;
       context.setTransform(worldScale, 0, 0, worldScale, cameraX, cameraY);
-      context.fillStyle = "#101022";
+      context.fillStyle = terrain ?? "#0b1020";
       context.fillRect(0, 0, scene.width, scene.height);
-      if (terrain) {
-        context.globalAlpha = .38;
-        context.fillStyle = terrain;
-        context.fillRect(0, 0, scene.width, scene.height);
-        context.globalAlpha = 1;
-      }
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
       if (lighting) {
         context.fillStyle = lighting;
@@ -392,19 +405,21 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
           if (x < camera[0] - 18 || x > camera[0] + viewW + 18 ||
             y < camera[1] - 18 || y > camera[1] + viewH + 18) continue;
           if (dot.size <= 2) {
+            context.globalAlpha = .54;
             context.fillRect(x, y, dot.size, dot.size);
+            context.globalAlpha = 1;
           } else {
-            const pulse = .63 + Math.sin(now * .0035 + dot.shimmer) * .33;
+            const pulse = .72 + Math.sin(now * .0035 + dot.shimmer) * .28;
             context.globalAlpha = pulse;
             context.drawImage(sprite, x - dot.size / 2, y - dot.size / 2, dot.size, dot.size);
             context.globalAlpha = 1;
           }
         }
       }
-      context.strokeStyle = "#72f6d63d";
+      context.strokeStyle = "#f4a74733";
       context.lineWidth = 9;
       context.strokeRect(4, 4, scene.width - 8, scene.height - 8);
-      context.strokeStyle = "#9cfff1";
+      context.strokeStyle = "#eca945ba";
       context.lineWidth = 1.5;
       context.strokeRect(8, 8, scene.width - 16, scene.height - 16);
       for (const pickup of state.pickups) {
@@ -428,7 +443,7 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
         const artKey = [snake.color, snake.accent, snake.pattern].join("/");
         let artVariant = art.get(artKey);
         if (!artVariant) {
-          artVariant = createSnakeArt(snake.color, snake.accent, snake.pattern);
+          artVariant = createSnakeArt(snake.color, snake.accent, snake.pattern, face);
           art.set(artKey, artVariant);
         }
         if (snake.powers.speed) drawArenaBoostTrail(context, body, frame, snake.size);
@@ -437,8 +452,14 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
           const [headX, headY] = body[body.length - 1];
           context.font = isPlayer ? "bold 12px Tahoma, sans-serif" : "10px Tahoma, sans-serif";
           context.textAlign = "center";
-          context.fillStyle = isPlayer ? "#fff3bb" : "#b9d1db";
-          context.fillText(isPlayer ? scoreText(snake.round_score_micros) : "آلي", headX, headY - snake.size);
+          const badge = isPlayer ? scoreText(snake.round_score_micros) : "آلي";
+          const labelY = headY - snake.size * (isPlayer ? 2.03 : 1);
+          context.lineWidth = 3;
+          context.strokeStyle = "#070910";
+          context.lineJoin = "round";
+          context.strokeText(badge, headX, labelY);
+          context.fillStyle = isPlayer ? "#fff3bb" : "#c2cfdf";
+          context.fillText(badge, headX, labelY);
         }
       }
       frame++;
@@ -447,6 +468,8 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
     return () => {
       cancelAnimationFrame(animation);
       observer.disconnect();
+      floor.onload = null;
+      face.onload = null;
     };
   }, [phase, transmit]);
 
@@ -598,6 +621,7 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
     onPointerDown={() => void unlockArenaAudio()}>
     {phase === "running" && <>
       <canvas ref={canvasRef} className="rel-arena-canvas" aria-label="ميدان اللعب" />
+      <canvas ref={radarRef} className="rel-arena-radar" width={144} height={144} aria-label="خريطة مواقع اللاعبين" />
       <div className="rel-arena-top" dir="ltr">
         <button type="button" onClick={onHome} aria-label="مغادرة الجولة"><House /></button>
         <div className="rel-arena-powers" dir="ltr">
@@ -624,17 +648,17 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
                   keyboardBoost.current = false;
                   releaseBoost();
                 }
-              }}><Icon /><small>{inventory[slot]}</small></button>
+              }}><Icon aria-hidden="true" /><span>اندفاع</span><small>{inventory[slot]}</small></button>
             : <button type="button" key={code} data-power={code} aria-label={label} aria-pressed={active[code]}
               disabled={dead || (code === "magnet" && active.magnet) || (!inventory[slot] && !active[code])}
               onClick={() => code === "camera" && active.camera
                 ? transmit({ type: "power.release", code }) : tryPower(code)}>
-              <Icon /><small>{inventory[slot]}</small>
+              <Icon aria-hidden="true" />{code === "magnet" && <span>مغناطيس</span>}<small>{inventory[slot]}</small>
             </button>
           )}
-          <button type="button" disabled data-power="shield" aria-label="الدرع غير متاح"><Shield /></button>
-          <button type="button" disabled data-power="growth" aria-label="تعزيز النمو غير متاح"><Sprout /></button>
-          <button type="button" onClick={() => void toggleFullscreen()} aria-label={expanded ? "إنهاء ملء الشاشة" : "ملء الشاشة"}>
+          <button type="button" disabled data-power="shield" aria-label="الدرع غير متاح"><Shield aria-hidden="true" /><span>درع</span></button>
+          <button type="button" disabled data-power="growth" aria-label="تعزيز النمو غير متاح"><ArrowUpRight aria-hidden="true" /><span>زيادة الحجم</span></button>
+          <button type="button" data-arena-tool="fullscreen" onClick={() => void toggleFullscreen()} aria-label={expanded ? "إنهاء ملء الشاشة" : "ملء الشاشة"}>
             {expanded ? <Minimize /> : <Maximize />}
           </button>
         </div>

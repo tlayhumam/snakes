@@ -9,6 +9,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from itertools import cycle
 
 from fastapi import HTTPException, WebSocket, WebSocketDisconnect
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,6 +27,21 @@ CELL = 48
 SNK_COIN_MICROS = 30_000
 STAR_COUNT = 8
 DISCONNECT_GRACE_SECONDS = 5
+SPAWN_COLUMNS = 7
+SPAWN_ROWS = 5
+STARTING_SEGMENTS = 28
+SPAWN_RADIUS = 55
+SPAWN_SPACING = 5.35
+BOT_PALETTE = (
+    ("#365bff", "#9dbeff"),
+    ("#27bbff", "#9bf5ff"),
+    ("#46dc4a", "#b8fa8e"),
+    ("#ec3557", "#ffaeaf"),
+    ("#e94bd8", "#ffc9ed"),
+    ("#8b59ff", "#cab2ff"),
+    ("#ff812e", "#ffe29a"),
+    ("#ffc238", "#fff1bd"),
+)
 logger = logging.getLogger(__name__)
 
 
@@ -91,6 +107,16 @@ class GameRoom:
         self.pickups: dict[str, Pickup] = {}
         self.last_coin_hour: int | None = None
         self._lock = asyncio.Lock()
+        cell_width, cell_height = ARENA_WIDTH / SPAWN_COLUMNS, ARENA_HEIGHT / SPAWN_ROWS
+        self._spawn_centers = [
+            ((column + .5) * cell_width, (row + .5) * cell_height)
+            for row in range(SPAWN_ROWS)
+            for column in range(SPAWN_COLUMNS)
+        ]
+        random.shuffle(self._spawn_centers)
+        palette = list(BOT_PALETTE)
+        random.shuffle(palette)
+        self._bot_colors = cycle(palette)
 
     async def enqueue(self, websocket: WebSocket, player: QueuedPlayer) -> bool:
         async with self._lock:
@@ -118,12 +144,35 @@ class GameRoom:
         return True
 
     def _new_snake(self, pid: str, name: str, user_id: str | None, bot: bool) -> SnakeState:
-        colors = ["#ef4f4f", "#4fc798", "#ffd858", "#5d83e6", "#9b5ac3", "#f38c4d"]
-        x = random.uniform(120, ARENA_WIDTH - 120); y = random.uniform(120, ARENA_HEIGHT - 120)
+        center_x, center_y = self._spawn_centers.pop()
+        cell_width, cell_height = ARENA_WIDTH / SPAWN_COLUMNS, ARENA_HEIGHT / SPAWN_ROWS
+        near_wall = (
+            min(center_x, ARENA_WIDTH - center_x) < cell_width
+            or min(center_y, ARENA_HEIGHT - center_y) < cell_height
+        )
+        if near_wall:
+            angle = math.atan2(ARENA_HEIGHT / 2 - center_y, ARENA_WIDTH / 2 - center_x)
+            angle += random.uniform(-math.pi / 12, math.pi / 12)
+        else:
+            angle = random.uniform(-math.pi, math.pi)
+        turn = random.choice((-1, 1))
+        end_angle = angle - turn * math.pi / 2
+        sweep_per_segment = turn * SPAWN_SPACING / SPAWN_RADIUS
+        # A curved tail stays in its own spawn cell and meets the moving head
+        # at a tangent, so the first simulation step continues the same path.
+        body = [
+            (
+                center_x + SPAWN_RADIUS * math.cos(end_angle - index * sweep_per_segment),
+                center_y + SPAWN_RADIUS * math.sin(end_angle - index * sweep_per_segment),
+            )
+            for index in range(STARTING_SEGMENTS - 1, -1, -1)
+        ]
+        x, y = body[-1]
+        color, accent = next(self._bot_colors) if bot else ("#ffc238", "#fff4d1")
         state = SnakeState(
             id=pid, name=name, user_id=user_id, is_bot=bot,
-            x=x, y=y, angle=random.random() * math.tau,
-            color=random.choice(colors), body=[(x, y)] * 28,
+            x=x, y=y, angle=angle % math.tau,
+            color=color, accent=accent, pattern="bands" if bot else "dots", body=body,
         )
         state.bounty_micros = EntrySplit.for_tier(self.tier_cents).bounty_micros
         if bot:

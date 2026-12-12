@@ -16,7 +16,7 @@ Docker Compose builds the frontend with the local API URL. For development outsi
 
 Game balances are simulated. Internally, balances use integer millionths of a dollar so a $0.01 entry can be split into exact $0.005 shares.
 
-The current test rounds seat two players. Set `ROUND_CAPACITY=30` in the Compose environment and recreate the API service to restore 30-player rounds. A full room starts immediately. At the matchmaking timeout, labeled demo bots fill any empty seats.
+Rounds seat 30 players by default. A full room starts immediately. At the matchmaking timeout, labeled demo bots fill any empty seats. For two-player testing, set `ROUND_CAPACITY=2` in the Compose environment and recreate the API service.
 
 ## Hosted CoinPayments deposits
 

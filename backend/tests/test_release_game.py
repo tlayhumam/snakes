@@ -2,6 +2,8 @@ import asyncio
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from app.config import Settings
 from app.game import GameRoom, QueuedPlayer
 
@@ -33,11 +35,11 @@ def room_settings(monkeypatch, capacity):
     monkeypatch.setattr("app.game.get_settings", lambda: settings)
 
 
-def test_round_capacity_defaults_to_two_and_supports_restoring_thirty(monkeypatch):
+def test_round_capacity_defaults_to_thirty_with_two_player_override(monkeypatch):
     monkeypatch.delenv("ROUND_CAPACITY", raising=False)
-    assert Settings(_env_file=None).round_capacity == 2
-    monkeypatch.setenv("ROUND_CAPACITY", "30")
     assert Settings(_env_file=None).round_capacity == 30
+    monkeypatch.setenv("ROUND_CAPACITY", "2")
+    assert Settings(_env_file=None).round_capacity == 2
 
 
 async def test_waiting_room_shares_human_count_and_cancels_without_reserving(monkeypatch):
@@ -61,10 +63,12 @@ async def test_waiting_room_shares_human_count_and_cancels_without_reserving(mon
     assert not room.snakes
 
 
-async def test_round_uses_stable_player_id_and_authoritative_results(monkeypatch):
+@pytest.mark.parametrize("capacity", (2, 30))
+async def test_round_uses_stable_player_id_and_authoritative_results(monkeypatch, capacity):
     async def start_reservation(callback):
+        profile = SimpleNamespace(primary_color="#c01065", secondary_color="#c0f0a0", pattern="stars")
         return [
-            (SimpleNamespace(id="p1", user_id="u1", display_name="لاعب", bounty_micros=250_000), None),
+            (SimpleNamespace(id="p1", user_id="u1", display_name="لاعب", bounty_micros=250_000), profile),
         ], {}, 60
 
     async def hold_simulation(room):
@@ -72,18 +76,19 @@ async def test_round_uses_stable_player_id_and_authoritative_results(monkeypatch
 
     monkeypatch.setattr("app.game.run_transaction", start_reservation)
     monkeypatch.setattr(GameRoom, "_game_loop", hold_simulation)
-    room_settings(monkeypatch, 2)
+    room_settings(monkeypatch, capacity)
     room = GameRoom("round", 50)
     socket = Socket()
     assert await room.enqueue(socket, QueuedPlayer("p1", "u1"))
     room.queue_deadline = 0
     room.queue_changed.set()
     start = await socket.wait_for_event("match.start", human_players=1, participant_id="p1")
-    assert start["players"] == 2
+    assert start["players"] == capacity
     assert start["duration"] == 60
     await asyncio.wait_for(room.queue_task, 1)
     assert room.snakes["p1"].bounty_micros == 250_000
-    assert sum(snake.is_bot for snake in room.snakes.values()) == 1
+    assert (room.snakes["p1"].color, room.snakes["p1"].accent, room.snakes["p1"].pattern) == ("#c01065", "#c0f0a0", "stars")
+    assert sum(snake.is_bot for snake in room.snakes.values()) == capacity - 1
     room.snakes["p1"].round_score_micros = 200_000
     room.snakes["p1"].kills = 2
     settled = []
@@ -96,7 +101,7 @@ async def test_round_uses_stable_player_id_and_authoritative_results(monkeypatch
     await room.finish()
     result = await socket.wait_for_event("round_complete")
     assert len(settled) == 1
-    assert len(result["top_three"]) == 2
+    assert len(result["top_three"]) == min(capacity, 3)
     assert result["player"] == result["top_three"][0]
     assert result["player"]["participant_id"] == "p1"
     assert result["player"]["rank"] == 1

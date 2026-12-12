@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     session_ttl_hours: int = 168
     round_duration_seconds: int = 300
     matchmaking_seconds: int = 10
-    round_capacity: int = Field(default=2, ge=2, le=30)
+    round_capacity: int = Field(default=30, ge=2, le=30)
     live_payments_enabled: bool = False
     coinpayments_api_origin: str | None = None
     coinpayments_client_id: str | None = None

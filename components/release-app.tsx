@@ -52,7 +52,7 @@ function StudioIntro({ onDone }: { onDone: () => void }) {
       return image.decode();
     };
     const studioReady = preload("/sukkara-studio.webp").catch(() => undefined);
-    const assets = Promise.allSettled([preload("/snickz-hero.webp"), preload("/snickz-lobby.webp"), preload("/snickz-stadium.webp"), import("./release-arena")]);
+    const assets = Promise.allSettled([preload("/snickz-hero.webp"), preload("/snickz-lobby.webp"), preload("/snickz-stadium.webp"), preload("/snickz-arena-floor.webp"), preload("/snickz-arena-head.webp"), import("./release-arena")]);
     let assetsReady = false;
     void assets.then(() => { assetsReady = true; });
     let started: number | undefined;

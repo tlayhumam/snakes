@@ -9,7 +9,9 @@
   --arena-gold: #ffd269;
   --arena-cream: #fff1bd;
   --arena-edge: #845824;
-  --arena-inset: clamp(7px, calc(0.017 * var(--release-width)), 18px);
+  --arena-inset: clamp(6px, calc(0.013 * var(--release-width)), 15px);
+  --arena-power-height: clamp(48px, calc(0.182 * var(--release-height)), 81px);
+  --arena-radar-size: clamp(70px, calc(0.258 * var(--release-height)), 116px);
   position: relative;
   isolation: isolate;
   width: 100%;
@@ -37,6 +39,31 @@
 
 .rel-arena-canvas { display: block; touch-action: none; }
 
+.rel-arena:has(.rel-arena-canvas)::after {
+  content: "";
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  border: 1px solid #f7c57868;
+  border-radius: inherit;
+  box-shadow: inset 0 0 13px #dca35a2b;
+  pointer-events: none;
+}
+
+.rel-arena-radar {
+  position: absolute;
+  z-index: 2;
+  right: max(var(--arena-inset), var(--release-safe-right));
+  top: calc(max(var(--arena-inset), var(--release-safe-top)) + var(--arena-power-height) + 9px);
+  width: var(--arena-radar-size);
+  aspect-ratio: 1;
+  border: 1px solid #c8c0ab;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 40%, #111225d6, #03050bed 68%);
+  box-shadow: inset 0 0 0 3px #a8976540, 0 3px 11px #020508a8;
+  pointer-events: none;
+}
+
 .rel-arena-top {
   position: absolute;
   z-index: 3;
@@ -59,13 +86,13 @@
   position: relative;
   display: inline-grid;
   place-items: center;
-  width: clamp(43px, calc(0.07 * var(--release-width)), 54px);
-  height: clamp(43px, calc(0.07 * var(--release-width)), 54px);
+  width: clamp(32px, calc(0.102 * var(--release-height)), 48px);
+  height: clamp(32px, calc(0.102 * var(--release-height)), 48px);
   padding: 0;
   border: 1px solid #bd8a38;
   border-radius: 50%;
-  color: #ffda7e;
-  background: linear-gradient(#704720, #281a10 68%);
+  color: #fae5b3;
+  background: linear-gradient(#2b2932, #0c0b10 72%, #261c14);
   box-shadow: inset 0 1px #ffe2a063, 0 3px 6px #0e0807a6;
   cursor: pointer;
   pointer-events: auto;
@@ -79,16 +106,17 @@
 .rel-arena-top svg { width: 21px; height: 21px; }
 .rel-arena-powers small {
   position: absolute;
-  inset-block-end: -4px;
-  inset-inline-end: -3px;
-  min-width: 19px;
+  inset-block-start: 2px;
+  inset-inline-end: 2px;
+  min-width: 15px;
   padding: 0 3px;
   border: 1px solid #f3c141;
   border-radius: 10px;
   color: #291604;
   background: #ffca57;
   text-align: center;
-  font-size: .73rem;
+  font-size: .62rem;
+  line-height: 1.3;
   font-variant-numeric: tabular-nums;
   font-weight: 900;
 }
@@ -96,7 +124,7 @@
 .rel-arena-banner {
   position: absolute;
   z-index: 2;
-  inset-block-start: calc(max(var(--arena-inset), var(--release-safe-top)) + clamp(43px, calc(0.07 * var(--release-width)), 54px) + 10px);
+  inset-block-start: calc(max(var(--arena-inset), var(--release-safe-top)) + var(--arena-power-height) + 10px);
   left: 50%;
   max-width: 58%;
   transform: translateX(-50%);
@@ -148,13 +176,13 @@
 .rel-arena-stick {
   position: relative;
   display: block;
-  width: clamp(84px, calc(0.16 * var(--release-height)), 114px);
+  width: clamp(94px, calc(0.255 * var(--release-height)), 136px);
   aspect-ratio: 1;
-  border: 2px solid #d5a74e;
+  border: 2px solid #aeb9ca;
   border-radius: 50%;
-  background: radial-gradient(circle, #412b1599 34%, #c28f3a5e 35% 36%, #1c130db9 37% 66%, #89572788 67%);
-  box-shadow: 0 3px 11px #0e0807b0, inset 0 1px 5px #ffe5a968;
-  color: #ffe4a3;
+  background: radial-gradient(circle, #131c2bd9 0 35%, #8999af78 36% 37%, #141821c7 38% 62%, #101620ee 63% 70%, #5a646881 71%);
+  box-shadow: 0 4px 16px #020306d9, inset 0 0 0 3px #afb9ca3c, inset 0 2px 6px #edf5ff5c;
+  color: #f3f5ff;
   cursor: grab;
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
@@ -165,14 +193,12 @@
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 40%;
+  width: 43%;
   aspect-ratio: 1;
-  display: grid;
-  place-items: center;
-  border: 1px solid #ffe6a9;
+  border: 1px solid #e1e6f4;
   border-radius: 50%;
-  background: linear-gradient(150deg, #eac57b, #9e6d33);
-  box-shadow: inset 0 1px #fff3bd9e, 0 3px 6px #1a1008b3;
+  background: radial-gradient(circle at 37% 30%, #f5f5f9, #c0c6d0 37%, #848c9b 74%, #5a6373);
+  box-shadow: inset 0 0 0 2px #e8edfb3f, 0 2px 8px #000b;
   pointer-events: none;
 }
 
@@ -473,14 +499,74 @@
   .rel-arena-queue-seats > span { width: min(calc(0.1 * var(--release-width)), 42px); }
 }
 
-.rel-arena-powers [data-power] { border-radius: 12px; }
-.rel-arena-powers [data-power="speed"], .rel-arena-powers [data-power="growth"] { color: #ffe365; }
-.rel-arena-powers [data-power="magnet"] { color: #ff777d; }
-.rel-arena-powers [data-power="camera"], .rel-arena-powers [data-power="shield"] { color: #92e4ff; }
+.rel-arena-powers [data-power="speed"] { order: 1; --power-ink: #ffe15a; --power-frame: #f6bc4c; --power-wash: #9c5e17; }
+.rel-arena-powers [data-power="shield"] { order: 2; --power-ink: #79e1ff; --power-frame: #58aaff; --power-wash: #1452aa; }
+.rel-arena-powers [data-power="magnet"] { order: 3; --power-ink: #ff6588; --power-frame: #c97cff; --power-wash: #732ea0; }
+.rel-arena-powers [data-power="growth"] { order: 4; --power-ink: #ffd05c; --power-frame: #efb257; --power-wash: #7e4513; }
+.rel-arena-powers [data-power="camera"] { order: 5; color: #9ef0ff; }
+.rel-arena-powers [data-arena-tool="fullscreen"] { order: 6; }
+.rel-arena-powers button[data-power]:not([data-power="camera"]) {
+  --tile-cut: polygon(15% 0,85% 0,100% 15%,100% 85%,85% 100%,15% 100%,0 85%,0 15%);
+  isolation: isolate;
+  width: clamp(43px, calc(0.173 * var(--release-height)), 84px);
+  height: var(--arena-power-height);
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  grid-template-rows: 1fr auto;
+  padding: 4px 2px 5px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--power-ink);
+  filter: drop-shadow(0 3px 6px #020308a9);
+}
+.rel-arena-powers button[data-power]:not([data-power="camera"])::before,
+.rel-arena-powers button[data-power]:not([data-power="camera"])::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  clip-path: var(--tile-cut);
+}
+.rel-arena-powers button[data-power]:not([data-power="camera"])::before {
+  inset: 0;
+  background: linear-gradient(147deg,#fff1be 0%,var(--power-frame) 36%,#514136 75%,var(--power-frame));
+}
+.rel-arena-powers button[data-power]:not([data-power="camera"])::after {
+  inset: 1.5px;
+  background: radial-gradient(ellipse at 50% 9%, var(--power-wash), #191b29 60%, #0c0d15 79%);
+}
+.rel-arena-powers button[data-power]:not([data-power="camera"]) > svg {
+  width: clamp(20px, calc(0.081 * var(--release-height)), 40px);
+  height: clamp(20px, calc(0.081 * var(--release-height)), 40px);
+  fill: var(--power-ink);
+  stroke: #f9f2d2;
+  stroke-width: 1.35;
+  filter: drop-shadow(0 0 4px var(--power-ink));
+}
+.rel-arena-powers button[data-power="shield"] > svg { fill: #168cdd; stroke: #99edff; }
+.rel-arena-powers button[data-power="magnet"] > svg { fill: none; stroke: #ff7588; stroke-width: 3; }
+.rel-arena-powers button[data-power="growth"] > svg { fill: none; stroke: #ffc43a; stroke-width: 3.8; }
+.rel-arena-powers button[data-power]:not([data-power="camera"]) > span {
+  color: #fffaf0;
+  font-size: clamp(8px, calc(0.027 * var(--release-height)), 13px);
+  line-height: 1;
+  font-weight: 900;
+  white-space: nowrap;
+  text-shadow: 0 1px 3px #08080d;
+}
+.rel-arena-powers button[data-power]:not([data-power="camera"]):disabled { opacity: .73; }
+.rel-arena-powers button[data-power]:not([data-power="camera"])[aria-pressed="true"] { filter: drop-shadow(0 0 7px var(--power-frame)); }
 .rel-arena-banner[data-elimination="true"] {
   display: flex;
   align-items: center;
   gap: .45rem;
+  left: auto;
+  right: max(var(--arena-inset), var(--release-safe-right));
+  inset-block-start: calc(max(var(--arena-inset), var(--release-safe-top)) + var(--arena-power-height) + var(--arena-radar-size) + 18px);
+  max-width: 39%;
+  transform: none;
+  padding: 5px 9px;
+  font-size: clamp(.61rem, calc(0.034 * var(--release-height)), 1.05rem);
   color: #fff0ef;
   background: linear-gradient(110deg, #581421e8, #170b1aed 72%);
   border-color: #ff6667a8;
@@ -489,8 +575,8 @@
 }
 .rel-arena-banner > svg { width: 1.1em; flex: none; color: #ff8995; }
 @keyframes rel-elimination-in {
-  from { opacity: 0; transform: translate(-42%, -.4rem) scale(.96); }
-  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  from { opacity: 0; transform: translateX(12px) scale(.96); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
 }
 @media (prefers-reduced-motion: reduce) { .rel-arena-banner[data-elimination="true"] { animation: none; } }
 

@@ -82,7 +82,7 @@ class WithdrawalInput(BaseModel):
 
 
 class SnakeInput(BaseModel):
-    primary: str = "#ef4f4f"
+    primary: str = "#ffc238"
     secondary: str = "#fff4d1"
     pattern: Literal["dots", "bands", "stars"] = "dots"
 

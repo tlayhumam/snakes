@@ -76,7 +76,7 @@ class LedgerEntry(Base):
 class SnakeProfile(Base):
     __tablename__ = "snake_profiles"
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    primary_color: Mapped[str] = mapped_column(String(12), default="#ef4f4f")
+    primary_color: Mapped[str] = mapped_column(String(12), default="#ffc238")
     secondary_color: Mapped[str] = mapped_column(String(12), default="#fff4d1")
     pattern: Mapped[str] = mapped_column(String(20), default="dots")
     sensitivity: Mapped[int] = mapped_column(Integer, default=62)

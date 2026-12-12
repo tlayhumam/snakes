@@ -4,6 +4,8 @@ type Pattern = "bands" | "dots" | "stars";
 type SnakeArt = {
   body: HTMLCanvasElement;
   head: HTMLCanvasElement;
+  illustrated: boolean;
+  color: string;
 };
 
 function paintSprite(size: number, paint: (ctx: CanvasRenderingContext2D) => void) {
@@ -25,8 +27,6 @@ function traceSnakeHead(path: CanvasRenderingContext2D | Path2D) {
   path.closePath();
 }
 
-let playerHeadOutline: Path2D | undefined;
-
 function blendColor(first: string, second: string, amount: number) {
   const left = Number.parseInt(first.slice(1), 16);
   const right = Number.parseInt(second.slice(1), 16);
@@ -37,54 +37,105 @@ function blendColor(first: string, second: string, amount: number) {
   return `rgb(${channels.join(",")})`;
 }
 
-export function createSnakeArt(primary: string, accent: string, pattern: Pattern): SnakeArt {
-  const gleam = blendColor(primary, "#ffffff", .61);
-  const light = blendColor(primary, "#ffffff", .28);
-  const dark = blendColor(primary, "#101123", .61);
-  const edge = blendColor(primary, "#101123", .38);
-  const detail = blendColor(primary, accent, .28);
+function tintSnakeHead(face: HTMLImageElement, primary: string) {
+  const sprite = document.createElement("canvas");
+  sprite.width = face.naturalWidth;
+  sprite.height = face.naturalHeight;
+  const ctx = sprite.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return sprite;
+  ctx.drawImage(face, 0, 0);
+  if (primary.toLowerCase() === "#ffc238") return sprite;
+
+  const image = ctx.getImageData(0, 0, sprite.width, sprite.height);
+  const target = Number.parseInt(primary.slice(1), 16);
+  const channels = [(target >> 16) & 255, (target >> 8) & 255, target & 255];
+  for (let i = 0; i < image.data.length; i += 4) {
+    const red = image.data[i], green = image.data[i + 1], blue = image.data[i + 2];
+    if (!image.data[i + 3] || red < 50 || green < red * .35 || green - blue < 21 || red < green) continue;
+    // Keep eyes, dark brows, and the red mouth. Retint the gold surface only.
+    const luminance = (red * .43 + green * .5 + blue * .07) / 255;
+    const shade = Math.min(1, .14 + luminance * .98);
+    const gleam = Math.max(0, (luminance - .67) * 2.45);
+    for (let channel = 0; channel < 3; channel++) {
+      image.data[i + channel] = shade * (channels[channel] + (255 - channels[channel]) * gleam);
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return sprite;
+}
+
+export function createSnakeArt(primary: string, accent: string, pattern: Pattern, face?: HTMLImageElement): SnakeArt {
+  const gleam = blendColor(primary, "#ffffff", .67);
+  const light = blendColor(primary, "#ffffff", .26);
+  const dark = blendColor(primary, "#101123", .73);
+  const edge = blendColor(primary, "#101123", .40);
+  const detail = blendColor(primary, accent, .34);
   const body = paintSprite(64, ctx => {
-    const shade = ctx.createRadialGradient(23, 15, 2, 31, 31, 35);
-    shade.addColorStop(0, gleam);
-    shade.addColorStop(.29, light);
-    shade.addColorStop(.55, primary);
-    shade.addColorStop(.84, edge);
+    const shade = ctx.createLinearGradient(0, 4, 0, 61);
+    shade.addColorStop(0, edge);
+    shade.addColorStop(.15, light);
+    shade.addColorStop(.3, gleam);
+    shade.addColorStop(.49, primary);
+    shade.addColorStop(.82, edge);
     shade.addColorStop(1, dark);
-    ctx.fillStyle = shade;
     ctx.beginPath();
-    ctx.arc(32, 32, 29.5, 0, Math.PI * 2);
+    ctx.moveTo(20, 4);
+    ctx.lineTo(49, 4);
+    ctx.quadraticCurveTo(62, 4, 62, 19);
+    ctx.lineTo(62, 45);
+    ctx.quadraticCurveTo(62, 60, 49, 60);
+    ctx.lineTo(20, 60);
+    ctx.quadraticCurveTo(2, 60, 2, 43);
+    ctx.lineTo(2, 21);
+    ctx.quadraticCurveTo(2, 4, 20, 4);
+    ctx.closePath();
+    ctx.fillStyle = shade;
     ctx.fill();
     ctx.strokeStyle = dark;
-    ctx.lineWidth = 1.7;
+    ctx.lineWidth = 2;
     ctx.stroke();
-    ctx.strokeStyle = gleam;
-    ctx.lineWidth = 2.5;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.arc(32, 32, 24, 3.87, 5.36);
-    ctx.stroke();
+    ctx.save();
+    ctx.clip();
+    const bevel = ctx.createLinearGradient(2, 0, 62, 0);
+    bevel.addColorStop(0, "#07040296");
+    bevel.addColorStop(.19, "#00000000");
+    bevel.addColorStop(.74, "#ffffff00");
+    bevel.addColorStop(1, "#ffffff4d");
+    ctx.fillStyle = bevel;
+    ctx.fillRect(2, 4, 60, 56);
+    ctx.restore();
 
+    ctx.strokeStyle = gleam;
+    ctx.lineCap = "round";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(20, 11);
+    ctx.quadraticCurveTo(32, 7, 45, 10);
+    ctx.stroke();
     ctx.fillStyle = detail;
     if (pattern === "bands") {
       ctx.strokeStyle = detail;
-      ctx.lineWidth = 3.4;
+      ctx.lineWidth = 2.8;
       ctx.beginPath();
-      ctx.arc(32, 32, 23, 2.03, 3.24);
+      ctx.moveTo(52, 15);
+      ctx.quadraticCurveTo(61, 31, 52, 53);
       ctx.stroke();
     } else if (pattern === "stars") {
       ctx.beginPath();
-      ctx.moveTo(29, 22);
-      ctx.lineTo(34, 28);
-      ctx.lineTo(30, 34);
-      ctx.lineTo(25, 28);
+      ctx.moveTo(26, 19);
+      ctx.lineTo(31, 24);
+      ctx.lineTo(26, 29);
+      ctx.lineTo(21, 24);
       ctx.closePath();
       ctx.fill();
     } else {
       ctx.beginPath();
-      ctx.ellipse(26, 25, 4, 3, -.44, 0, Math.PI * 2);
+      ctx.ellipse(31, 22, 3.5, 2.5, 0, 0, Math.PI * 2);
       ctx.fill();
     }
   });
+
+  if (face?.naturalWidth) return { body, head: tintSnakeHead(face, primary), illustrated: true, color: primary };
 
   const head = paintSprite(96, ctx => {
     const hide = ctx.createLinearGradient(32, 18, 46, 78);
@@ -134,7 +185,7 @@ export function createSnakeArt(primary: string, accent: string, pattern: Pattern
       ctx.fill();
     }
   });
-  return { body, head };
+  return { body, head, illustrated: false, color: primary };
 }
 
 export function drawArenaSnake(
@@ -145,7 +196,20 @@ export function drawArenaSnake(
   playerHighlight = false,
 ) {
   if (points.length < 2) return;
-  const spacing = width * .49;
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = art.color;
+  ctx.beginPath();
+  points.forEach(([x, y], i) => { if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+  ctx.globalAlpha *= playerHighlight ? .14 : .075;
+  ctx.lineWidth = width * (playerHighlight ? 2.25 : 1.94);
+  ctx.stroke();
+  ctx.lineWidth = width * 1.66;
+  ctx.stroke();
+  ctx.restore();
+
+  const spacing = width * .54;
   let travelled = 0;
   let next = 0;
   for (let i = 1; i < points.length; i++) {
@@ -154,10 +218,15 @@ export function drawArenaSnake(
     const dy = points[i][1] - y;
     const length = Math.hypot(dx, dy);
     if (length < .01) continue;
+    const tangent = Math.atan2(dy, dx);
     while (next <= travelled + length) {
       const t = (next - travelled) / length;
-      const size = width * (.49 + .65 * Math.min(1, next / (width * 2)));
-      ctx.drawImage(art.body, x + dx * t - size / 2, y + dy * t - size / 2, size, size);
+      const size = width * (.64 + .72 * Math.min(1, next / (width * 2)));
+      ctx.save();
+      ctx.translate(x + dx * t, y + dy * t);
+      ctx.rotate(tangent);
+      ctx.drawImage(art.body, -size * .40, -size / 2, size * .8, size);
+      ctx.restore();
       next += spacing;
     }
     travelled += length;
@@ -167,25 +236,41 @@ export function drawArenaSnake(
   ctx.save();
   ctx.translate(hx, hy);
   ctx.rotate(Math.atan2(hy - py, hx - px));
-  const headSize = width * 2.04;
+  const headWidth = width * (art.illustrated ? 2.09 : 2.04);
+  const headHeight = headWidth * art.head.height / art.head.width;
   if (playerHighlight) {
-    if (!playerHeadOutline) {
-      playerHeadOutline = new Path2D();
-      traceSnakeHead(playerHeadOutline);
-    }
-    ctx.save();
-    ctx.translate(-headSize / 2, -headSize / 2);
-    ctx.scale(headSize / art.head.width, headSize / art.head.height);
-    ctx.lineJoin = "round";
-    ctx.strokeStyle = "#a26324";
-    ctx.lineWidth = 17;
-    ctx.stroke(playerHeadOutline);
-    ctx.strokeStyle = "#ffedb2";
-    ctx.lineWidth = 11;
-    ctx.stroke(playerHeadOutline);
-    ctx.restore();
+    ctx.shadowColor = "#ffb834ba";
+    ctx.shadowBlur = width * .45;
   }
-  ctx.drawImage(art.head, -headSize / 2, -headSize / 2, headSize, headSize);
+  ctx.drawImage(art.head, -headWidth * .5, -headHeight / 2, headWidth, headHeight);
+  ctx.restore();
+  if (playerHighlight) drawArenaCrown(ctx, hx, hy - width * .94, width * .69);
+}
+
+function drawArenaCrown(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(radius, radius);
+  const gold = ctx.createLinearGradient(0, -1.02, 0, .35);
+  gold.addColorStop(0, "#fffbb5");
+  gold.addColorStop(.49, "#ffcd48");
+  gold.addColorStop(1, "#a85c0f");
+  ctx.fillStyle = gold;
+  ctx.strokeStyle = "#ffea8b";
+  ctx.lineWidth = .09;
+  ctx.shadowColor = "#ff9900b0";
+  ctx.shadowBlur = 7;
+  ctx.beginPath();
+  ctx.moveTo(-.96, -.8);
+  ctx.lineTo(-.49, -.37);
+  ctx.lineTo(0, -1.08);
+  ctx.lineTo(.49, -.37);
+  ctx.lineTo(.96, -.8);
+  ctx.lineTo(.68, .25);
+  ctx.quadraticCurveTo(0, .39, -.68, .25);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -281,113 +366,29 @@ export function drawArenaBoostTrail(
   ctx.restore();
 }
 
-function terrainVariation(seed: number) {
-  const hash = Math.imul(seed + 51, 0x45d9f3b);
-  return ((hash ^ (hash >>> 16)) >>> 0) / 0x100000000;
-}
-
-function bisectStone(points: Point[], center: Point, neighbor: Point) {
-  if (!points.length) return points;
-  const dx = neighbor[0] - center[0], dy = neighbor[1] - center[1];
-  const barrier = (dx * dx + dy * dy) / 2;
-  const distance = ([x, y]: Point) => (x - center[0]) * dx + (y - center[1]) * dy - barrier;
-  const clipped: Point[] = [];
-  let previous = points[points.length - 1];
-  let previousDistance = distance(previous);
-  for (const point of points) {
-    const nextDistance = distance(point);
-    if ((previousDistance < 0) !== (nextDistance < 0)) {
-      const gap = previousDistance / (previousDistance - nextDistance);
-      clipped.push([previous[0] + (point[0] - previous[0]) * gap, previous[1] + (point[1] - previous[1]) * gap]);
-    }
-    if (nextDistance <= 0) clipped.push(point);
-    previous = point;
-    previousDistance = nextDistance;
-  }
-  return clipped;
-}
-
-export function createArenaTerrain() {
-  const count = 13;
-  const step = 44;
-  const size = count * step;
-  const darkStone = ["#131730", "#171d3d", "#191a39", "#1f2147", "#1a1735", "#151e3b"];
-  const stoneLight = ["#252b4c", "#202e50", "#2a2651", "#303353", "#242343", "#243355"];
-  const rim = ["#35365f", "#334165", "#3b3166"];
-  const seed = (x: number, y: number) => ((x + count * 2) % count) + ((y + count * 2) % count) * count;
-  const center = (x: number, y: number): Point => {
-    const key = seed(x, y);
-    return [
-      (x + .14 + terrainVariation(key * 3) * .72) * step,
-      (y + .14 + terrainVariation(key * 3 + 1) * .72) * step,
-    ];
-  };
-  return paintSprite(size, ctx => {
-    ctx.fillStyle = "#0e1020";
-    ctx.fillRect(0, 0, size, size);
-    // Generate the basalt mosaic once. Each side repeats so the camera never exposes a seam.
-    for (let row = -1; row <= count; row++) {
-      for (let column = -1; column <= count; column++) {
-        const key = seed(column, row);
-        const origin = center(column, row);
-        const [cx, cy] = origin;
-        const edge = step * 1.5;
-        let rock: Point[] = [[cx-edge,cy-edge], [cx+edge,cy-edge], [cx+edge,cy+edge], [cx-edge,cy+edge]];
-        for (let dy = -2; dy <= 2; dy++) {
-          for (let dx = -2; dx <= 2; dx++) {
-            if (dx || dy) rock = bisectStone(rock, origin, center(column + dx, row + dy));
-          }
-        }
-        if (rock.length < 3) continue;
-
-        const inset = .94 - terrainVariation(key * 3 + 2) * .095;
-        const points = rock.map(([x, y]): Point => [cx + (x - cx) * inset, cy + (y - cy) * inset]);
-        const stone = new Path2D();
-        points.forEach(([x, y], i) => { if (i) stone.lineTo(x, y); else stone.moveTo(x, y); });
-        stone.closePath();
-        const face = ctx.createLinearGradient(cx - step, cy - step, cx + step * .7, cy + step * .88);
-        face.addColorStop(0, stoneLight[key % stoneLight.length]);
-        face.addColorStop(1, darkStone[key % darkStone.length]);
-        ctx.fillStyle = face;
-        ctx.fill(stone);
-        ctx.strokeStyle = rim[key % rim.length];
-        ctx.globalAlpha = .33;
-        ctx.lineWidth = .85;
-        ctx.stroke(stone);
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = "#9ca4db13";
-        for (let fleck = 0; fleck < 5; fleck++) {
-          const x = cx + (terrainVariation(key * 61 + fleck) - .5) * step * .56;
-          const y = cy + (terrainVariation(key * 41 + fleck + 9) - .5) * step * .56;
-          ctx.fillRect(x, y, 1 + fleck % 2, 1);
-        }
-      }
-    }
-  });
-}
-
 export function createArenaGlint(color: string) {
-  return paintSprite(40, ctx => {
-    const glow = ctx.createRadialGradient(20, 20, 1, 20, 20, 20);
-    glow.addColorStop(0, color + "bd");
-    glow.addColorStop(.33, color + "56");
+  return paintSprite(64, ctx => {
+    const glow = ctx.createRadialGradient(32, 32, 1, 32, 32, 31);
+    glow.addColorStop(0, color + "e4");
+    glow.addColorStop(.18, color + "8b");
+    glow.addColorStop(.48, color + "2b");
     glow.addColorStop(1, color + "00");
     ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, 40, 40);
+    ctx.fillRect(0, 0, 64, 64);
     ctx.fillStyle = color;
     ctx.beginPath();
-    ctx.moveTo(20, 13);
-    ctx.lineTo(22, 18);
-    ctx.lineTo(27, 20);
-    ctx.lineTo(22, 22);
-    ctx.lineTo(20, 27);
-    ctx.lineTo(18, 22);
-    ctx.lineTo(13, 20);
-    ctx.lineTo(18, 18);
+    ctx.moveTo(32, 21);
+    ctx.lineTo(36, 29);
+    ctx.lineTo(44, 32);
+    ctx.lineTo(36, 35);
+    ctx.lineTo(32, 43);
+    ctx.lineTo(28, 35);
+    ctx.lineTo(20, 32);
+    ctx.lineTo(28, 29);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = "#e9eeff";
-    ctx.fillRect(19, 19, 2, 2);
+    ctx.fillStyle = "#f6fbff";
+    ctx.fillRect(31, 30, 2.4, 3.2);
   });
 }
 

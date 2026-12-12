@@ -12,8 +12,8 @@ from sqlalchemy.orm import Session
 from app.database import Base
 from app.domain import MICROS_PER_DOLLAR
 from app.main import app, register
-from app.models import LedgerEntry, User, Wallet
-from app.schemas import LoginInput, RegisterInput
+from app.models import LedgerEntry, SnakeProfile, User, Wallet
+from app.schemas import LoginInput, RegisterInput, SnakeInput
 
 
 def test_registration_normalizes_international_phone_and_display_name():
@@ -88,6 +88,7 @@ async def test_signup_grants_one_demo_dollar_plus_existing_bonuses(contact):
         assert wallet.balance_micros == MICROS_PER_DOLLAR
         assert wallet.hosted_deposit_micros == 0
         assert (wallet.tickets_1, wallet.spins, wallet.speed_boosts) == (3, 3, 3)
+        assert database.get(SnakeProfile, account["id"]).primary_color == SnakeInput().primary == "#ffc238"
 
         with pytest.raises(HTTPException) as duplicate:
             await register(input_data, Response(), db)
