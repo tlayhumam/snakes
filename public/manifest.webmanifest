@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Snakes — سنيكس",
-  "short_name": "Snakes",
+  "name": "SNICKZ — سنيكس",
+  "short_name": "SNICKZ",
   "description": "لعبة سنيكس العربية التنافسية",
   "lang": "ar",
   "dir": "rtl",
@@ -9,8 +9,8 @@
   "scope": "/",
   "display": "standalone",
   "display_override": ["fullscreen", "standalone"],
-  "background_color": "#071d34",
-  "theme_color": "#071d34",
+  "background_color": "#080710",
+  "theme_color": "#080710",
   "orientation": "landscape",
   "categories": ["games", "entertainment"],
   "icons": [
@@ -29,9 +29,9 @@
   ],
   "shortcuts": [
     {
-      "name": "ابدأ جولة $0.10",
+      "name": "ابدأ جولة $0.01",
       "short_name": "ابدأ اللعب",
-      "url": "/game?tier=0.10",
+      "url": "/game?tier=0.01",
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]

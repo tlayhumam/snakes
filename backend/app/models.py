@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from secrets import token_hex
 from typing import Any
 
 from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, func
@@ -17,7 +18,9 @@ def uid() -> str:
 class User(Base):
     __tablename__ = "users"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
+    email: Mapped[str | None] = mapped_column(String(254), unique=True, index=True, nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(16), unique=True, index=True, nullable=True)
+    snk_id: Mapped[str] = mapped_column(String(28), unique=True, index=True, default=lambda: f"SNK-{token_hex(12).upper()}")
     password_hash: Mapped[str] = mapped_column(String(255))
     display_name: Mapped[str] = mapped_column(String(60))
     role: Mapped[str] = mapped_column(String(20), default="player")
@@ -41,6 +44,7 @@ class Wallet(Base):
     __tablename__ = "wallets"
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     balance_micros: Mapped[int] = mapped_column(BigInteger, default=0)
+    hosted_deposit_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     locked_micros: Mapped[int] = mapped_column(BigInteger, default=0)
     tickets_1: Mapped[int] = mapped_column(Integer, default=3)
     tickets_10: Mapped[int] = mapped_column(Integer, default=0)
@@ -135,7 +139,15 @@ class Deposit(Base):
     amount_micros: Mapped[int] = mapped_column(BigInteger)
     method: Mapped[str] = mapped_column(String(30))
     status: Mapped[str] = mapped_column(String(20), default="completed")
+    mode: Mapped[str] = mapped_column(String(12), default="demo", server_default="demo")
+    request_key: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    provider_invoice_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    checkout_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (
+        UniqueConstraint("user_id", "method", "request_key", name="uq_deposit_request"),
+        UniqueConstraint("provider_invoice_id", name="uq_deposit_provider_invoice"),
+    )
 
 
 class Withdrawal(Base):

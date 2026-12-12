@@ -1,5 +1,3 @@
-import { SnakesApp } from "@/components/snakes-app";
+import { ReleaseApp } from "@/components/release-app";
 
-export default function LeaderboardPage() {
-  return <SnakesApp initialView="leaderboard" />;
-}
+export default function Page() { return <ReleaseApp view="leaderboard" />; }

@@ -6,6 +6,8 @@ from collections import defaultdict, deque
 from datetime import datetime, timezone
 
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
@@ -15,13 +17,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .config import get_settings
 from .database import SessionLocal, get_db
 from .domain import MICROS_PER_CENT, display_money
-from .economy import STORE_ITEMS, consume_powerup, create_withdrawal, demo_deposit, locked_wallet, make_referral_code, purchase_store_item, reserve_entry, spin_roulette
+from .economy import STORE_ITEMS, create_withdrawal, demo_deposit, locked_wallet, make_referral_code, purchase_store_item, spin_roulette
 from .game import hub
 from .models import (
     AppSetting, AuditEvent, Deposit, LedgerEntry, Participant, ReferralReward,
     Round, RouletteReward, Session, SnakeProfile, Tier, User, VsChallenge,
     VsChallengeEntry, Wallet, Withdrawal,
 )
+from .payment_routes import check_demo_deposit, hosted_balance_payload, router as payment_router
 from .schemas import (
     AdminConfigInput, DepositInput, LoginInput, RegisterInput, SettingsInput,
     ShopPurchaseInput, SnakeInput, VsChallengeInput, VsChallengeJoinInput,
@@ -35,6 +38,7 @@ from .transactions import run_transaction
 
 settings = get_settings()
 app = FastAPI(title="Snakes API", version="0.1.0", docs_url="/api/docs")
+app.include_router(payment_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_origin], allow_credentials=True,
@@ -62,54 +66,103 @@ async def health() -> dict:
     return {"status": "ok", "mode": "demo", "worker_model": "single"}
 
 
+@app.exception_handler(RequestValidationError)
+async def auth_validation_error(request: Request, error: RequestValidationError) -> Response:
+    if request.url.path not in {"/api/auth/register", "/api/auth/login"}:
+        return await request_validation_exception_handler(request, error)
+    details = [{key: item[key] for key in ("loc", "msg", "type")} for item in error.errors()]
+    return JSONResponse({"detail": details}, status_code=422, headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/auth/register", status_code=201)
 async def register(payload: RegisterInput, response: Response, db: AsyncSession = Depends(get_db)) -> dict:
-    email = payload.email.lower()
-    if (await db.execute(select(User.id).where(User.email == email))).scalar_one_or_none():
-        raise HTTPException(409, "البريد مستخدم بالفعل")
+    identity_filter = User.email == payload.email if payload.email is not None else User.phone == payload.phone
+    if (await db.execute(select(User.id).where(identity_filter))).scalar_one_or_none():
+        raise HTTPException(409, "بيانات التسجيل مستخدمة بالفعل")
     referrer = None
     if payload.referral_code:
         referrer = (await db.execute(select(User).where(User.referral_code == payload.referral_code.upper()))).scalar_one_or_none()
-        if not referrer: raise HTTPException(404, "رمز الإحالة غير صحيح")
-    user = User(email=email, password_hash=hash_password(payload.password), display_name=payload.display_name or email.split("@", 1)[0][:60], referral_code=make_referral_code(), referred_by_id=referrer.id if referrer else None)
-    db.add(user); await db.flush(); db.add_all([Wallet(user_id=user.id), SnakeProfile(user_id=user.id)])
-    if referrer:
-        wallet = await locked_wallet(db, referrer.id); wallet.tickets_1 += 3; wallet.spins += 3
-        db.add(ReferralReward(referrer_id=referrer.id, referred_id=user.id, kind="registration", milestone_key=f"registration:{user.id}"))
-    db.add(LedgerEntry(user_id=user.id, kind="registration_bonus", amount_micros=0, idempotency_key=f"registration:{user.id}", details={"tickets_1": 3, "spins": 3}))
-    await create_session(db, user.id, response)
-    try: await db.commit()
-    except IntegrityError as exc: await db.rollback(); raise HTTPException(409, "تعذر إنشاء الحساب") from exc
-    return {"id": user.id, "email": user.email, "display_name": user.display_name, "referral_code": user.referral_code, "bonus": {"tickets_1": 3, "spins": 3}}
+        if not referrer:
+            raise HTTPException(404, "رمز الإحالة غير صحيح")
+    display_name = payload.display_name or (payload.email or "").split("@", 1)[0][:60]
+    user = User(
+        email=payload.email,
+        phone=payload.phone,
+        password_hash=hash_password(payload.password),
+        display_name=display_name,
+        referral_code=make_referral_code(),
+        referred_by_id=referrer.id if referrer else None,
+    )
+    try:
+        db.add(user)
+        await db.flush()
+        db.add_all([Wallet(user_id=user.id, speed_boosts=3), SnakeProfile(user_id=user.id)])
+        if referrer:
+            wallet = await locked_wallet(db, referrer.id)
+            wallet.tickets_1 += 3
+            wallet.spins += 3
+            db.add(ReferralReward(
+                referrer_id=referrer.id, referred_id=user.id, kind="registration", milestone_key=f"registration:{user.id}"
+            ))
+        bonus = {"tickets_1": 3, "spins": 3, "speed_boosts": 3}
+        db.add(LedgerEntry(user_id=user.id, kind="registration_bonus", amount_micros=0,
+                           idempotency_key=f"registration:{user.id}", details=bonus))
+        await create_session(db, user.id, response)
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, "تعذر إنشاء الحساب ببيانات التسجيل هذه") from None
+    return {**identity_payload(user), "bonus": bonus}
 
 
 @app.post("/api/auth/login")
 async def login(payload: LoginInput, response: Response, db: AsyncSession = Depends(get_db)) -> dict:
-    user = (await db.execute(select(User).where(User.email == payload.email.lower()))).scalar_one_or_none()
-    if not user or not verify_password(user.password_hash, payload.password): raise HTTPException(401, "بيانات الدخول غير صحيحة")
-    await create_session(db, user.id, response); await db.commit()
-    return {"id": user.id, "display_name": user.display_name, "role": user.role}
+    identity_filter = User.email == payload.email if payload.email is not None else User.phone == payload.phone
+    user = (await db.execute(select(User).where(identity_filter))).scalar_one_or_none()
+    if not user or not verify_password(user.password_hash, payload.password):
+        raise HTTPException(401, "بيانات الدخول غير صحيحة")
+    await create_session(db, user.id, response)
+    await db.commit()
+    return identity_payload(user)
 
 
 @app.post("/api/auth/logout", status_code=204)
-async def logout(response: Response, token: str | None = Cookie(default=None, alias=COOKIE_NAME), db: AsyncSession = Depends(get_db)) -> Response:
-    await clear_session(db, response, token); await db.commit(); return response
+async def logout(token: str | None = Cookie(default=None, alias=COOKIE_NAME), db: AsyncSession = Depends(get_db)) -> Response:
+    response = Response(status_code=204)
+    await clear_session(db, response, token)
+    await db.commit()
+    return response
 
 
 @app.get("/api/me")
-async def me(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+async def me(response: Response, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    response.headers["Cache-Control"] = "no-store"
     wallet = await db.get(Wallet, user.id)
     return user_payload(user, wallet)
 
 
+def identity_payload(user: User) -> dict:
+    return {
+        "id": user.id,
+        "snk_id": user.snk_id,
+        "email": user.email,
+        "phone": user.phone,
+        "display_name": user.display_name,
+        "role": user.role,
+        "has_funded": user.has_funded,
+        "referral_code": user.referral_code,
+    }
+
+
 def user_payload(user: User, wallet: Wallet) -> dict:
-    return {"id": user.id, "email": user.email, "display_name": user.display_name, "role": user.role, "has_funded": user.has_funded, "referral_code": user.referral_code, "wallet": wallet_payload(wallet)}
+    return {**identity_payload(user), "wallet": wallet_payload(wallet)}
 
 
 def wallet_payload(wallet: Wallet) -> dict:
     return {
         "balance_micros": wallet.balance_micros,
         "balance": display_money(wallet.balance_micros),
+        **hosted_balance_payload(wallet),
         "locked_micros": wallet.locked_micros,
         "tickets": {"1": wallet.tickets_1, "10": wallet.tickets_10, "100": wallet.tickets_100},
         "spins": wallet.spins,
@@ -131,7 +184,6 @@ def wallet_payload(wallet: Wallet) -> dict:
 async def lobby(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
     wallet = await db.get(Wallet, user.id)
     tier_rows = (await db.execute(select(Tier).order_by(Tier.cents))).scalars().all()
-    if not tier_rows: tier_rows = [Tier(cents=1, label_ar="للمبتدئين"), Tier(cents=10, label_ar="التحدّي اليومي"), Tier(cents=100, label_ar="المحترفون")]
     return {"wallet": wallet_payload(wallet), "tiers": [{"cents": t.cents, "label": t.label_ar, "enabled": t.enabled, "eligible": t.cents == 1 or user.has_funded} for t in tier_rows], "demo_notice": "رصيد تجريبي — بلا قيمة نقدية"}
 
 
@@ -142,9 +194,28 @@ async def wallet_history(user: User = Depends(current_user), db: AsyncSession = 
     return {"wallet": wallet_payload(wallet), "entries": [{"id": row.id, "kind": row.kind, "amount_micros": row.amount_micros, "amount": display_money(row.amount_micros), "created_at": row.created_at} for row in entries]}
 
 
+@app.get("/api/leaderboard")
+async def leaderboard(_: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    earnings = func.sum(Participant.earnings_micros)
+    kills = func.sum(Participant.kills)
+    rows = (await db.execute(
+        select(User.snk_id, User.display_name, kills, earnings)
+        .join(Participant, Participant.user_id == User.id)
+        .join(Round, Round.id == Participant.round_id)
+        .where(Round.state == "complete")
+        .group_by(User.id, User.snk_id, User.display_name)
+        .order_by(earnings.desc(), kills.desc(), User.id)
+        .limit(30)
+    )).all()
+    return {"rows": [{"snk_id": snk_id, "display_name": name, "kills": int(kill_count), "earnings_micros": int(total)} for snk_id, name, kill_count, total in rows]}
+
+
 @app.post("/api/deposits/demo", status_code=201)
 async def deposit(payload: DepositInput, user: User = Depends(current_user)) -> dict:
+    if settings.live_payments_enabled:
+        raise HTTPException(503, "الإيداعات التجريبية غير متاحة في هذا الوضع")
     async def work(db: AsyncSession):
+        await check_demo_deposit(db, payload.amount_cents, payload.method)
         fresh = await db.get(User, user.id)
         return await demo_deposit(db, fresh, payload.amount_cents, payload.method)
     row = await run_transaction(work)
@@ -153,6 +224,8 @@ async def deposit(payload: DepositInput, user: User = Depends(current_user)) -> 
 
 @app.post("/api/withdrawals", status_code=201)
 async def withdraw(payload: WithdrawalInput, user: User = Depends(current_user)) -> dict:
+    if settings.live_payments_enabled:
+        raise HTTPException(503, "السحب غير متاح في هذا الوضع")
     async def work(db: AsyncSession):
         fresh = await db.get(User, user.id)
         return await create_withdrawal(db, fresh, payload.amount_cents, payload.method)
@@ -232,6 +305,38 @@ async def referrals(user: User = Depends(current_user), db: AsyncSession = Depen
     return {"code": user.referral_code, "total": len(referred), "active": sum(1 for item in referred if item.referral_activated_at), "commission_micros": commission, "commission": display_money(commission)}
 
 
+@app.get("/api/profile")
+async def read_profile(response: Response, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    wallet = await db.get(Wallet, user.id)
+    profile = await db.get(SnakeProfile, user.id)
+    round_stats = await db.execute(
+        select(
+            func.count(Participant.id),
+            func.coalesce(func.sum(Participant.kills), 0),
+            func.coalesce(func.sum(Participant.earnings_micros), 0),
+        )
+        .join(Round, Round.id == Participant.round_id)
+        .where(Participant.user_id == user.id, Round.started_at.is_not(None))
+    )
+    rounds_played, kills, earnings_micros = round_stats.one()
+    snake = SnakeInput() if profile is None else SnakeInput(
+        primary=profile.primary_color, secondary=profile.secondary_color, pattern=profile.pattern
+    )
+    preferences = SettingsInput() if profile is None else SettingsInput.model_validate(profile, from_attributes=True)
+    return {
+        **user_payload(user, wallet),
+        "snake": snake.model_dump(),
+        "settings": preferences.model_dump(),
+        "stats": {
+            "rounds_played": rounds_played,
+            "kills": int(kills),
+            "earnings_micros": int(earnings_micros),
+            "earnings": display_money(int(earnings_micros)),
+        },
+    }
+
+
 @app.patch("/api/profile/snake")
 async def save_snake(payload: SnakeInput, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
     profile = await db.get(SnakeProfile, user.id) or SnakeProfile(user_id=user.id)
@@ -274,33 +379,65 @@ async def decide_withdrawal(withdrawal_id: str, payload: WithdrawalDecision, adm
 
 @app.websocket("/ws/game/{tier_cents}")
 async def game_socket(websocket: WebSocket, tier_cents: int) -> None:
-    await websocket.accept(); user = await websocket_user(websocket)
-    if not user: await websocket.send_json({"type": "error", "code": "unauthorized", "message": "يجب تسجيل الدخول"}); await websocket.close(code=4401); return
-    if tier_cents not in {1, 10, 100}: await websocket.close(code=4404); return
-    room = await hub.room_for(tier_cents)
+    origin = websocket.headers.get("origin")
+    if origin and origin != settings.frontend_origin:
+        await websocket.close(code=4403)
+        return
+    await websocket.accept()
+    if websocket.query_params.get("mode") == "live":
+        await websocket.send_json({"type": "error", "code": "live_unavailable", "message": "الجولات النقدية غير متاحة"})
+        await websocket.close(code=4403)
+        return
+    user = await websocket_user(websocket)
+    if not user:
+        await websocket.send_json({"type": "error", "code": "unauthorized", "message": "يجب تسجيل الدخول"})
+        await websocket.close(code=4401)
+        return
+
     participant = None
+    room = None
+    power_codes = {"speed", "magnet", "camera"}
     try:
-        async def work(db: AsyncSession):
-            fresh_user = await db.get(User, user.id)
-            return await reserve_entry(db, fresh_user, room.round_id, tier_cents)
-        participant = await run_transaction(work)
-        await room.add_human(websocket, participant)
+        room, participant = await hub.join(websocket, user.id, tier_cents)
         while True:
-            event = await websocket.receive_json()
-            if event.get("type") == "input": room.input(participant.id, float(event.get("angle", 0)), int(event.get("sequence", 0)))
-            elif event.get("type") == "ping": await websocket.send_json({"type": "pong", "at": event.get("at")})
-            elif event.get("type") == "power.activate":
-                code = str(event.get("code", ""))
+            try:
+                event = await websocket.receive_json()
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            event_type = event.get("type")
+            if event_type == "input":
+                angle, sequence = event.get("angle"), event.get("sequence")
+                if isinstance(angle, (int, float)) and type(sequence) is int and 0 < sequence <= 2**53 - 1:
+                    try:
+                        room.input(participant.id, float(angle), sequence)
+                    except OverflowError:
+                        pass
+            elif event_type == "queue.cancel":
+                if await room.cancel(participant.id):
+                    await websocket.close()
+                    return
+                await websocket.send_json({
+                    "type": "error", "code": "queue_closed", "message": "الجولة قيد البدء بالفعل",
+                })
+            elif event_type == "ping":
+                await websocket.send_json({"type": "pong", "at": event.get("at")})
+            elif event_type == "power.activate" and isinstance(code := event.get("code"), str) and code in power_codes:
                 try:
-                    await run_transaction(lambda db: consume_powerup(db, user.id, code))
-                    room.power(participant.id, code, True)
-                    await websocket.send_json({"type": "power.activated", "code": code})
+                    consumed = await room.activate_power(participant.id, code)
+                    await websocket.send_json({"type": "power.activated", "code": code, "consumed": consumed})
                 except HTTPException as exc:
-                    await websocket.send_json({"type": "error", "code": "power_unavailable", "message": exc.detail})
-            elif event.get("type") == "power.release":
-                room.power(participant.id, str(event.get("code", "")), False)
+                    await websocket.send_json({
+                        "type": "error", "code": "power_unavailable", "power": code, "message": exc.detail,
+                    })
+            elif event_type == "power.release" and isinstance(code := event.get("code"), str) and code in power_codes:
+                room.release_power(participant.id, code)
     except WebSocketDisconnect:
-        if participant:
-            await room.disconnect(participant.id)
+        pass
     except HTTPException as exc:
-        await websocket.send_json({"type": "error", "code": "entry_rejected", "message": exc.detail}); await websocket.close(code=4409)
+        await websocket.send_json({"type": "error", "code": "entry_rejected", "message": exc.detail})
+        await websocket.close(code=4409)
+    finally:
+        if room and participant:
+            await room.disconnect(participant.id)

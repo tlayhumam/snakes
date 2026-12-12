@@ -1,2 +1,3 @@
-import { SnakesApp } from "@/components/snakes-app";
-export default function ReferralsPage() { return <SnakesApp initialView="referrals" />; }
+import { ReleaseApp } from "@/components/release-app";
+
+export default function Page() { return <ReleaseApp view="referrals" />; }

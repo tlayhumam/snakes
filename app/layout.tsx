@@ -2,16 +2,19 @@ import type { Metadata, Viewport } from "next";
 import { PwaInstallPrompt } from "@/components/pwa-install-prompt";
 import "./globals.css";
 import "./arcade.css";
+import "./release.css";
+import "./release-funds.css";
+import "./release-arena.css";
 
 export const metadata: Metadata = {
-  title: "Snakes — سنيكس",
+  title: "SNICKZ — سنيكس",
   description: "لعبة سنيكس العربية التنافسية — نموذج تجريبي برصيد افتراضي.",
-  applicationName: "Snakes",
+  applicationName: "SNICKZ",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "Snakes",
+    title: "SNICKZ",
   },
   formatDetection: {
     telephone: false,
@@ -27,7 +30,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#071d34",
+  themeColor: "#080710",
 };
 
 export default function RootLayout({

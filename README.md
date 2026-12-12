@@ -1,23 +1,20 @@
-# Snakes — سنيكس
+# SNICKZ — سنيكس
 
 نموذج عربي قابل للعب للعبة Snakes، مع رصيد تجريبي، جولات مدفوعة افتراضياً، روليت، إحالات، تخصيص الثعبان، محفظة ولوحة إدارة.
 
 ## التشغيل
 
-واجهة الويب:
-
-```bash
-npm install
-npm run dev
-```
-
-خدمة FastAPI وMySQL:
+شغّل الواجهة وخادم FastAPI وقاعدة MySQL:
 
 ```bash
 docker compose up --build
 ```
 
-استخدم `.env.example` لضبط عنوان API. التوثيق التفاعلي للخدمة متاح على `http://localhost:8000/api/docs`.
+افتح `http://localhost:3010` للعب و`http://localhost:8010/api/docs` لتوثيق API. تُطبّق ترحيلات قاعدة البيانات تلقائياً قبل تشغيل الخادم.
+
+لتطوير الواجهة مع خدمة API المحلية، شغّل `FRONTEND_ORIGIN=http://localhost:5173 docker compose up --build api`، ثم `NEXT_PUBLIC_API_URL=http://localhost:8010 npm run dev` في نافذة أخرى.
+
+راجع [دليل الخادم](backend/README.md) لإعداد CoinPayments وإدارة بيئة النشر.
 
 ## اختبارات التحقق
 
@@ -27,4 +24,4 @@ npm run build
 cd backend && .venv/bin/python -m pytest
 ```
 
-كل الأموال والدفعات وطلبات السحب داخل هذا المشروع تجريبية ولا تحمل قيمة نقدية.
+أرصدة اللعب والجوائز وطلبات السحب تجريبية. التكامل مع CoinPayments معطّل افتراضياً، وتبقى الإيداعات المؤكدة منفصلة عن أرصدة اللعب.

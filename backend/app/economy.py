@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .domain import EntrySplit, MICROS_PER_CENT, referral_commission
 from .models import (
     AuditEvent, Deposit, Kill, LedgerEntry, Participant, ReferralReward,
-    RouletteReward, ShopPurchase, User, Wallet, Withdrawal,
+    RouletteReward, ShopPurchase, Tier, User, Wallet, Withdrawal,
 )
 
 
@@ -57,20 +57,21 @@ async def create_withdrawal(db: AsyncSession, user: User, amount_cents: int, met
     return row
 
 
-async def reserve_entry(db: AsyncSession, user: User, round_id: str, tier_cents: int) -> Participant:
-    if tier_cents not in {1, 10, 100}:
+async def reserve_entry(db: AsyncSession, user: User, round_id: str, tier_cents: int, *, participant_id: str | None = None) -> Participant:
+    tier = await db.get(Tier, tier_cents)
+    if not tier or not tier.enabled:
         raise HTTPException(404, "الفئة غير موجودة")
     if tier_cents > 1 and not user.has_funded:
         raise HTTPException(403, "أودع $10 أولاً لفتح هذه الفئة")
     wallet = await locked_wallet(db, user.id); split = EntrySplit.for_tier(tier_cents); source = "cash"; ticket_field = f"tickets_{tier_cents}"
-    if getattr(wallet, ticket_field) > 0:
+    if getattr(wallet, ticket_field, 0) > 0:
         setattr(wallet, ticket_field, getattr(wallet, ticket_field) - 1); source = "ticket"
     else:
         total = split.platform_micros + split.bounty_micros
         if wallet.balance_micros < total:
             raise HTTPException(409, "الرصيد غير كافٍ")
         wallet.balance_micros -= total
-    participant = Participant(round_id=round_id, user_id=user.id, display_name=user.display_name, is_bot=False, entry_source=source, bounty_micros=split.bounty_micros, platform_micros=split.platform_micros)
+    participant = Participant(id=participant_id, round_id=round_id, user_id=user.id, display_name=user.display_name, is_bot=False, entry_source=source, bounty_micros=split.bounty_micros, platform_micros=split.platform_micros)
     db.add(participant); await db.flush()
     add_ledger(db, user_id=user.id, kind="round_entry", amount_micros=-(split.platform_micros + split.bounty_micros), key=f"entry:{participant.id}", round_id=round_id, details={"source": source, "tier_cents": tier_cents})
     add_ledger(db, user_id=None, kind="platform_entry_share", amount_micros=split.platform_micros, key=f"platform-entry:{participant.id}", round_id=round_id)

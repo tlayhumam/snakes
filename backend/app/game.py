@@ -1,25 +1,39 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
 import math
 import random
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
-from fastapi import WebSocket
+from fastapi import HTTPException, WebSocket, WebSocketDisconnect
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import get_settings
 from .database import SessionLocal
 from .domain import EntrySplit, split_star_value
-from .economy import bank_round_progress, record_star_drop, refund_survivor
-from .models import Participant, Round
+from .economy import bank_round_progress, consume_powerup, record_star_drop, refund_survivor, reserve_entry
+from .models import AppSetting, Participant, Round, SnakeProfile, Tier, User, Wallet
+from .transactions import run_transaction
 
 ARENA_WIDTH = 1400
 ARENA_HEIGHT = 900
 CELL = 48
 SNK_COIN_MICROS = 30_000
 STAR_COUNT = 8
+ROOM_CAPACITY = 30
+DISCONNECT_GRACE_SECONDS = 5
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class QueuedPlayer:
+    id: str
+    user_id: str
 
 
 @dataclass
@@ -32,6 +46,8 @@ class SnakeState:
     y: float
     angle: float
     color: str
+    accent: str = "#ffc65c"
+    pattern: str = "bands"
     body: list[tuple[float, float]] = field(default_factory=list)
     alive: bool = True
     kills: int = 0
@@ -44,6 +60,7 @@ class SnakeState:
     magnet_active_until: float = 0.0
     camera_active: bool = False
     last_sequence: int = 0
+    death_reason: str | None = None
 
 
 @dataclass
@@ -61,71 +78,220 @@ class GameRoom:
         self.round_id = round_id
         self.tier_cents = tier_cents
         self.state = "waiting"
+        self.queued: dict[str, QueuedPlayer] = {}
         self.snakes: dict[str, SnakeState] = {}
         self.websockets: dict[str, WebSocket] = {}
         self.queue_task: asyncio.Task | None = None
         self.game_task: asyncio.Task | None = None
+        self.disconnect_tasks: dict[str, asyncio.Task] = {}
+        self.queue_deadline = 0.0
+        self.queue_changed = asyncio.Event()
+        self.duration = get_settings().round_duration_seconds
         self.started_at = 0.0
         self.pickups: dict[str, Pickup] = {}
         self.last_coin_hour: int | None = None
         self._lock = asyncio.Lock()
 
-    async def add_human(self, websocket: WebSocket, participant: Participant) -> None:
+    async def enqueue(self, websocket: WebSocket, player: QueuedPlayer) -> bool:
         async with self._lock:
-            state = self._new_snake(participant.id, participant.display_name, participant.user_id, False)
-            state.bounty_micros = participant.bounty_micros
-            self.snakes[state.id] = state; self.websockets[state.id] = websocket
-            await websocket.send_json({"type": "queue.status", "round_id": self.round_id, "players": len(self.snakes), "starts_in": get_settings().matchmaking_seconds})
+            if self.state != "waiting" or len(self.queued) >= ROOM_CAPACITY:
+                return False
+            self.queued[player.id] = player
+            self.websockets[player.id] = websocket
             if not self.queue_task:
+                self.queue_deadline = time.monotonic() + get_settings().matchmaking_seconds
                 self.queue_task = asyncio.create_task(self._countdown())
+            self.queue_changed.set()
+        return True
+
+    async def cancel(self, participant_id: str, *, notify: bool = True) -> bool:
+        async with self._lock:
+            if self.state != "waiting" or participant_id not in self.queued:
+                return False
+            self.queued.pop(participant_id)
+            websocket = self.websockets.pop(participant_id, None)
+            if not self.queued:
+                self.state = "cancelled"
+            self.queue_changed.set()
+        if notify and websocket:
+            await self._send(websocket, {"type": "queue.cancelled", "round_id": self.round_id})
+        return True
 
     def _new_snake(self, pid: str, name: str, user_id: str | None, bot: bool) -> SnakeState:
         colors = ["#ef4f4f", "#4fc798", "#ffd858", "#5d83e6", "#9b5ac3", "#f38c4d"]
         x = random.uniform(120, ARENA_WIDTH - 120); y = random.uniform(120, ARENA_HEIGHT - 120)
-        state = SnakeState(pid, name, user_id, bot, x, y, random.random() * math.tau, random.choice(colors), [(x, y)] * 28)
+        state = SnakeState(
+            id=pid, name=name, user_id=user_id, is_bot=bot,
+            x=x, y=y, angle=random.random() * math.tau,
+            color=random.choice(colors), body=[(x, y)] * 28,
+        )
         state.bounty_micros = EntrySplit.for_tier(self.tier_cents).bounty_micros
         if bot:
             state.round_score_micros = random.randint(0, 4) * 5_000
         return state
 
     async def _countdown(self) -> None:
-        await asyncio.sleep(get_settings().matchmaking_seconds)
+        while self.state == "waiting":
+            self.queue_changed.clear()
+            remaining = max(0, self.queue_deadline - time.monotonic())
+            await self.broadcast({
+                "type": "queue.status", "round_id": self.round_id,
+                "players": len(self.queued), "capacity": ROOM_CAPACITY,
+                "starts_in": math.ceil(remaining), "mode": "demo",
+            }, include_participant=True)
+            if remaining == 0 or len(self.queued) >= ROOM_CAPACITY:
+                await self._start()
+                continue
+            try:
+                await asyncio.wait_for(self.queue_changed.wait(), min(remaining, 1))
+            except TimeoutError:
+                pass
+
+    async def _start(self) -> None:
         async with self._lock:
-            while len(self.snakes) < 30:
-                number = len(self.snakes) + 1; bot_id = f"bot-{self.round_id}-{number}"
-                self.snakes[bot_id] = self._new_snake(bot_id, f"آلي {number:02d}", None, True)
-            self.state = "running"; self.started_at = time.monotonic()
-        async with SessionLocal() as db:
-            row = await db.get(Round, self.round_id); row.state = "running"; row.started_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
-            await db.commit()
-        await self.broadcast({"type": "match.start", "round_id": self.round_id, "duration": get_settings().round_duration_seconds, "players": 30})
+            if self.state != "waiting" or not self.queued:
+                return
+            if len(self.queued) < ROOM_CAPACITY and time.monotonic() < self.queue_deadline:
+                # A seat opened while the last full-queue update was in flight.
+                self.queue_changed.set()
+                return
+            self.state = "starting"
+            entrants = sorted(self.queued.values(), key=lambda player: player.user_id)
+            try:
+                accepted, rejected, duration = await run_transaction(
+                    lambda db: self._reserve_entrants(db, entrants)
+                )
+            except Exception:
+                logger.exception("Could not start round %s", self.round_id)
+                self.state = "cancelled"
+                accepted = []
+                duration = self.duration
+                rejected = {player.id: "تعذّر بدء الجولة. حاول مجدداً." for player in entrants}
+
+            for participant, profile in accepted:
+                snake = self._new_snake(participant.id, participant.display_name, participant.user_id, False)
+                snake.bounty_micros = participant.bounty_micros
+                if profile:
+                    snake.color = profile.primary_color
+                    snake.accent = profile.secondary_color
+                    snake.pattern = profile.pattern
+                self.snakes[snake.id] = snake
+            rejected_sockets = [
+                (self.websockets.pop(player_id, None), message) for player_id, message in rejected.items()
+            ]
+            self.queued.clear()
+            self.duration = duration
+            human_players = len(self.snakes)
+            if human_players:
+                for number in range(human_players + 1, ROOM_CAPACITY + 1):
+                    bot_id = f"bot-{self.round_id}-{number}"
+                    self.snakes[bot_id] = self._new_snake(bot_id, f"آلي {number:02d}", None, True)
+                self.state = "running"
+                self.started_at = time.monotonic()
+            else:
+                self.state = "cancelled"
+
+        await asyncio.gather(*(
+            self._reject_entry(websocket, message)
+            for websocket, message in rejected_sockets if websocket is not None
+        ))
+        if not human_players:
+            return
+        await self.broadcast({
+            "type": "match.start", "round_id": self.round_id, "duration": self.duration,
+            "players": ROOM_CAPACITY, "human_players": human_players, "mode": "demo",
+            "arena_width": ARENA_WIDTH, "arena_height": ARENA_HEIGHT,
+        }, include_participant=True)
+        await self.broadcast(self.snapshot(0))
         self.game_task = asyncio.create_task(self._game_loop())
+
+    async def _reserve_entrants(
+        self, db: AsyncSession, entrants: list[QueuedPlayer],
+    ) -> tuple[list[tuple[Participant, SnakeProfile | None]], dict[str, str], int]:
+        configured = await db.get(AppSetting, "core")
+        runtime = configured.value if configured and isinstance(configured.value, dict) else {}
+        configured_duration = runtime.get("round_duration_seconds")
+        duration = self.duration
+        if isinstance(configured_duration, int) and 60 <= configured_duration <= 1800:
+            duration = configured_duration
+        now = datetime.now(timezone.utc)
+        row = Round(id=self.round_id, tier_cents=self.tier_cents, duration_seconds=duration)
+        db.add(row)
+        await db.flush()
+        accepted = []
+        rejected = {}
+        for player in entrants:
+            user = await db.get(User, player.user_id)
+            if not user:
+                rejected[player.id] = "الحساب غير متاح"
+                continue
+            try:
+                participant = await reserve_entry(
+                    db, user, self.round_id, self.tier_cents, participant_id=player.id,
+                )
+            except HTTPException as error:
+                rejected[player.id] = str(error.detail)
+                continue
+            accepted.append((participant, await db.get(SnakeProfile, player.user_id)))
+        row.state = "running" if accepted else "cancelled"
+        row.started_at = now if accepted else None
+        row.ended_at = None if accepted else now
+        return accepted, rejected, duration
 
     def input(self, participant_id: str, angle: float, sequence: int) -> None:
         snake = self.snakes.get(participant_id)
-        if snake and snake.alive and sequence > snake.last_sequence:
+        if self.state == "running" and snake and snake.alive and math.isfinite(angle) and sequence > snake.last_sequence:
             snake.angle = angle % math.tau; snake.last_sequence = sequence
 
-    def power(self, participant_id: str, code: str, active: bool = True) -> None:
+    async def activate_power(self, participant_id: str, code: str) -> bool:
+        async with self._lock:
+            snake = self.snakes.get(participant_id)
+            if self.state != "running" or not snake or not snake.alive or not snake.user_id:
+                raise HTTPException(409, "لا يمكنك استخدام الميزة الآن")
+            now = time.monotonic()
+            if (code == "speed" and snake.speed_active) or (
+                code == "magnet" and snake.magnet_active_until > now
+            ) or (code == "camera" and snake.camera_active):
+                return False
+            await run_transaction(lambda db: consume_powerup(db, snake.user_id, code))
+            if code == "speed":
+                snake.speed_active = True
+            elif code == "magnet":
+                snake.magnet_active_until = time.monotonic() + 8
+            elif code == "camera":
+                snake.camera_active = True
+            return True
+
+    def release_power(self, participant_id: str, code: str) -> None:
         snake = self.snakes.get(participant_id)
-        if not snake or not snake.alive:
+        if not snake:
             return
         if code == "speed":
-            snake.speed_active = active
-        elif code == "magnet" and active:
-            snake.magnet_active_until = time.monotonic() + 8
-        elif code == "camera" and active:
-            snake.camera_active = True
+            snake.speed_active = False
+        elif code == "camera":
+            snake.camera_active = False
 
     async def _game_loop(self) -> None:
-        tick = 0; step = 1 / 20
-        while self.state == "running":
-            before = time.monotonic(); elapsed = before - self.started_at
-            if elapsed >= get_settings().round_duration_seconds: break
-            await self._simulate(step); tick += 1
-            if tick % 2 == 0: await self.broadcast(self.snapshot(elapsed))
-            await asyncio.sleep(max(0, step - (time.monotonic() - before)))
-        await self.finish()
+        tick = 0
+        step = 1 / 20
+        try:
+            while self.state == "running":
+                before = time.monotonic()
+                elapsed = before - self.started_at
+                if elapsed >= self.duration or not any(snake.alive for snake in self.snakes.values()):
+                    break
+                await self._simulate(step)
+                tick += 1
+                if tick % 2 == 0:
+                    await self.broadcast(self.snapshot(elapsed))
+                await asyncio.sleep(max(0, step - (time.monotonic() - before)))
+            await self.finish()
+        except Exception:
+            logger.exception("Could not run or settle round %s", self.round_id)
+            self.state = "failed"
+            await self.broadcast({
+                "type": "error", "code": "round_failed", "message": "تعذّرت متابعة الجولة",
+            })
 
     async def _simulate(self, dt: float) -> None:
         self._sync_hourly_coins()
@@ -148,11 +314,21 @@ class GameRoom:
             if not snake.alive: continue
             if snake.x < 10 or snake.x > ARENA_WIDTH - 10 or snake.y < 10 or snake.y > ARENA_HEIGHT - 10:
                 deaths.append((snake, None)); continue
-            cell = (int(snake.x // CELL), int(snake.y // CELL))
-            for other_id, x, y in grid.get(cell, []):
-                if other_id != snake.id and (snake.x - x) ** 2 + (snake.y - y) ** 2 < 210:
-                    deaths.append((snake, self.snakes[other_id])); break
-        for victim, killer in deaths: await self._eliminate(victim, killer)
+            cell_x, cell_y = int(snake.x // CELL), int(snake.y // CELL)
+            nearby_segments = (
+                segment
+                for dx in (-1, 0, 1)
+                for dy in (-1, 0, 1)
+                for segment in grid.get((cell_x + dx, cell_y + dy), ())
+            )
+            hit = next((
+                other_id for other_id, x, y in nearby_segments
+                if other_id != snake.id and (snake.x - x) ** 2 + (snake.y - y) ** 2 < 210
+            ), None)
+            if hit:
+                deaths.append((snake, self.snakes[hit]))
+        for victim, killer in deaths:
+            await self._eliminate(victim, killer, reason="snake" if killer else "wall")
 
     def _sync_hourly_coins(self) -> None:
         now = time.time()
@@ -188,73 +364,232 @@ class GameRoom:
                 snake.collected_snk_coins += 1
             self.pickups.pop(pickup_id, None)
 
-    async def _eliminate(self, victim: SnakeState, killer: SnakeState | None) -> None:
-        if not victim.alive: return
-        victim.alive = False
-        dropped_micros = victim.bounty_micros + victim.round_score_micros
-        values = split_star_value(dropped_micros, STAR_COUNT)
-        trail = victim.body[::max(1, len(victim.body) // STAR_COUNT)] or [(victim.x, victim.y)]
-        for index, value in enumerate(values):
-            x, y = trail[min(index, len(trail) - 1)]
-            pickup_id = str(uuid.uuid4())
-            self.pickups[pickup_id] = Pickup(pickup_id, "star", x + random.uniform(-12, 12), y + random.uniform(-12, 12), value)
-        victim.round_score_micros = 0
-        if killer:
-            killer.kills += 1
-        async with SessionLocal() as db:
+    async def _eliminate(self, victim: SnakeState, killer: SnakeState | None, *, reason: str) -> None:
+        async with self._lock:
+            if not victim.alive or self.state != "running":
+                return
+            victim.alive = False
+            victim.speed_active = False
+            victim.death_reason = reason
+            dropped_micros = victim.bounty_micros + victim.round_score_micros
+            values = split_star_value(dropped_micros, STAR_COUNT)
+            trail = victim.body[::max(1, len(victim.body) // STAR_COUNT)] or [(victim.x, victim.y)]
+            for index, value in enumerate(values):
+                x, y = trail[min(index, len(trail) - 1)]
+                pickup_id = str(uuid.uuid4())
+                self.pickups[pickup_id] = Pickup(
+                    pickup_id, "star",
+                    max(10, min(ARENA_WIDTH - 10, x + random.uniform(-12, 12))),
+                    max(10, min(ARENA_HEIGHT - 10, y + random.uniform(-12, 12))),
+                    value,
+                )
+            victim.round_score_micros = 0
+            if killer:
+                killer.kills += 1
             if not victim.is_bot:
-                await record_star_drop(db, self.round_id, killer.id if killer and not killer.is_bot else None, victim.id, dropped_micros)
-            await db.commit()
-        await self.broadcast({"type": "elimination", "victim_id": victim.id, "killer_id": killer.id if killer else None, "dropped_stars": STAR_COUNT, "dropped_micros": dropped_micros})
+                await run_transaction(lambda db: record_star_drop(
+                    db, self.round_id, killer.id if killer and not killer.is_bot else None, victim.id, dropped_micros,
+                ))
+        await self.broadcast({
+            "type": "elimination", "round_id": self.round_id, "reason": reason,
+            "victim_id": victim.id, "victim_name": victim.name, "victim_is_bot": victim.is_bot,
+            "killer_id": killer.id if killer else None, "killer_name": killer.name if killer else None,
+            "killer_is_bot": killer.is_bot if killer else False,
+            "dropped_stars": STAR_COUNT, "dropped_micros": dropped_micros,
+        })
 
     def snapshot(self, elapsed: float) -> dict:
+        now = time.monotonic()
         return {
             "type": "snapshot",
+            "round_id": self.round_id,
             "server_time": time.time(),
-            "remaining": max(0, get_settings().round_duration_seconds - int(elapsed)),
-            "snakes": [{"id": s.id, "name": s.name, "x": round(s.x, 2), "y": round(s.y, 2), "angle": round(s.angle, 4), "body": [[round(x, 1), round(y, 1)] for x, y in s.body[::2]], "color": s.color, "alive": s.alive, "is_bot": s.is_bot, "kills": s.kills, "round_score_micros": s.round_score_micros, "collected_stars": s.collected_stars, "collected_snk_coins": s.collected_snk_coins, "powers": {"magnet": s.magnet_active_until > time.monotonic(), "speed": s.speed_active, "camera": s.camera_active}} for s in self.snakes.values()],
-            "pickups": [{"id": p.id, "kind": p.kind, "x": round(p.x, 2), "y": round(p.y, 2), "value_micros": p.value_micros, "label": "SNK 0.03" if p.kind == "snk_coin" else None} for p in self.pickups.values()],
+            "remaining": max(0, self.duration - int(elapsed)),
+            "alive_players": sum(snake.alive for snake in self.snakes.values()),
+            "snakes": [self._snake_snapshot(snake, now) for snake in self.snakes.values()],
+            "pickups": [
+                {"id": pickup.id, "kind": pickup.kind, "x": round(pickup.x, 2), "y": round(pickup.y, 2),
+                 "value_micros": pickup.value_micros, "label": "SNK 0.03" if pickup.kind == "snk_coin" else None}
+                for pickup in self.pickups.values()
+            ],
         }
 
-    async def broadcast(self, event: dict) -> None:
-        stale = []
-        for pid, ws in list(self.websockets.items()):
-            try: await ws.send_json(event)
-            except Exception: stale.append(pid)
-        for pid in stale: self.websockets.pop(pid, None)
+    @staticmethod
+    def _snake_size(snake: SnakeState) -> float:
+        return min(25.0, 19.0 + snake.collected_stars * .35)
+
+    def _snake_snapshot(self, snake: SnakeState, now: float) -> dict:
+        samples = snake.body[::2]
+        if samples[-1:] != snake.body[-1:]:
+            samples.append(snake.body[-1])
+        return {
+            "id": snake.id, "name": snake.name, "x": round(snake.x, 2), "y": round(snake.y, 2),
+            "angle": round(snake.angle, 4), "body": [[round(x, 1), round(y, 1)] for x, y in samples],
+            "size": self._snake_size(snake), "segments": len(snake.body),
+            "color": snake.color, "accent": snake.accent, "pattern": snake.pattern,
+            "alive": snake.alive, "is_bot": snake.is_bot, "kills": snake.kills,
+            "death_reason": snake.death_reason, "round_score_micros": snake.round_score_micros,
+            "collected_stars": snake.collected_stars, "collected_snk_coins": snake.collected_snk_coins,
+            "powers": {"magnet": snake.magnet_active_until > now,
+                       "speed": snake.speed_active, "camera": snake.camera_active},
+        }
+
+    @staticmethod
+    async def _send(websocket: WebSocket, event: dict | str) -> None:
+        try:
+            send = websocket.send_text(event) if isinstance(event, str) else websocket.send_json(event)
+            await asyncio.wait_for(send, timeout=.35)
+        except (RuntimeError, OSError, TimeoutError, WebSocketDisconnect):
+            # A slow or closed connection should not stall the rest of the room.
+            pass
+
+    async def _reject_entry(self, websocket: WebSocket, message: str) -> None:
+        await self._send(websocket, {"type": "error", "code": "entry_rejected", "message": message})
+        try:
+            await asyncio.wait_for(websocket.close(code=4409), timeout=.35)
+        except (RuntimeError, OSError, TimeoutError, WebSocketDisconnect):
+            pass
+
+    async def broadcast(self, event: dict, *, include_participant: bool = False) -> None:
+        if not self.websockets:
+            return
+        if event["type"] == "snapshot":
+            # Encode the shared snapshot once, instead of once per socket.
+            encoded = json.dumps(event, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+            await asyncio.gather(*(self._send(websocket, encoded) for websocket in tuple(self.websockets.values())))
+            return
+        await asyncio.gather(*(
+            self._send(websocket, {**event, "participant_id": pid} if include_participant else event)
+            for pid, websocket in tuple(self.websockets.items())
+        ))
 
     async def disconnect(self, participant_id: str) -> None:
-        self.websockets.pop(participant_id, None)
-        if self.state != "running": return
-        await asyncio.sleep(5)
-        if participant_id not in self.websockets and (snake := self.snakes.get(participant_id)) and snake.alive:
-            await self._eliminate(snake, None)
+        if await self.cancel(participant_id, notify=False):
+            return
+        async with self._lock:
+            self.websockets.pop(participant_id, None)
+            snake = self.snakes.get(participant_id)
+            if self.state != "running" or not snake or not snake.alive or participant_id in self.disconnect_tasks:
+                return
+            snake.speed_active = False
+            self.disconnect_tasks[participant_id] = asyncio.create_task(self._expire_disconnect(participant_id))
+
+    async def _expire_disconnect(self, participant_id: str) -> None:
+        try:
+            await asyncio.sleep(DISCONNECT_GRACE_SECONDS)
+            if participant_id not in self.websockets and (snake := self.snakes.get(participant_id)):
+                await self._eliminate(snake, None, reason="disconnect")
+        except Exception:
+            logger.exception("Could not settle disconnect in round %s", self.round_id)
+        finally:
+            self.disconnect_tasks.pop(participant_id, None)
+
+    def standings(self) -> list[dict]:
+        ranked = sorted(
+            self.snakes.values(),
+            key=lambda snake: (
+                -(snake.round_score_micros if snake.alive else 0),
+                not snake.alive,
+                -snake.kills,
+                -len(snake.body),
+                snake.is_bot,
+                snake.id,
+            ),
+        )
+        return [
+            {"participant_id": snake.id, "name": snake.name, "rank": rank, "kills": snake.kills,
+             "round_score_micros": snake.round_score_micros if snake.alive else 0,
+             "earnings_micros": snake.earnings_micros,
+             "refunded_bounty_micros": snake.bounty_micros if snake.alive and not snake.is_bot else 0,
+             "collected_stars": snake.collected_stars, "collected_snk_coins": snake.collected_snk_coins,
+             "size": self._snake_size(snake), "segments": len(snake.body),
+             "survived": snake.alive, "is_bot": snake.is_bot, "death_reason": snake.death_reason}
+            for rank, snake in enumerate(ranked, start=1)
+        ]
 
     async def finish(self) -> None:
-        self.state = "complete"
-        async with SessionLocal() as db:
-            for snake in self.snakes.values():
-                if snake.is_bot:
-                    continue
-                await bank_round_progress(db, snake.id, snake.round_score_micros if snake.alive else 0, snake.collected_stars, snake.collected_snk_coins)
-                if snake.alive:
-                    await refund_survivor(db, snake.id)
-            row = await db.get(Round, self.round_id); row.state = "complete"; row.ended_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
-            await db.commit()
-        await self.broadcast({"type": "round.end", "leaderboard": sorted([{"name": s.name, "kills": s.kills, "round_score_micros": s.round_score_micros if s.alive else 0} for s in self.snakes.values()], key=lambda x: (x["round_score_micros"], x["kills"]), reverse=True)[:5]})
+        async with self._lock:
+            if self.state != "running":
+                return
+            await run_transaction(self._settle_round)
+            self.state = "complete"
+            for task in self.disconnect_tasks.values():
+                task.cancel()
+            self.disconnect_tasks.clear()
+
+        rankings = self.standings()
+        by_player = {result["participant_id"]: result for result in rankings}
+        await asyncio.gather(*(
+            self._send(websocket, {
+                "type": "round_complete", "round_id": self.round_id, "mode": "demo",
+                "top_three": rankings[:3], "player": by_player.get(pid),
+            })
+            for pid, websocket in tuple(self.websockets.items())
+        ))
+        await self.broadcast({"type": "round.end", "round_id": self.round_id, "leaderboard": rankings[:5]})
+
+    async def _settle_round(self, db: AsyncSession) -> None:
+        row = await db.get(Round, self.round_id, with_for_update=True)
+        if not row or row.state != "running":
+            raise RuntimeError(f"Round {self.round_id} is not available for settlement")
+        humans = sorted(
+            (snake for snake in self.snakes.values() if not snake.is_bot), key=lambda snake: snake.user_id or "",
+        )
+        for snake in humans:
+            await bank_round_progress(
+                db, snake.id, snake.round_score_micros if snake.alive else 0,
+                snake.collected_stars, snake.collected_snk_coins,
+            )
+            participant = await db.get(Participant, snake.id)
+            participant.kills = snake.kills
+            if snake.alive:
+                await refund_survivor(db, snake.id)
+        row.state = "complete"
+        row.ended_at = datetime.now(timezone.utc)
 
 
 class GameHub:
-    def __init__(self): self.waiting: dict[int, GameRoom] = {}; self._lock = asyncio.Lock()
+    def __init__(self):
+        self.waiting: dict[int, GameRoom] = {}
+        self.memberships: dict[str, tuple[GameRoom, str]] = {}
+        self._lock = asyncio.Lock()
 
-    async def room_for(self, tier_cents: int) -> GameRoom:
+    async def join(self, websocket: WebSocket, user_id: str, tier_cents: int) -> tuple[GameRoom, QueuedPlayer]:
+        await self._check_eligibility(user_id, tier_cents)
         async with self._lock:
+            self.memberships = {
+                member: (room, pid) for member, (room, pid) in self.memberships.items()
+                if (room.state in {"waiting", "starting"} and pid in room.queued)
+                or (room.state == "running" and pid in room.snakes and room.snakes[pid].alive)
+            }
+            if user_id in self.memberships:
+                raise HTTPException(409, "أنت في قائمة انتظار أو جولة بالفعل")
+            entrant = QueuedPlayer(id=str(uuid.uuid4()), user_id=user_id)
             room = self.waiting.get(tier_cents)
-            if room and room.state == "waiting": return room
-            round_id = str(uuid.uuid4())
-            async with SessionLocal() as db:
-                db.add(Round(id=round_id, tier_cents=tier_cents, duration_seconds=get_settings().round_duration_seconds)); await db.commit()
-            room = GameRoom(round_id, tier_cents); self.waiting[tier_cents] = room; return room
+            if not room or not await room.enqueue(websocket, entrant):
+                room = GameRoom(str(uuid.uuid4()), tier_cents)
+                self.waiting[tier_cents] = room
+                await room.enqueue(websocket, entrant)
+            self.memberships[user_id] = (room, entrant.id)
+            return room, entrant
+
+    @staticmethod
+    async def _check_eligibility(user_id: str, tier_cents: int) -> None:
+        async with SessionLocal() as db:
+            tier = await db.get(Tier, tier_cents)
+            if not tier or not tier.enabled:
+                raise HTTPException(404, "الفئة غير متاحة")
+            user = await db.get(User, user_id)
+            if not user:
+                raise HTTPException(401, "الحساب غير متاح")
+            if tier_cents > 1 and not user.has_funded:
+                raise HTTPException(403, "أودع $10 أولاً لفتح هذه الفئة")
+            wallet = await db.get(Wallet, user_id)
+            split = EntrySplit.for_tier(tier_cents)
+            if not wallet:
+                raise HTTPException(404, "المحفظة غير موجودة")
+            if not getattr(wallet, f"tickets_{tier_cents}", 0) and wallet.balance_micros < split.platform_micros + split.bounty_micros:
+                raise HTTPException(409, "الرصيد غير كافٍ")
 
 
 hub = GameHub()

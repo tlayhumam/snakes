@@ -1,18 +1,74 @@
+import re
 from typing import Literal
+from unicodedata import decimal
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, TypeAdapter, field_validator, model_validator
 
 
-class RegisterInput(BaseModel):
-    email: EmailStr
+email_identifier = TypeAdapter(EmailStr)
+
+
+def normalize_phone(value: str) -> str:
+    if len(value) > 40:
+        raise ValueError("أدخل رقم هاتف دولياً صالحاً")
+    number = "".join(str(decimal(char)) if char.isdecimal() else char for char in value)
+    number = re.sub(r"[\s().-]", "", number)
+    if number.startswith("00"):
+        number = "+" + number[2:]
+    if not re.fullmatch(r"\+[1-9][0-9]{7,14}", number):
+        raise ValueError("أدخل رقم الهاتف مع رمز الدولة، مثل +963")
+    return number
+
+
+class ContactInput(BaseModel):
+    email: EmailStr | None = None
+    phone: str | None = None
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email_field(cls, value: str | None) -> str | None:
+        return value.lower() if value is not None else None
+
+    @field_validator("phone")
+    @classmethod
+    def normalize_phone_field(cls, value: str | None) -> str | None:
+        return normalize_phone(value) if value is not None else None
+
+
+class RegisterInput(ContactInput):
     password: str = Field(min_length=8, max_length=128)
     display_name: str | None = Field(default=None, min_length=2, max_length=60)
     referral_code: str | None = Field(default=None, max_length=24)
 
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def normalize_display_name(cls, value: object) -> object:
+        return " ".join(value.split()) if isinstance(value, str) else value
 
-class LoginInput(BaseModel):
-    email: EmailStr
-    password: str
+    @model_validator(mode="after")
+    def validate_registration_identity(self):
+        if (self.email is None) == (self.phone is None):
+            raise ValueError("أدخل بريداً إلكترونياً أو رقم هاتف واحداً")
+        if self.phone is not None and self.display_name is None:
+            raise ValueError("أدخل اسمك الكامل")
+        return self
+
+
+class LoginInput(ContactInput):
+    identifier: str | None = Field(default=None, max_length=254)
+    password: str = Field(min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def validate_login_identity(self):
+        if sum(value is not None for value in (self.email, self.phone, self.identifier)) != 1:
+            raise ValueError("أدخل بريدك الإلكتروني أو رقم هاتفك")
+        if self.identifier is not None:
+            identifier = self.identifier.strip()
+            if "@" in identifier:
+                self.email = email_identifier.validate_python(identifier).lower()
+            else:
+                self.phone = normalize_phone(identifier)
+        return self
 
 
 class DepositInput(BaseModel):

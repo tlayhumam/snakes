@@ -1,5 +1,3 @@
-import { SnakesApp } from "@/components/snakes-app";
+import { ReleaseApp } from "@/components/release-app";
 
-export default function VsPlusPage() {
-  return <SnakesApp initialView="vs-plus" />;
-}
+export default function Page() { return <ReleaseApp view="vs-plus" />; }
