@@ -514,8 +514,10 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
   }, [phase, releaseBoost, tryPower]);
 
   useEffect(() => {
+    const fullscreenRoot = hostRef.current?.closest(".release");
+    if (!fullscreenRoot) return;
     const update = () => {
-      const entered = document.fullscreenElement === hostRef.current;
+      const entered = document.fullscreenElement === fullscreenRoot;
       if (entered || nativeFullscreen.current) setExpanded(entered);
       nativeFullscreen.current = entered;
     };
@@ -527,25 +529,30 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
     return () => {
       document.removeEventListener("fullscreenchange", update);
       window.removeEventListener("keydown", escape);
+      if (document.fullscreenElement === fullscreenRoot) void document.exitFullscreen().catch(() => undefined);
     };
   }, []);
 
   const toggleFullscreen = async () => {
+    const fullscreenRoot = hostRef.current?.closest(".release");
     if (expanded) {
-      if (document.fullscreenElement === hostRef.current) await document.exitFullscreen().catch(() => undefined);
+      if (fullscreenRoot && document.fullscreenElement === fullscreenRoot) await document.exitFullscreen().catch(() => undefined);
       setExpanded(false);
       return;
     }
     setExpanded(true);
-    try { await hostRef.current?.requestFullscreen(); } catch {}
+    try { await fullscreenRoot?.requestFullscreen?.(); } catch {}
   };
 
   const steer = (event: React.PointerEvent<HTMLDivElement>) => {
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const x = event.clientX - bounds.left - bounds.width / 2;
-    const y = event.clientY - bounds.top - bounds.height / 2;
+    const stick = event.currentTarget;
+    const bounds = stick.getBoundingClientRect();
+    const screenX = event.clientX - bounds.left - bounds.width / 2;
+    const screenY = event.clientY - bounds.top - bounds.height / 2;
+    const turned = getComputedStyle(stick).getPropertyValue("--release-turn").trim() === "90deg";
+    const [x, y] = turned ? [screenY, -screenX] : [screenX, screenY];
     const magnitude = Math.hypot(x, y);
-    const radius = bounds.width * .28;
+    const radius = stick.clientWidth * .28;
     const scale = Math.min(1, radius / Math.max(1, magnitude));
     setKnob([x * scale, y * scale]);
     if (magnitude > 5) angleRef.current = Math.atan2(y, x);

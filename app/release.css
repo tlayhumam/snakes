@@ -1,4 +1,11 @@
 .release {
+  --release-width: 100dvw;
+  --release-height: 100dvh;
+  --release-turn: 0deg;
+  --release-safe-top: env(safe-area-inset-top);
+  --release-safe-right: env(safe-area-inset-right);
+  --release-safe-bottom: env(safe-area-inset-bottom);
+  --release-safe-left: env(safe-area-inset-left);
   --rel-gold: #ffce4d;
   --rel-pale: #fff0b0;
   --rel-line: #b88837a8;
@@ -60,7 +67,7 @@
 .release-brand svg { width: clamp(30px, 6cqw, 84px); height: clamp(27px, 5cqw, 64px); margin-bottom: -.2em; fill: #eaa224; color: #ffe568; transform: rotate(-9deg); stroke-width: 1.65; }
 .release-brand strong { font-family: Impact, "Arial Black", sans-serif; font-size: clamp(46px, min(11cqw, 23cqh), 146px); font-weight: 950; letter-spacing: -.055em; font-style: italic; line-height: .96; color: #ffd85b; transform: rotate(-5deg) skewX(-5deg); background: linear-gradient(#fff0a0 6%, #ffd22d 43%, #fc980a 85%); background-clip: text; -webkit-text-fill-color: transparent; -webkit-text-stroke: 1px #ffde73; padding: 0 .15em; }
 .release[data-release-view="lobby"] .release-stage {
-  width: min(100%, 1500px, 248.27dvh);
+  width: min(var(--release-width), 1500px, calc(2.4827 * var(--release-height)));
   height: auto;
   min-height: 0;
   aspect-ratio: 72 / 29;
@@ -76,7 +83,7 @@
 }
 .release-lobby-header {
   position: absolute;
-  inset: max(2.6%, env(safe-area-inset-top)) max(2.7%, env(safe-area-inset-right)) auto max(2.7%, env(safe-area-inset-left));
+  inset: max(2.6%, var(--release-safe-top)) max(2.7%, var(--release-safe-right)) auto max(2.7%, var(--release-safe-left));
   display: grid;
   grid-template-columns: 29% 42% 29%;
   align-items: start;
@@ -308,8 +315,40 @@
 .release-ranking li { display: grid; align-items: center; grid-template-columns: auto auto minmax(0,1fr) auto auto; gap: 12px; border: 1px solid #af853b59; padding: .45rem .65rem; border-radius: 9px; background: #1b1524; }
 .release-ranking li b { color: var(--rel-pale); }
 .release-status { text-align: center; padding: 1rem; height: 100%; display: grid; align-content: center; justify-items: center; gap: 1rem; color: var(--rel-pale); }
-@media (max-height: 420px) and (orientation: landscape) {
-  .release-stage { width: 100%; height: 100dvh; min-height: 0; }
+@media (orientation: portrait) and (pointer: coarse) {
+  .release {
+    --release-width: 100dvh;
+    --release-height: 100dvw;
+    --release-turn: 90deg;
+    --release-safe-top: env(safe-area-inset-right);
+    --release-safe-right: env(safe-area-inset-bottom);
+    --release-safe-bottom: env(safe-area-inset-left);
+    --release-safe-left: env(safe-area-inset-top);
+    position: relative;
+    height: 100dvh;
+    overflow: clip;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  .release-stage {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: var(--release-width);
+    height: var(--release-height);
+    min-height: 0;
+    transform: translate(-50%, -50%) rotate(var(--release-turn));
+  }
+  body:has(.release[data-release-view="settings"]) .pwa-install {
+    inset: 50% auto auto max(14px, env(safe-area-inset-left));
+    width: min(560px, calc(100dvh - 24px));
+    transform-origin: top left;
+    transform: rotate(90deg) translate(-50%, -100%);
+  }
+}
+@media (max-height: 420px) and (orientation: landscape),
+       (max-width: 420px) and (orientation: portrait) and (pointer: coarse) {
+  .release-stage { width: var(--release-width); height: var(--release-height); min-height: 0; }
   .release-auth-form { grid-template-columns: 1fr 1fr; }
   .release-auth-form .release-gold-button, .release-auth-form p { grid-column: 1 / -1; }
   .release-contact-select { align-self: end; min-height: 35px; }
@@ -319,7 +358,7 @@
 }
 body:has(.release:not([data-release-view="settings"])) .pwa-install { display: none; }
 body:has(.release[data-release-view="settings"]):has(.pwa-install) .release-settings-body {
-  padding-bottom: max(86px, calc(80px + env(safe-area-inset-bottom)));
+  padding-bottom: max(86px, calc(80px + var(--release-safe-bottom)));
 }
 .release-stage > .funds-view { max-height: 100%; }
 .release-extra-row { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; padding: .5rem; margin-block: .4rem; border: 1px solid #a87b3b64; background: #1c1425; border-radius: 8px; }
