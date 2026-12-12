@@ -136,7 +136,6 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
   const [knob, setKnob] = useState<Point>([0, 0]);
   const hostRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const radarRef = useRef<HTMLCanvasElement>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const homeRef = useRef(onHome);
   const sceneRef = useRef<RenderState>(frameState());
@@ -295,8 +294,6 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
     face.onload = () => art.clear();
     floor.src = "/snickz-arena-floor.webp";
     face.src = "/snickz-arena-head.webp";
-    const radar = radarRef.current?.getContext("2d");
-    let lastRadar: Snapshot | null = null;
     const particles = ["#4bedff", "#ef4eeb", "#ffcb46", "#7d86ff", "#70ff88"].map((color, band) => ({
       color,
       sprite: createArenaGlint(color),
@@ -351,20 +348,6 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
       context.fillStyle = "#0e1020";
       context.fillRect(0, 0, width, height);
       if (!state) return;
-      if (radar && lastRadar !== state) {
-        lastRadar = state;
-        radar.clearRect(0, 0, 144, 144);
-        for (const snake of state.snakes) {
-          if (!snake.alive) continue;
-          const isPlayer = snake.id === scene.playerId;
-          const x = 72 + (snake.x / scene.width - .5) * 98;
-          const y = 72 + (snake.y / scene.height - .5) * 98;
-          radar.beginPath();
-          radar.fillStyle = isPlayer ? "#fff3a3" : snake.color;
-          radar.arc(x, y, isPlayer ? 4.7 : 2.65, 0, Math.PI * 2);
-          radar.fill();
-        }
-      }
       const amount = Math.min(1, (now - scene.receivedAt) / 100);
       const previous = new Map(scene.before?.snakes.map(snake => [snake.id, snake]));
       const player = state.snakes.find(snake => snake.id === scene.playerId);
@@ -621,10 +604,8 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
     onPointerDown={() => void unlockArenaAudio()}>
     {phase === "running" && <>
       <canvas ref={canvasRef} className="rel-arena-canvas" aria-label="ميدان اللعب" />
-      <canvas ref={radarRef} className="rel-arena-radar" width={144} height={144} aria-label="خريطة مواقع اللاعبين" />
       <div className="rel-arena-top" dir="ltr">
-        <button type="button" onClick={onHome} aria-label="مغادرة الجولة"><House /></button>
-        <div className="rel-arena-powers" dir="ltr">
+        <div className="rel-arena-powers" role="group" aria-label="أدوات الجولة">
           {powers.map(({ code, label, icon: Icon, inventory: slot }) => code === "speed"
             ? <button type="button" key={code} data-power={code} aria-label={label} aria-pressed={active.speed}
               disabled={dead || (!inventory[slot] && !active.speed && !boostHeld)}
@@ -657,11 +638,12 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
             </button>
           )}
           <button type="button" disabled data-power="shield" aria-label="الدرع غير متاح"><Shield aria-hidden="true" /><span>درع</span></button>
-          <button type="button" disabled data-power="growth" aria-label="تعزيز النمو غير متاح"><ArrowUpRight aria-hidden="true" /><span>زيادة الحجم</span></button>
+          <button type="button" disabled data-power="growth" aria-label="تعزيز النمو غير متاح"><ArrowUpRight aria-hidden="true" /><span>نمو</span></button>
           <button type="button" data-arena-tool="fullscreen" onClick={() => void toggleFullscreen()} aria-label={expanded ? "إنهاء ملء الشاشة" : "ملء الشاشة"}>
             {expanded ? <Minimize /> : <Maximize />}
           </button>
         </div>
+        <button type="button" onClick={onHome} aria-label="مغادرة الجولة"><House /></button>
       </div>
       <div className="rel-arena-dock" dir="ltr">
         <div className="rel-arena-stick" aria-label="عصا التوجيه" role="group" aria-disabled={dead}

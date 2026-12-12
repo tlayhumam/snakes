@@ -10,8 +10,13 @@
   --arena-cream: #fff1bd;
   --arena-edge: #845824;
   --arena-inset: clamp(6px, calc(0.013 * var(--release-width)), 15px);
-  --arena-power-height: clamp(48px, calc(0.182 * var(--release-height)), 81px);
-  --arena-radar-size: clamp(70px, calc(0.258 * var(--release-height)), 116px);
+  --arena-control-top: max(var(--arena-inset), var(--release-safe-top));
+  --arena-dock-bottom: max(clamp(10px, calc(0.03 * var(--release-height)), 30px), var(--release-safe-bottom));
+  --arena-stick-size: min(clamp(104px, calc(0.29 * var(--release-height)), 152px), calc(0.36 * var(--release-height)));
+  --arena-rail-height: calc(var(--release-height) - var(--arena-control-top) - var(--arena-dock-bottom) - var(--arena-stick-size) - 12px);
+  --arena-rail-gap: clamp(3px, calc(0.01 * var(--release-height)), 6px);
+  --arena-power-height: clamp(24px, calc((var(--arena-rail-height) - 5 * var(--arena-rail-gap)) / 6), 49px);
+  --arena-power-width: clamp(54px, calc(0.185 * var(--release-height)), 88px);
   position: relative;
   isolation: isolate;
   width: 100%;
@@ -50,39 +55,32 @@
   pointer-events: none;
 }
 
-.rel-arena-radar {
-  position: absolute;
-  z-index: 2;
-  right: max(var(--arena-inset), var(--release-safe-right));
-  top: calc(max(var(--arena-inset), var(--release-safe-top)) + var(--arena-power-height) + 9px);
-  width: var(--arena-radar-size);
-  aspect-ratio: 1;
-  border: 1px solid #c8c0ab;
-  border-radius: 50%;
-  background: radial-gradient(circle at 50% 40%, #111225d6, #03050bed 68%);
-  box-shadow: inset 0 0 0 3px #a8976540, 0 3px 11px #020508a8;
-  pointer-events: none;
-}
-
 .rel-arena-top {
   position: absolute;
   z-index: 3;
-  inset-block-start: max(var(--arena-inset), var(--release-safe-top));
-  inset-inline: max(var(--arena-inset), var(--release-safe-left)) max(var(--arena-inset), var(--release-safe-right));
+  top: var(--arena-control-top);
+  left: max(var(--arena-inset), var(--release-safe-left));
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
   gap: 8px;
   pointer-events: none;
 }
 
-.rel-arena-powers,
+.rel-arena-powers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--arena-rail-gap);
+  max-height: var(--arena-rail-height);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  pointer-events: auto;
+}
+
 .rel-arena-actions { display: flex; align-items: center; gap: clamp(5px, calc(0.01 * var(--release-width)), 12px); }
 .rel-arena-actions { flex-wrap: wrap; justify-content: center; }
 
-.rel-arena-top a,
-.rel-arena-top button,
-.rel-arena-powers button {
+.rel-arena-top button {
   position: relative;
   display: inline-grid;
   place-items: center;
@@ -99,17 +97,25 @@
   touch-action: none;
 }
 
-.rel-arena-top a:hover,
 .rel-arena-top button:hover:not(:disabled) { background: linear-gradient(#aa7634, #432c16 68%); }
 .rel-arena-top button[aria-pressed="true"] { color: #281803; background: linear-gradient(#ffe69a, #eab443 57%, #bc7922); }
 .rel-arena-top button:disabled { opacity: .58; cursor: default; }
 .rel-arena-top svg { width: 21px; height: 21px; }
+.rel-arena-powers button {
+  flex: 0 0 var(--arena-power-height);
+  width: var(--arena-power-width);
+  height: var(--arena-power-height);
+  border-radius: 7px;
+  touch-action: manipulation;
+}
+.rel-arena-powers button[data-power="speed"] { touch-action: none; }
+.rel-arena-powers button:focus-visible { outline-offset: -2px; }
 .rel-arena-powers small {
   position: absolute;
-  inset-block-start: 2px;
-  inset-inline-end: 2px;
-  min-width: 15px;
-  padding: 0 3px;
+  inset-block-start: 1px;
+  inset-inline-start: 1px;
+  min-width: 13px;
+  padding: 0 2px;
   border: 1px solid #f3c141;
   border-radius: 10px;
   color: #291604;
@@ -124,7 +130,7 @@
 .rel-arena-banner {
   position: absolute;
   z-index: 2;
-  inset-block-start: calc(max(var(--arena-inset), var(--release-safe-top)) + var(--arena-power-height) + 10px);
+  inset-block-start: var(--arena-control-top);
   left: 50%;
   max-width: 58%;
   transform: translateX(-50%);
@@ -167,7 +173,7 @@
   position: absolute;
   z-index: 4;
   left: max(clamp(12px, calc(0.03 * var(--release-width)), 34px), var(--release-safe-left));
-  bottom: max(clamp(10px, calc(0.03 * var(--release-height)), 30px), var(--release-safe-bottom));
+  bottom: var(--arena-dock-bottom);
   direction: ltr;
   touch-action: none;
   user-select: none;
@@ -176,7 +182,7 @@
 .rel-arena-stick {
   position: relative;
   display: block;
-  width: clamp(94px, calc(0.255 * var(--release-height)), 136px);
+  width: var(--arena-stick-size);
   aspect-ratio: 1;
   border: 2px solid #aeb9ca;
   border-radius: 50%;
@@ -489,7 +495,6 @@
 @media (max-width: 640px) and (orientation: landscape),
        (max-height: 640px) and (orientation: portrait) and (pointer: coarse) {
   .rel-arena-banner { max-width: 77%; }
-  .rel-arena-powers { gap: 6px; }
 }
 
 @media (max-width: 430px) and (orientation: landscape),
@@ -508,13 +513,11 @@
 .rel-arena-powers button[data-power]:not([data-power="camera"]) {
   --tile-cut: polygon(15% 0,85% 0,100% 15%,100% 85%,85% 100%,15% 100%,0 85%,0 15%);
   isolation: isolate;
-  width: clamp(43px, calc(0.173 * var(--release-height)), 84px);
-  height: var(--arena-power-height);
   min-width: 0;
   border: 0;
   border-radius: 0;
-  grid-template-rows: 1fr auto;
-  padding: 4px 2px 5px;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1fr);
+  padding: 2px 4px;
   background: transparent;
   box-shadow: none;
   color: var(--power-ink);
@@ -536,8 +539,8 @@
   background: radial-gradient(ellipse at 50% 9%, var(--power-wash), #191b29 60%, #0c0d15 79%);
 }
 .rel-arena-powers button[data-power]:not([data-power="camera"]) > svg {
-  width: clamp(20px, calc(0.081 * var(--release-height)), 40px);
-  height: clamp(20px, calc(0.081 * var(--release-height)), 40px);
+  width: clamp(13px, calc(0.52 * var(--arena-power-height)), 26px);
+  height: clamp(13px, calc(0.52 * var(--arena-power-height)), 26px);
   fill: var(--power-ink);
   stroke: #f9f2d2;
   stroke-width: 1.35;
@@ -548,7 +551,7 @@
 .rel-arena-powers button[data-power="growth"] > svg { fill: none; stroke: #ffc43a; stroke-width: 3.8; }
 .rel-arena-powers button[data-power]:not([data-power="camera"]) > span {
   color: #fffaf0;
-  font-size: clamp(8px, calc(0.027 * var(--release-height)), 13px);
+  font-size: clamp(8px, calc(0.27 * var(--arena-power-height)), 13px);
   line-height: 1;
   font-weight: 900;
   white-space: nowrap;
@@ -562,7 +565,7 @@
   gap: .45rem;
   left: auto;
   right: max(var(--arena-inset), var(--release-safe-right));
-  inset-block-start: calc(max(var(--arena-inset), var(--release-safe-top)) + var(--arena-power-height) + var(--arena-radar-size) + 18px);
+  inset-block-start: var(--arena-control-top);
   max-width: 39%;
   transform: none;
   padding: 5px 9px;
