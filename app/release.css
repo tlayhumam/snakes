@@ -173,7 +173,10 @@
 @media (prefers-reduced-motion: reduce) {
   .release *, .release *::before, .release *::after { scroll-behavior: auto !important; }
 }
-body:has(.release[data-release-view="game"]) .pwa-install { display: none; }
+body:has(.release:not([data-release-view="settings"])) .pwa-install { display: none; }
+body:has(.release[data-release-view="settings"]):has(.pwa-install) .release-settings-body {
+  padding-bottom: max(86px, calc(80px + env(safe-area-inset-bottom)));
+}
 .release-stage > .funds-view { max-height: 100%; }
 .release-extra-row { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; padding: .5rem; margin-block: .4rem; border: 1px solid #a87b3b64; background: #1c1425; border-radius: 8px; }
 .release-extra-row > svg { width: 23px; color: var(--rel-gold); }
