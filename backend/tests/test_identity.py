@@ -1,13 +1,18 @@
 import re
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from fastapi import HTTPException, Response
 from pydantic import ValidationError
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from app.main import app
-from app.models import User
+from app.database import Base
+from app.domain import MICROS_PER_DOLLAR
+from app.main import app, register
+from app.models import LedgerEntry, User, Wallet
 from app.schemas import LoginInput, RegisterInput
 
 
@@ -65,3 +70,30 @@ async def test_auth_validation_does_not_echo_password(route):
     assert response.headers["Cache-Control"] == "no-store"
     assert password not in response.text
     assert "input" not in response.json()["detail"][0]
+
+
+@pytest.mark.parametrize("contact", [{"email": "signup@example.com"}, {"phone": "+963944123456"}])
+async def test_signup_grants_one_demo_dollar_plus_existing_bonuses(contact):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine, expire_on_commit=False) as database:
+        db = AsyncMock(spec=AsyncSession, wraps=database)
+        input_data = RegisterInput(**contact, display_name="New player", password="test-password")
+        account = await register(input_data, Response(), db)
+        wallet = database.get(Wallet, account["id"])
+        assert account["bonus"] == {
+            "balance_micros": MICROS_PER_DOLLAR, "tickets_1": 3, "spins": 3, "speed_boosts": 3,
+        }
+        assert account["has_funded"] is False
+        assert wallet.balance_micros == MICROS_PER_DOLLAR
+        assert wallet.hosted_deposit_micros == 0
+        assert (wallet.tickets_1, wallet.spins, wallet.speed_boosts) == (3, 3, 3)
+
+        with pytest.raises(HTTPException) as duplicate:
+            await register(input_data, Response(), db)
+        assert duplicate.value.status_code == 409
+        ledger = database.scalars(select(LedgerEntry).where(LedgerEntry.user_id == account["id"])).one()
+        assert ledger.kind == "registration_bonus"
+        assert ledger.amount_micros == MICROS_PER_DOLLAR
+        assert ledger.idempotency_key == f"registration:{account['id']}"
+        assert wallet.balance_micros == MICROS_PER_DOLLAR

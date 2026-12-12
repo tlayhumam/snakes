@@ -50,7 +50,7 @@ type Standings = {
 type RoundResult = { type: "round_complete"; top_three: Standings[]; player: Standings | null };
 type Queue = { type: "queue.status"; participant_id: string; players: number; capacity: number; starts_in: number };
 type ArenaEvent = Queue | Snapshot | RoundResult
-  | { type: "match.start"; participant_id: string; arena_width: number; arena_height: number; human_players: number }
+  | { type: "match.start"; participant_id: string; arena_width: number; arena_height: number; players: number; human_players: number }
   | { type: "elimination"; victim_id: string; victim_name: string; killer_id: string | null; killer_name: string | null; reason: string }
   | { type: "power.activated"; code: Power; consumed: boolean }
   | { type: "error"; code: string; message: string; power?: Power }
@@ -122,7 +122,6 @@ function pickupSprite(color: string) {
 
 export function ReleaseArena({ tier, account, onHome }: { tier: number; account: Account; onHome: () => void }) {
   const [phase, setPhase] = useState<Phase>("connecting");
-  const [orientationReady, setOrientationReady] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [queue, setQueue] = useState<Queue | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -151,14 +150,6 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
 
   useEffect(() => { homeRef.current = onHome; }, [onHome]);
 
-  useEffect(() => {
-    const portraitPhone = window.matchMedia("(orientation: portrait) and (max-width: 760px) and (pointer: coarse)");
-    const inspect = () => { if (!portraitPhone.matches) setOrientationReady(true); };
-    inspect();
-    portraitPhone.addEventListener("change", inspect);
-    return () => portraitPhone.removeEventListener("change", inspect);
-  }, []);
-
   const transmit = useCallback((message: Record<string, unknown>) => {
     const socket = socketRef.current;
     if (socket?.readyState !== WebSocket.OPEN) return false;
@@ -173,7 +164,6 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
   }, []);
 
   useEffect(() => {
-    if (!orientationReady) return;
     let disposed = false;
     let finished = false;
     let failure = false;
@@ -217,7 +207,7 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
           setPhase("running");
           setArenaMusic(null);
           arenaSound("start");
-          if (payload.human_players < 30) {
+          if (payload.human_players < payload.players) {
             announce("تضم الجولة لاعبين آليين للتدريب");
           }
           break;
@@ -291,7 +281,7 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
       socketRef.current = null;
       setArenaMusic(null);
     };
-  }, [announce, attempt, orientationReady, tier]);
+  }, [announce, attempt, tier]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -594,7 +584,7 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
   };
 
   const joining = phase === "connecting" || phase === "queue";
-  const queueCapacity = queue?.capacity ?? 30;
+  const queueCapacity = queue?.capacity ?? 0;
   const queuePlayers = queue?.players ?? 0;
   const visibleSeats = Math.min(7, queueCapacity);
   return <section className={expanded ? "rel-arena fullscreen" : "rel-arena"} ref={hostRef} aria-label="حلبة سنيكز"
@@ -662,7 +652,7 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
       <header className="rel-arena-queue-header">
         <h1 id="arena-queue-title">جولة جديدة</h1>
         <dl className="rel-arena-queue-metrics" dir="ltr">
-          <div><dt>لاعب في الانتظار</dt><dd><Users aria-hidden="true" /><bdi>{queuePlayers} / {queueCapacity}</bdi></dd></div>
+          <div><dt>لاعب في الانتظار</dt><dd><Users aria-hidden="true" /><bdi>{queueCapacity ? queuePlayers + " / " + queueCapacity : "—"}</bdi></dd></div>
           <div className="rel-arena-queue-clock"><dt>{queue ? "بدء الجولة خلال" : "جارٍ الاتصال…"}</dt><dd><Clock3 aria-hidden="true" /><bdi>{queue ? queueTime(queue.starts_in) : "—:—:—"}</bdi></dd></div>
           <div><dt>قيمة الدخول التجريبية</dt><dd><Coins aria-hidden="true" /><bdi>{dollars(tier)}</bdi></dd></div>
         </dl>
@@ -692,7 +682,7 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
     </div>}
     {phase === "complete" && result && <section className="rel-arena-result rel-arena-result-podium" aria-labelledby="arena-result-title">
       <header className="rel-arena-ribbon"><Trophy aria-hidden="true" /><h1 id="arena-result-title">انتهت الجولة</h1></header>
-      <ol className="rel-arena-podium" aria-label="المراكز الثلاثة الأولى">
+      <ol className="rel-arena-podium" data-finalists={result.top_three.length} aria-label="المراكز الأولى">
         {result.top_three.map(player => <li key={player.participant_id} data-rank={player.rank}>
           <div className="rel-arena-podium-portrait" aria-hidden="true" />
           <div className="rel-arena-podium-plaque">

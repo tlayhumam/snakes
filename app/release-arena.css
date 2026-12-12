@@ -496,3 +496,53 @@
   to { opacity: 1; transform: translate(-50%, 0) scale(1); }
 }
 @media (prefers-reduced-motion: reduce) { .rel-arena-banner[data-elimination="true"] { animation: none; } }
+
+.rel-arena-podium[data-finalists="2"] {
+  grid-template-areas: "silver gold";
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.24fr);
+  width: min(100%, 630px);
+  justify-self: center;
+}
+
+@media (orientation: portrait) and (max-width: 760px) {
+  .release[data-release-view="game"] .release-stage {
+    height: auto;
+    aspect-ratio: 16 / 9;
+  }
+  .rel-arena.fullscreen:not(:fullscreen) {
+    inset: 50% 0 auto;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    transform: translateY(-50%);
+  }
+  .rel-arena {
+    --arena-inset: 5px;
+  }
+  .rel-arena-top,
+  .rel-arena-powers { gap: clamp(2px, 1.1vw, 8px); }
+  .rel-arena-top button,
+  .rel-arena-powers button {
+    width: clamp(32px, 9.5vw, 46px);
+    height: clamp(32px, 9.5vw, 46px);
+  }
+  .rel-arena-top svg { width: 18px; height: 18px; }
+  .rel-arena-powers small { min-width: 13px; font-size: .59rem; }
+  .rel-arena-banner { inset-block-start: 49px; padding: 3px 8px; font-size: .7rem; }
+  .rel-arena-dock { inset-inline-start: 9px; inset-block-end: 9px; }
+  .rel-arena-stick { width: clamp(56px, 15vw, 86px); height: clamp(56px, 15vw, 86px); }
+  .rel-arena-queue, .rel-arena-result-podium {
+    --panel-gap: 4px;
+    padding: 6px;
+  }
+  .rel-arena-queue { grid-template-rows: auto minmax(15px, 1fr) auto auto; }
+  .rel-arena-queue-header h1 { font-size: .88rem; margin-bottom: 4px; }
+  .rel-arena-queue-metrics > div { gap: 1px; padding: 4px 2px; border-radius: 6px; }
+  .rel-arena-queue-metrics dt { font-size: .57rem; line-height: 1.1; }
+  .rel-arena-queue-metrics dd { font-size: clamp(.85rem, 3.8vw, 1.4rem); gap: 4px; }
+  .rel-arena-queue-roster { gap: 2px; }
+  .rel-arena-queue-roster h2 { font-size: .78rem; }
+  .rel-arena-queue-roster p { font-size: .6rem; }
+  .rel-arena-queue-seats > span { width: 25px; font-size: 1rem; }
+  .rel-arena-queue .rel-arena-actions button,
+  .rel-arena-result-podium .rel-arena-actions button { min-height: 28px; padding: 3px 8px; font-size: .7rem; }
+}

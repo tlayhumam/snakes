@@ -16,6 +16,8 @@ Docker Compose builds the frontend with the local API URL. For development outsi
 
 Game balances are simulated. Internally, balances use integer millionths of a dollar so a $0.01 entry can be split into exact $0.005 shares.
 
+The current test rounds seat two players. Set `ROUND_CAPACITY=30` in the Compose environment and recreate the API service to restore 30-player rounds. A full room starts immediately. At the matchmaking timeout, labeled demo bots fill any empty seats.
+
 ## Hosted CoinPayments deposits
 
 The provider integration is off by default. It targets the modern CoinPayments hosted invoice API and uses server-side integration credentials. The player's existing demo balance is independent of the hosted deposit balance. Completed hosted deposits cannot fund gameplay, be withdrawn through the prototype, or be changed through the demo wallet adjustment endpoint.

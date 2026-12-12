@@ -25,7 +25,6 @@ ARENA_HEIGHT = 900
 CELL = 48
 SNK_COIN_MICROS = 30_000
 STAR_COUNT = 8
-ROOM_CAPACITY = 30
 DISCONNECT_GRACE_SECONDS = 5
 logger = logging.getLogger(__name__)
 
@@ -78,6 +77,7 @@ class GameRoom:
         self.round_id = round_id
         self.tier_cents = tier_cents
         self.state = "waiting"
+        self.capacity = get_settings().round_capacity
         self.queued: dict[str, QueuedPlayer] = {}
         self.snakes: dict[str, SnakeState] = {}
         self.websockets: dict[str, WebSocket] = {}
@@ -94,7 +94,7 @@ class GameRoom:
 
     async def enqueue(self, websocket: WebSocket, player: QueuedPlayer) -> bool:
         async with self._lock:
-            if self.state != "waiting" or len(self.queued) >= ROOM_CAPACITY:
+            if self.state != "waiting" or len(self.queued) >= self.capacity:
                 return False
             self.queued[player.id] = player
             self.websockets[player.id] = websocket
@@ -136,10 +136,10 @@ class GameRoom:
             remaining = max(0, self.queue_deadline - time.monotonic())
             await self.broadcast({
                 "type": "queue.status", "round_id": self.round_id,
-                "players": len(self.queued), "capacity": ROOM_CAPACITY,
+                "players": len(self.queued), "capacity": self.capacity,
                 "starts_in": math.ceil(remaining), "mode": "demo",
             }, include_participant=True)
-            if remaining == 0 or len(self.queued) >= ROOM_CAPACITY:
+            if remaining == 0 or len(self.queued) >= self.capacity:
                 await self._start()
                 continue
             try:
@@ -151,7 +151,7 @@ class GameRoom:
         async with self._lock:
             if self.state != "waiting" or not self.queued:
                 return
-            if len(self.queued) < ROOM_CAPACITY and time.monotonic() < self.queue_deadline:
+            if len(self.queued) < self.capacity and time.monotonic() < self.queue_deadline:
                 # A seat opened while the last full-queue update was in flight.
                 self.queue_changed.set()
                 return
@@ -183,7 +183,7 @@ class GameRoom:
             self.duration = duration
             human_players = len(self.snakes)
             if human_players:
-                for number in range(human_players + 1, ROOM_CAPACITY + 1):
+                for number in range(human_players + 1, self.capacity + 1):
                     bot_id = f"bot-{self.round_id}-{number}"
                     self.snakes[bot_id] = self._new_snake(bot_id, f"آلي {number:02d}", None, True)
                 self.state = "running"
@@ -199,7 +199,7 @@ class GameRoom:
             return
         await self.broadcast({
             "type": "match.start", "round_id": self.round_id, "duration": self.duration,
-            "players": ROOM_CAPACITY, "human_players": human_players, "mode": "demo",
+            "players": self.capacity, "human_players": human_players, "mode": "demo",
             "arena_width": ARENA_WIDTH, "arena_height": ARENA_HEIGHT,
         }, include_participant=True)
         await self.broadcast(self.snapshot(0))

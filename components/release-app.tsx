@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent,
 import dynamic from "next/dynamic";
 import NextImage from "next/image";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Bell, Crown, Gem, Gift, Globe, Maximize, RotateCw, Settings, Shield, Skull, Star, Store, Trophy, UserRound, Users, Vibrate, Volume2, Music2 } from "lucide-react";
+import { ArrowRight, Bell, Crown, Gem, Gift, Globe, Mail, Settings, Shield, Skull, Star, Store, Trophy, UserRound, Vibrate, Volume2, Music2 } from "lucide-react";
 import { dollars, money, releaseRequest, releaseTiers, RequestError, requestMessage, type Account } from "@/lib/release-api";
 import { arenaSound, readAudioPreferences, saveAudioPreferences, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
 import { ReleaseExtra, type ExtraView } from "./release-extras";
@@ -52,7 +52,7 @@ function StudioIntro({ onDone }: { onDone: () => void }) {
       return image.decode();
     };
     const studioReady = preload("/sukkara-studio.webp").catch(() => undefined);
-    const assets = Promise.allSettled([preload("/snickz-hero.webp"), preload("/snickz-stadium.webp"), import("./release-arena")]);
+    const assets = Promise.allSettled([preload("/snickz-hero.webp"), preload("/snickz-lobby.webp"), preload("/snickz-stadium.webp"), import("./release-arena")]);
     let assetsReady = false;
     void assets.then(() => { assetsReady = true; });
     let started: number | undefined;
@@ -154,7 +154,7 @@ function Lobby({ account, onOpen }: { account: Account | null; onOpen: (href: st
       </div>
       <div className="release-header-actions">
         <button className="release-icon-button" aria-label="المكافآت" onClick={() => onOpen("/roulette")}><Gift /></button>
-        <button className="release-icon-button" aria-label="الإحالات" onClick={() => onOpen("/referrals")}><Users /></button>
+        <button className="release-icon-button" aria-label="الدعوات والإحالات" onClick={() => onOpen("/referrals")}><Mail /></button>
         <button className="release-icon-button" aria-label="الإعدادات" onClick={() => onOpen("/settings")}><Settings /></button>
       </div>
     </header>
@@ -167,9 +167,9 @@ function Lobby({ account, onOpen }: { account: Account | null; onOpen: (href: st
       </nav>
       <div className="release-tier-area" dir="rtl">
         <div className="release-tiers" dir="ltr" role="group" aria-label="فئات الجولات">
-          {releaseTiers.map(tier => <button key={tier.cents} aria-pressed={selection === tier.cents} className="release-tier" onClick={() => choose(tier.cents)}>
-            <Crown aria-hidden="true" />
-            <strong>{dollars(tier.cents)}</strong><small>{tier.title}</small>
+          {releaseTiers.map(tier => <button key={tier.cents} aria-pressed={selection === tier.cents} data-featured={tier.cents === 50} className="release-tier" onClick={() => choose(tier.cents)}>
+            {tier.cents === 50 ? <span className="release-tier-feature">جولة مميزة</span> : <Crown aria-hidden="true" />}
+            <strong>{tier.cents % 100 ? dollars(tier.cents) : "$" + tier.cents / 100}</strong><small>{tier.title}</small>
             <span className="release-coin-stack" aria-hidden="true"><i /><i /><i /></span>
           </button>)}
         </div>
@@ -367,10 +367,5 @@ export function ReleaseApp({ view }: { view: View }) {
   else page = <Status>جارٍ تجهيز الصفحة…</Status>;
   return <main className="release" data-release-view={view} onPointerDown={() => void unlockArenaAudio()}>
     <div className="release-stage">{page}</div>
-    <div className="release-orientation"><RotateCw aria-hidden="true" /><strong>أدر هاتفك للعب أفقياً</strong><small>لملء الشاشة، افتح اللعبة من الشاشة الرئيسية.</small><button className="release-icon-button" aria-label="ملء الشاشة" onClick={() => {
-      const orientation = screen.orientation as ScreenOrientation & { lock?: (value: "landscape") => Promise<void> };
-      if (document.documentElement.requestFullscreen) void document.documentElement.requestFullscreen().then(() => orientation?.lock?.("landscape")).catch(() => undefined);
-    }}><Maximize /></button></div>
   </main>;
-
 }

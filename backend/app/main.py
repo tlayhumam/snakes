@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import get_settings
 from .database import SessionLocal, get_db
-from .domain import MICROS_PER_CENT, display_money
+from .domain import MICROS_PER_CENT, MICROS_PER_DOLLAR, display_money
 from .economy import STORE_ITEMS, create_withdrawal, demo_deposit, locked_wallet, make_referral_code, purchase_store_item, spin_roulette
 from .game import hub
 from .models import (
@@ -93,10 +93,11 @@ async def register(payload: RegisterInput, response: Response, db: AsyncSession 
         referral_code=make_referral_code(),
         referred_by_id=referrer.id if referrer else None,
     )
+    bonus = {"tickets_1": 3, "spins": 3, "speed_boosts": 3, "balance_micros": MICROS_PER_DOLLAR}
     try:
         db.add(user)
         await db.flush()
-        db.add_all([Wallet(user_id=user.id, speed_boosts=3), SnakeProfile(user_id=user.id)])
+        db.add_all([Wallet(user_id=user.id, **bonus), SnakeProfile(user_id=user.id)])
         if referrer:
             wallet = await locked_wallet(db, referrer.id)
             wallet.tickets_1 += 3
@@ -104,8 +105,7 @@ async def register(payload: RegisterInput, response: Response, db: AsyncSession 
             db.add(ReferralReward(
                 referrer_id=referrer.id, referred_id=user.id, kind="registration", milestone_key=f"registration:{user.id}"
             ))
-        bonus = {"tickets_1": 3, "spins": 3, "speed_boosts": 3}
-        db.add(LedgerEntry(user_id=user.id, kind="registration_bonus", amount_micros=0,
+        db.add(LedgerEntry(user_id=user.id, kind="registration_bonus", amount_micros=MICROS_PER_DOLLAR,
                            idempotency_key=f"registration:{user.id}", details=bonus))
         await create_session(db, user.id, response)
         await db.commit()
@@ -184,7 +184,12 @@ def wallet_payload(wallet: Wallet) -> dict:
 async def lobby(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
     wallet = await db.get(Wallet, user.id)
     tier_rows = (await db.execute(select(Tier).order_by(Tier.cents))).scalars().all()
-    return {"wallet": wallet_payload(wallet), "tiers": [{"cents": t.cents, "label": t.label_ar, "enabled": t.enabled, "eligible": t.cents == 1 or user.has_funded} for t in tier_rows], "demo_notice": "رصيد تجريبي — بلا قيمة نقدية"}
+    return {
+        "wallet": wallet_payload(wallet),
+        "tiers": [{"cents": t.cents, "label": t.label_ar, "enabled": t.enabled, "eligible": t.cents == 1 or user.has_funded} for t in tier_rows],
+        "round_capacity": settings.round_capacity,
+        "demo_notice": "رصيد تجريبي — بلا قيمة نقدية",
+    }
 
 
 @app.get("/api/wallet")
