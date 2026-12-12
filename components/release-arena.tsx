@@ -27,6 +27,7 @@ type ArenaSnake = {
   pattern: Pattern;
   alive: boolean;
   is_bot: boolean;
+  round_score_micros: number;
   powers: Record<Power, boolean>;
 };
 type Pickup = { id: string; kind: "star" | "snk_coin"; x: number; y: number };
@@ -127,7 +128,7 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
   const [cancelling, setCancelling] = useState(false);
   const [result, setResult] = useState<RoundResult | null>(null);
   const [expanded, setExpanded] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<{ text: string; elimination: boolean; at: number } | null>(null);
   const [feedback, setFeedback] = useState("");
   const [dead, setDead] = useState(false);
   const [inventory, setInventory] = useState(account.wallet.inventory);
@@ -165,10 +166,10 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
     return true;
   }, []);
 
-  const announce = useCallback((message: string) => {
+  const announce = useCallback((message: string, elimination = false) => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
-    setNotice(message);
-    noticeTimer.current = setTimeout(() => setNotice(""), notificationTime);
+    setNotice({ text: message, elimination, at: performance.now() });
+    noticeTimer.current = setTimeout(() => setNotice(null), notificationTime);
   }, []);
 
   useEffect(() => {
@@ -244,14 +245,14 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
         case "elimination":
           if (payload.victim_id === scene.playerId) {
             setDead(true);
-            announce(payload.reason === "wall" ? "اصطدمت بحافة الساحة" : "أُقصيت من الجولة. يمكنك مواصلة المشاهدة.");
+            announce(payload.reason === "wall" ? "اصطدمت بحافة الساحة" : "أُقصيت من الجولة. يمكنك مواصلة المشاهدة.", true);
             arenaSound("crash");
             vibrateOnCrash();
           } else if (payload.killer_id === scene.playerId) {
-            announce("تم القضاء على " + payload.victim_name);
+            announce("تم القضاء على " + payload.victim_name, true);
             arenaSound("kill");
           } else if (payload.killer_name && readAudioPreferences().notifications) {
-            announce(payload.killer_name + " أقصى " + payload.victim_name);
+            announce(payload.killer_name + " أقصى " + payload.victim_name, true);
           }
           break;
         case "power.activated": {
@@ -375,8 +376,14 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
       const cameraX = -camera[0] * worldScale;
       const cameraY = -camera[1] * worldScale;
       context.setTransform(worldScale, 0, 0, worldScale, cameraX, cameraY);
-      context.fillStyle = terrain ?? "#191b36";
+      context.fillStyle = "#101022";
       context.fillRect(0, 0, scene.width, scene.height);
+      if (terrain) {
+        context.globalAlpha = .38;
+        context.fillStyle = terrain;
+        context.fillRect(0, 0, scene.width, scene.height);
+        context.globalAlpha = 1;
+      }
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
       if (lighting) {
         context.fillStyle = lighting;
@@ -441,7 +448,7 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
           context.font = isPlayer ? "bold 12px Tahoma, sans-serif" : "10px Tahoma, sans-serif";
           context.textAlign = "center";
           context.fillStyle = isPlayer ? "#fff3bb" : "#b9d1db";
-          context.fillText(isPlayer ? "أنت" : "آلي", headX, headY - snake.size);
+          context.fillText(isPlayer ? scoreText(snake.round_score_micros) : "آلي", headX, headY - snake.size);
         }
       }
       frame++;
@@ -581,7 +588,7 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
     setResult(null);
     setCancelling(false);
     setDead(false);
-    setNotice("");
+    setNotice(null);
     setPhase("connecting");
     setAttempt(value => value + 1);
   };
@@ -598,7 +605,7 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
         <button type="button" onClick={onHome} aria-label="مغادرة الجولة"><House /></button>
         <div className="rel-arena-powers" dir="ltr">
           {powers.map(({ code, label, icon: Icon, inventory: slot }) => code === "speed"
-            ? <button type="button" key={code} aria-label={label} aria-pressed={active.speed}
+            ? <button type="button" key={code} data-power={code} aria-label={label} aria-pressed={active.speed}
               disabled={dead || (!inventory[slot] && !active.speed && !boostHeld)}
               onPointerDown={event => {
                 if (boostPointer.current !== null) return;
@@ -621,15 +628,15 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
                   releaseBoost();
                 }
               }}><Icon /><small>{inventory[slot]}</small></button>
-            : <button type="button" key={code} aria-label={label} aria-pressed={active[code]}
+            : <button type="button" key={code} data-power={code} aria-label={label} aria-pressed={active[code]}
               disabled={dead || (code === "magnet" && active.magnet) || (!inventory[slot] && !active[code])}
               onClick={() => code === "camera" && active.camera
                 ? transmit({ type: "power.release", code }) : tryPower(code)}>
               <Icon /><small>{inventory[slot]}</small>
             </button>
           )}
-          <button type="button" disabled aria-label="الدرع غير متاح"><Shield /></button>
-          <button type="button" disabled aria-label="تعزيز النمو غير متاح"><Sprout /></button>
+          <button type="button" disabled data-power="shield" aria-label="الدرع غير متاح"><Shield /></button>
+          <button type="button" disabled data-power="growth" aria-label="تعزيز النمو غير متاح"><Sprout /></button>
           <button type="button" onClick={() => void toggleFullscreen()} aria-label={expanded ? "إنهاء ملء الشاشة" : "ملء الشاشة"}>
             {expanded ? <Minimize /> : <Maximize />}
           </button>
@@ -649,7 +656,7 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
           <div className="rel-arena-knob" style={{ transform: `translate(calc(-50% + ${knob[0]}px), calc(-50% + ${knob[1]}px))` }} />
         </div>
       </div>
-      {notice && <div className="rel-arena-banner" role="status">{notice}</div>}
+      {notice && <div key={notice.at} className="rel-arena-banner" data-elimination={notice.elimination} role="status">{notice.elimination && <Skull aria-hidden="true" />}<span>{notice.text}</span></div>}
     </>}
     {joining && <section className="rel-arena-queue" aria-labelledby="arena-queue-title">
       <header className="rel-arena-queue-header">
@@ -669,7 +676,7 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
           </span>)}
           {queueCapacity > visibleSeats && <span className="rel-arena-seat-more">···</span>}
         </div>
-        <p role="status">{notice || "تُستكمل المقاعد الشاغرة بلاعبين آليين."}</p>
+        <p role="status">{notice?.text || "تُستكمل المقاعد الشاغرة بلاعبين آليين."}</p>
       </div>
       <div className="rel-arena-actions">
         <button type="button" onClick={cancel} disabled={cancelling}>{cancelling ? "جارٍ الإلغاء…" : "إلغاء الانتظار"}</button>
