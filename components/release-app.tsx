@@ -52,7 +52,7 @@ function StudioIntro({ onDone }: { onDone: () => void }) {
       return image.decode();
     };
     const studioReady = preload("/sukkara-studio.webp").catch(() => undefined);
-    const assets = Promise.allSettled([preload("/snickz-hero.webp"), preload("/snickz-lobby.webp"), preload("/snickz-stadium.webp"), preload("/snickz-arena-floor.webp"), preload("/snickz-arena-head.webp"), import("./release-arena")]);
+    const assets = Promise.allSettled([preload("/snickz-loading.webp"), preload("/snickz-lobby.webp"), preload("/snickz-stadium.webp"), preload("/snickz-arena-floor.webp"), preload("/snickz-arena-head.webp"), preload("/snickz-power-icons.webp"), import("./release-arena")]);
     let assetsReady = false;
     void assets.then(() => { assetsReady = true; });
     let started: number | undefined;
@@ -85,10 +85,10 @@ function StudioIntro({ onDone }: { onDone: () => void }) {
   return phase === "studio"
     ? <div className="release-studio"><NextImage src="/sukkara-studio.webp" width={1000} height={669} alt="Sukkara Studio" fetchPriority="high" unoptimized /></div>
     : <div className="release-loading">
-      <Brand />
+      <div className="release-loading-title" dir="ltr"><strong>SNICKZ</strong><span>PLAY <b>◆</b> GROW <b>◆</b> WIN</span></div>
       <div className="release-loading-meter">
         <p>جارٍ تحميل اللعبة…</p>
-        <div className="release-progress" role="progressbar" aria-label="تحميل اللعبة" aria-valuenow={Math.floor(progress)}><span style={{ width: progress + "%" }} /></div>
+        <div className="release-progress" dir="ltr" role="progressbar" aria-label="تحميل اللعبة" aria-valuenow={Math.floor(progress)}><span style={{ width: progress + "%" }} /></div>
       </div>
     </div>;
 }
@@ -97,8 +97,8 @@ function Brand() {
   return <div className="release-brand" aria-label="SNICKZ"><Crown aria-hidden="true" /><strong dir="ltr">SNICKZ</strong></div>;
 }
 
-function PlayerAvatar({ name, large = false }: { name: string; large?: boolean }) {
-  return <span aria-hidden="true" className={large ? "release-avatar release-avatar-large" : "release-avatar"}>
+function PlayerAvatar({ name }: { name: string }) {
+  return <span aria-hidden="true" className="release-avatar">
     <Shield /><span>{Array.from(name.trim())[0]?.toUpperCase() || <UserRound />}</span>
   </span>;
 }
@@ -242,14 +242,17 @@ function PlayerProfile({ account, onOpen }: { account: Account; onOpen: (href: s
   }, []);
   return <Panel title="ملفي الشخصي" icon={<UserRound />} onHome={() => onOpen("/")} action={<button className="release-icon-button" aria-label="الإعدادات" onClick={() => onOpen("/settings")}><Settings /></button>}>
     <div className="release-profile-body">
-      <div className="release-profile-id"><PlayerAvatar large name={account.display_name} /><div><h2>{account.display_name}</h2><code dir="ltr">{account.snk_id}</code><p dir="auto">{account.email || account.phone}</p></div></div>
+      <div className="release-profile-id">
+        <div className="release-profile-medallion" aria-hidden="true"><Crown /></div>
+        <div className="release-profile-copy"><h2 dir="auto">{account.display_name}</h2><code dir="ltr">{account.snk_id}</code><p dir="auto">{account.email || account.phone}</p></div>
+      </div>
       <div className="release-stat-strip">
         <div><Skull /><span>الإقصاءات</span><b>{profile?.stats.kills ?? "—"}</b></div>
         <div><Trophy /><span>أرباح الجولات التجريبية</span><b dir="ltr">{profile ? money(profile.stats.earnings_micros) : "—"}</b></div>
         <div><Star /><span>الجولات</span><b>{profile?.stats.rounds_played ?? "—"}</b></div>
       </div>
       {error && <p role="alert" className="release-inline-notice">{error}</p>}
-      <div className="release-achievements"><h3>إنجازاتي</h3><span><Crown /><Shield /><Gem /><Star /></span><small>قريباً</small></div>
+      <div className="release-achievements"><h3>إنجازاتي</h3><span><Crown /><Shield /><Star /><Gem /><Trophy /></span><small>قريباً</small></div>
       <button className="release-text-button" onClick={() => onOpen("/snake")}>تصميم الثعبان</button>
       {account.role === "admin" && <button className="release-text-button" onClick={() => onOpen("/admin")}>لوحة الإدارة</button>}
     </div>

@@ -1,6 +1,9 @@
 import math
 
-from app.game import ARENA_HEIGHT, ARENA_WIDTH, BOT_PALETTE, GameRoom, Pickup
+from app.game import (
+    ARENA_HEIGHT, ARENA_WIDTH, BASE_SPEED, BODY_COLLISION_GRACE_SECONDS, BOOST_SPEED, BOT_PALETTE,
+    WALL_MARGIN, GameRoom, Pickup,
+)
 
 
 def test_new_snakes_spawn_inside_the_arena():
@@ -38,12 +41,53 @@ async def test_full_room_spawns_visible_nonoverlapping_trails():
             assert (1 if column == 0 else -1) * math.cos(snake.angle) > 0
         if row in (0, 4):
             assert (1 if row == 0 else -1) * math.sin(snake.angle) > 0
+        opening_travel = BASE_SPEED * BODY_COLLISION_GRACE_SECONDS
+        assert WALL_MARGIN < snake.x + opening_travel * math.cos(snake.angle) < ARENA_WIDTH - WALL_MARGIN
+        assert WALL_MARGIN < snake.y + opening_travel * math.sin(snake.angle) < ARENA_HEIGHT - WALL_MARGIN
 
     assert room.snakes["0"].color == "#ffc238"
     assert {(snake.color, snake.accent) for snake in room.snakes.values() if snake.is_bot} == set(BOT_PALETTE)
     for _ in range(3):
         await room._simulate(1 / 20)
     assert all(snake.alive for snake in room.snakes.values())
+
+
+async def test_opening_grace_protects_body_contact_but_walls_are_lethal(monkeypatch):
+    room = GameRoom("opening", 1)
+    room.state = "running"
+    runner = room._new_snake("runner", "Runner", None, True)
+    rival = room._new_snake("rival", "Rival", None, True)
+    wall = room._new_snake("wall", "Wall", None, True)
+    runner.x, runner.y, runner.angle = 100, 100, 0
+    runner.body = [(runner.x, runner.y)]
+    rival.x, rival.y, rival.angle = 130, 210, 0
+    rival.body = [(110, 100)] + [(130, 210)] * 8
+    wall.x, wall.y, wall.angle = 11, 140, math.pi
+    wall.body = [(wall.x, wall.y)]
+    room.snakes = {snake.id: snake for snake in (runner, rival, wall)}
+    monkeypatch.setattr("app.game.random.uniform", lambda low, high: (low + high) / 2)
+
+    await room._simulate(1 / 20, allow_body_collisions=False)
+    assert runner.alive
+    assert wall.death_reason == "wall"
+
+    await room._simulate(1 / 20)
+    assert runner.death_reason == "snake"
+    assert rival.kills == 1
+
+
+async def test_round_uses_normal_and_boosted_movement_speeds():
+    room = GameRoom("tempo", 1)
+    runner = room._new_snake("runner", "Runner", "u1", False)
+    runner.x, runner.y, runner.angle = 100, 100, 0
+    room.snakes[runner.id] = runner
+    step = 1 / 20
+
+    await room._simulate(step)
+    assert math.isclose(runner.x, 100 + BASE_SPEED * step)
+    runner.speed_active = True
+    await room._simulate(step)
+    assert math.isclose(runner.x, 100 + (BASE_SPEED + BOOST_SPEED) * step)
 
 
 def test_collecting_stars_builds_at_risk_score_and_coin_inventory():

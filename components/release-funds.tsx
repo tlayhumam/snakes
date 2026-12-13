@@ -112,13 +112,19 @@ function DepositList({ rows }: { rows: DepositRow[] }) {
   </li>)}</ul>;
 }
 
+function WalletCoinStacks({ side }: { side: "left" | "right" }) {
+  return <div className={`funds-wallet-coin-pile ${side}`} aria-hidden="true">
+    <i /><i /><i />
+  </div>;
+}
+
 export function ReleaseWallet({ account, onHome }: ScreenProps) {
   const [history, setHistory] = useState<WalletHistory | null>(null);
   const [deposits, setDeposits] = useState<DepositData | null>(null);
   const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
-  const [panel, setPanel] = useState<"deposit" | "history" | "withdraw">("deposit");
+  const [panel, setPanel] = useState<"overview" | "deposit" | "history" | "withdraw">("overview");
   const [method, setMethod] = useState<PaymentMethod>("coinpayments");
   const [depositAmount, setDepositAmount] = useState("");
   const [withdrawAmount, setWithdrawAmount] = useState("");
@@ -221,31 +227,40 @@ export function ReleaseWallet({ account, onHome }: ScreenProps) {
     </select>
   </label>;
 
-  return <section className="funds-view" dir="rtl">
-    <FundsHeader title="المحفظة" onHome={onHome} />
+  return <section className="funds-view funds-wallet" dir="rtl" data-panel={panel}>
+    <header className="funds-wallet-header">
+      <button className="funds-action dark funds-back" type="button" onClick={onHome} aria-label="العودة إلى الرئيسية"><Home /></button>
+      <h1>محفظتي</h1>
+      <span className="funds-wallet-header-coin" aria-hidden="true"><Coins /></span>
+    </header>
     <div className="funds-grid">
-      <div className="funds-stack">
-        <div className="funds-hero">
-          <div className="funds-coin-art" aria-hidden="true"><Coins /></div>
-          <div className="funds-hero-data">
-            <span>رصيد اللعب التجريبي</span><br />
-            <strong><bdi>{money(balance)}</bdi></strong><br />
-            <small>بلا قيمة نقدية</small>
+      <div className="funds-stack funds-wallet-summary">
+        <div className="funds-wallet-hero">
+          <div className="funds-wallet-balance">
+            <strong><bdi>{money(balance)}</bdi></strong>
+            <span>رصيد اللعب التجريبي</span>
           </div>
+          <WalletCoinStacks side="left" />
+          <WalletCoinStacks side="right" />
+        </div>
+        <div className="funds-shortcuts" aria-label="إجراءات المحفظة">
+          <button type="button" className={`funds-action blue ${panel === "history" ? "selected" : ""}`} aria-pressed={panel === "history"} onClick={() => openPanel("history")}><History /> سجل المعاملات</button>
+          <button type="button" className={`funds-action green ${panel === "withdraw" ? "selected" : ""}`} aria-pressed={panel === "withdraw"} onClick={() => openPanel("withdraw")}><WalletCards /> السحب</button>
+        </div>
+        <div className="funds-wallet-foot">
+          <p className="funds-wallet-disclaimer">بلا قيمة نقدية</p>
+          <button type="button" className="funds-action dark" aria-pressed={panel === "deposit"} onClick={() => openPanel("deposit")}><ArrowDownToLine /> الإيداع</button>
+          <p className="funds-wallet-score">نقاط الجولات <bdi>{((history?.wallet ?? account.wallet).permanent_score_micros / 1_000_000).toFixed(3)} SNK</bdi></p>
         </div>
         {(live || (deposits?.hosted_deposit_micros ?? 0) > 0) && <section className="funds-card">
           <h2><WalletCards /> إيداعات CoinPayments</h2>
           <bdi>{money(deposits?.hosted_deposit_micros ?? 0)}</bdi>
           <p className="funds-message">رصيد منفصل عن رصيد اللعب. يتحدّث بعد تأكيد الدفع.</p>
         </section>}
-        <p className="funds-message">نقاط الجولات المحفوظة <bdi>{((history?.wallet ?? account.wallet).permanent_score_micros / 1_000_000).toFixed(3)} SNK</bdi></p>
-        <div className="funds-shortcuts" aria-label="إجراءات المحفظة">
-          <button type="button" className={`funds-action blue ${panel === "history" ? "selected" : ""}`} aria-pressed={panel === "history"} onClick={() => openPanel("history")}><History /> السجل</button>
-          <button type="button" className={`funds-action green ${panel === "withdraw" ? "selected" : ""}`} aria-pressed={panel === "withdraw"} onClick={() => openPanel("withdraw")}><ArrowUpFromLine /> السحب</button>
-        </div>
-        {panel !== "deposit" && <button type="button" className="funds-action" onClick={() => openPanel("deposit")}><ArrowDownToLine /> الإيداع</button>}
+        {panel === "overview" && loadError && <div className="funds-stack"><Notice message={{ text: loadError, tone: "error" }} /><button type="button" className="funds-action dark" onClick={refresh} disabled={loading}>إعادة التحميل</button></div>}
       </div>
-      <div className="funds-stack">
+      {panel !== "overview" && <div className="funds-stack funds-wallet-details">
+        <button type="button" className="funds-text-button" onClick={() => openPanel("overview")}>نظرة عامة على المحفظة</button>
         {loadError && <div className="funds-stack"><Notice message={{ text: loadError, tone: "error" }} /><button type="button" className="funds-action dark" onClick={refresh} disabled={loading}>إعادة التحميل</button></div>}
         {panel === "deposit" && <section className="funds-card">
           <h2><ArrowDownToLine /> {live ? "الإيداع عبر CoinPayments" : "الإيداع"}</h2>
@@ -280,7 +295,7 @@ export function ReleaseWallet({ account, onHome }: ScreenProps) {
             <button type="button" className="funds-action dark" disabled={loading} onClick={refresh}>تحديث السجل</button>
           </section>
         </>}
-      </div>
+      </div>}
     </div>
   </section>;
 }

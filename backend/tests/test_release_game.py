@@ -85,6 +85,7 @@ async def test_round_uses_stable_player_id_and_authoritative_results(monkeypatch
     start = await socket.wait_for_event("match.start", human_players=1, participant_id="p1")
     assert start["players"] == capacity
     assert start["duration"] == 60
+    assert start["body_collision_grace_seconds"] == 2
     await asyncio.wait_for(room.queue_task, 1)
     assert room.snakes["p1"].bounty_micros == 250_000
     assert (room.snakes["p1"].color, room.snakes["p1"].accent, room.snakes["p1"].pattern) == ("#c01065", "#c0f0a0", "stars")

@@ -24,6 +24,10 @@ from .transactions import run_transaction
 ARENA_WIDTH = 1400
 ARENA_HEIGHT = 900
 CELL = 48
+BASE_SPEED = 140
+BOOST_SPEED = 215
+BODY_COLLISION_GRACE_SECONDS = 2
+WALL_MARGIN = 10
 SNK_COIN_MICROS = 30_000
 STAR_COUNT = 8
 DISCONNECT_GRACE_SECONDS = 5
@@ -145,12 +149,9 @@ class GameRoom:
 
     def _new_snake(self, pid: str, name: str, user_id: str | None, bot: bool) -> SnakeState:
         center_x, center_y = self._spawn_centers.pop()
-        cell_width, cell_height = ARENA_WIDTH / SPAWN_COLUMNS, ARENA_HEIGHT / SPAWN_ROWS
-        near_wall = (
-            min(center_x, ARENA_WIDTH - center_x) < cell_width
-            or min(center_y, ARENA_HEIGHT - center_y) < cell_height
-        )
-        if near_wall:
+        wall_distance = min(center_x, ARENA_WIDTH - center_x, center_y, ARENA_HEIGHT - center_y)
+        opening_travel = BASE_SPEED * BODY_COLLISION_GRACE_SECONDS
+        if wall_distance < WALL_MARGIN + SPAWN_RADIUS + opening_travel:
             angle = math.atan2(ARENA_HEIGHT / 2 - center_y, ARENA_WIDTH / 2 - center_x)
             angle += random.uniform(-math.pi / 12, math.pi / 12)
         else:
@@ -236,7 +237,6 @@ class GameRoom:
                     bot_id = f"bot-{self.round_id}-{number}"
                     self.snakes[bot_id] = self._new_snake(bot_id, f"آلي {number:02d}", None, True)
                 self.state = "running"
-                self.started_at = time.monotonic()
             else:
                 self.state = "cancelled"
 
@@ -250,8 +250,10 @@ class GameRoom:
             "type": "match.start", "round_id": self.round_id, "duration": self.duration,
             "players": self.capacity, "human_players": human_players, "mode": "demo",
             "arena_width": ARENA_WIDTH, "arena_height": ARENA_HEIGHT,
+            "body_collision_grace_seconds": BODY_COLLISION_GRACE_SECONDS,
         }, include_participant=True)
         await self.broadcast(self.snapshot(0))
+        self.started_at = time.monotonic()
         self.game_task = asyncio.create_task(self._game_loop())
 
     async def _reserve_entrants(
@@ -329,7 +331,7 @@ class GameRoom:
                 elapsed = before - self.started_at
                 if elapsed >= self.duration or not any(snake.alive for snake in self.snakes.values()):
                     break
-                await self._simulate(step)
+                await self._simulate(step, allow_body_collisions=tick * step >= BODY_COLLISION_GRACE_SECONDS)
                 tick += 1
                 if tick % 2 == 0:
                     await self.broadcast(self.snapshot(elapsed))
@@ -342,27 +344,36 @@ class GameRoom:
                 "type": "error", "code": "round_failed", "message": "تعذّرت متابعة الجولة",
             })
 
-    async def _simulate(self, dt: float) -> None:
+    async def _simulate(self, dt: float, *, allow_body_collisions: bool = True) -> None:
         self._sync_hourly_coins()
         for snake in self.snakes.values():
             if not snake.alive: continue
             if snake.is_bot: snake.angle += random.uniform(-0.11, 0.11)
-            speed = 172 if snake.speed_active else 112
-            snake.x += math.cos(snake.angle) * speed * dt; snake.y += math.sin(snake.angle) * speed * dt
-            snake.body.append((snake.x, snake.y));
+            speed = BOOST_SPEED if snake.speed_active else BASE_SPEED
+            snake.x += math.cos(snake.angle) * speed * dt
+            snake.y += math.sin(snake.angle) * speed * dt
+            snake.body.append((snake.x, snake.y))
             if len(snake.body) > 42: snake.body.pop(0)
             if random.random() < 0.012:
                 snake.round_score_micros += 1_000
             self._collect_pickups(snake)
         grid: dict[tuple[int, int], list[tuple[str, float, float]]] = {}
-        for snake in self.snakes.values():
-            if not snake.alive: continue
-            for x, y in snake.body[:-8]: grid.setdefault((int(x // CELL), int(y // CELL)), []).append((snake.id, x, y))
+        if allow_body_collisions:
+            for snake in self.snakes.values():
+                if not snake.alive:
+                    continue
+                for x, y in snake.body[:-8]:
+                    grid.setdefault((int(x // CELL), int(y // CELL)), []).append((snake.id, x, y))
         deaths: list[tuple[SnakeState, SnakeState | None]] = []
         for snake in self.snakes.values():
-            if not snake.alive: continue
-            if snake.x < 10 or snake.x > ARENA_WIDTH - 10 or snake.y < 10 or snake.y > ARENA_HEIGHT - 10:
-                deaths.append((snake, None)); continue
+            if not snake.alive:
+                continue
+            if (snake.x < WALL_MARGIN or snake.x > ARENA_WIDTH - WALL_MARGIN
+                or snake.y < WALL_MARGIN or snake.y > ARENA_HEIGHT - WALL_MARGIN):
+                deaths.append((snake, None))
+                continue
+            if not allow_body_collisions:
+                continue
             cell_x, cell_y = int(snake.x // CELL), int(snake.y // CELL)
             nearby_segments = (
                 segment

@@ -5,6 +5,7 @@ import "./arcade.css";
 import "./release.css";
 import "./release-funds.css";
 import "./release-arena.css";
+import "./release-reference.css";
 
 export const metadata: Metadata = {
   title: "SNICKZ — سنيكس",

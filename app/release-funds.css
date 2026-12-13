@@ -28,7 +28,7 @@
 .funds-grid { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: 12px; align-items: start; }
 .funds-admin-grid { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
 .funds-stack { display: grid; gap: 10px; min-width: 0; align-content: start; }
-.funds-card, .funds-hero {
+.funds-card {
   border: 1px solid var(--funds-border);
   border-radius: 15px;
   box-shadow: inset 0 1px #ffd3762c, 0 5px 13px #1a0e07ab;
@@ -37,37 +37,6 @@
 .funds-card h2 { display: flex; align-items: center; gap: 7px; color: var(--funds-gold); margin: 0 0 10px; font-size: 1.05rem; font-weight: 900; }
 .funds-card h2 svg { width: 18px; height: 18px; }
 
-.funds-hero {
-  position: relative;
-  min-height: 154px;
-  isolation: isolate;
-  overflow: hidden;
-  display: grid;
-  align-content: center;
-  padding: 15px 16px;
-  background: radial-gradient(ellipse at 18% 68%, #b7772c75, transparent 56%), linear-gradient(132deg, #4a2d0b, #211303 70%);
-}
-.funds-hero > * { position: relative; z-index: 1; }
-.funds-hero span { color: #ffdc92; font-size: .9rem; font-weight: 700; }
-.funds-hero strong { color: #ffe193; font-size: clamp(28px, 6vw, 51px); line-height: 1.14; text-shadow: 0 2px #8d450a; }
-.funds-hero small { color: #f0c992; font-size: .78rem; }
-.funds-hero .funds-coin-art {
-  position: absolute;
-  z-index: 0;
-  left: 10%;
-  width: clamp(78px, 15vw, 125px);
-  aspect-ratio: 1;
-  bottom: 12px;
-  display: grid;
-  place-items: center;
-  border: 2px solid #ffdc82;
-  border-radius: 50%;
-  background: radial-gradient(circle at 30% 22%, #ffe994 0, #edb548 32%, #a96516 76%);
-  box-shadow: inset 0 0 0 5px #b8781c, inset 0 0 0 7px #f7c365, 4px 5px 0 #7e4c15, 0 0 37px #ffd0636e;
-  transform: rotate(-12deg);
-}
-.funds-coin-art svg { width: 45%; height: 45%; color: #fff0a0; filter: drop-shadow(0 2px 1px #804006); }
-.funds-hero-data { justify-self: start; padding: 5px 7px; border-radius: 9px; background: #28180396; }
 .funds-shortcuts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .funds-checkout { margin-block-start: 10px; }
 
@@ -132,16 +101,192 @@
 .funds-admin-actions .funds-action { min-height: 36px; }
 .funds-status { display: inline-block; font-size: .75rem; background: #5a411b; color: #ffdc92; padding: 3px 7px; border-radius: 6px; justify-self: start; }
 
+.funds-wallet {
+  --wallet-gap: clamp(6px, 2.4cqh, 18px);
+  width: min(95%, 920px);
+  height: min(calc(100% - 12px), 650px);
+  margin-block: 6px 0;
+  padding: var(--wallet-gap) clamp(9px, 2.5cqw, 24px);
+  border: 1px solid #a37937;
+  border-radius: clamp(12px, 3cqh, 22px);
+  background: radial-gradient(ellipse at 50% 62%, #52320e70, transparent 69%), linear-gradient(#08080e, #23170d);
+  box-shadow: inset 0 0 0 2px #d3a44123, 0 0 20px #110d0a;
+}
+.funds-wallet[data-panel="overview"] .funds-grid { grid-template-columns: 1fr; }
+.funds-wallet-header {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 10px;
+  align-items: center;
+  margin-block-end: var(--wallet-gap);
+}
+.funds-wallet-header h1 {
+  margin: 0;
+  text-align: center;
+  color: #ffe383;
+  text-shadow: 0 0 12px #ffc93d66;
+  font-size: clamp(20px, 7.9cqh, 42px);
+  font-weight: 900;
+  line-height: 1.2;
+}
+.funds-wallet-header .funds-back { width: 40px; min-height: 40px; background: #12121a; }
+.funds-wallet-header-coin {
+  display: grid;
+  place-items: center;
+  width: clamp(36px, 12cqh, 59px);
+  aspect-ratio: 1;
+  color: #ffeb9b;
+  border: 2px solid #ffdd71;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 36% 25%, #ffe67e, #d78a1b 56%, #88470c);
+  box-shadow: inset 0 0 0 3px #9c5b13, inset 0 0 0 4px #ffe28b, 0 0 15px #ed952859;
+}
+.funds-wallet-header-coin svg { width: 53%; height: 53%; filter: drop-shadow(0 1px 1px #8c410d); }
+.funds-wallet-summary { gap: var(--wallet-gap); }
+.funds-wallet-hero {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: clamp(114px, 45cqh, 265px);
+  padding: 4px clamp(24px, 8cqw, 92px) clamp(16px, 6.5cqh, 34px);
+  background: radial-gradient(ellipse at 50% 96%, #bb761a8c, transparent 68%);
+  isolation: isolate;
+}
+.funds-wallet-hero::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 8% 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #ffcd62, #ffe481, #ffcd62, transparent);
+  box-shadow: 0 0 12px 4px #ff981941;
+}
+.funds-wallet-balance {
+  --plate-shape: polygon(6% 0, 94% 0, 100% 16%, 100% 84%, 94% 100%, 6% 100%, 0 84%, 0 16%);
+  position: relative;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 3px;
+  align-self: stretch;
+  width: min(100%, 490px);
+  min-width: 0;
+  padding: clamp(7px, 3cqh, 19px) 12px;
+  isolation: isolate;
+  filter: drop-shadow(0 0 10px #f5a52c55);
+}
+.funds-wallet-balance::before, .funds-wallet-balance::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  clip-path: var(--plate-shape);
+  background: linear-gradient(#ffdb81, #92591d 48%, #c38f34);
+}
+.funds-wallet-balance::after {
+  inset: 2px;
+  background: radial-gradient(ellipse at center, #352309, #14100c 71%);
+}
+.funds-wallet-balance strong {
+  max-width: 100%;
+  color: #ffe079;
+  font-size: clamp(31px, min(17cqh, 9cqw), 94px);
+  font-variant-numeric: tabular-nums;
+  font-weight: 950;
+  line-height: 1;
+  text-shadow: 0 2px #9d6118, 0 0 18px #ffd0424d;
+  overflow-wrap: anywhere;
+}
+.funds-wallet-balance span { color: #dad1c0; font-size: clamp(13px, 4.8cqh, 26px); font-weight: 750; text-align: center; }
+.funds-wallet-coin-pile {
+  position: absolute;
+  display: flex;
+  align-items: end;
+  bottom: 3%;
+  gap: 1px;
+  width: clamp(54px, 16cqw, 146px);
+  height: clamp(28px, 20cqh, 109px);
+  pointer-events: none;
+  filter: drop-shadow(0 0 10px #fda52664);
+}
+.funds-wallet-coin-pile.left { left: 0; transform: scaleX(-1); }
+.funds-wallet-coin-pile.right { right: 0; }
+.funds-wallet-coin-pile i {
+  position: relative;
+  width: 29%;
+  height: 56%;
+  border-radius: 8% 8% 34% 34% / 7% 7% 13% 13%;
+  border: 1px solid #ffce64;
+  background: repeating-linear-gradient(0deg, #8d4e0b 0 2px, transparent 2px 6px), linear-gradient(90deg, #753d07, #f5aa1e 22%, #ffe389 57%, #bb640b 98%);
+}
+.funds-wallet-coin-pile i:nth-child(2) { height: 90%; width: 39%; }
+.funds-wallet-coin-pile i:nth-child(3) { height: 43%; }
+.funds-wallet-coin-pile i::before {
+  position: absolute;
+  inset: -5px -1px auto;
+  height: clamp(7px, 1.8cqh, 14px);
+  border: 1px solid #ffed9d;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, #ffd65c 26%, #ad5509 58%, #ffdf6f 70%);
+  content: "";
+}
+.funds-wallet .funds-shortcuts { gap: clamp(10px, 3.2cqw, 37px); }
+.funds-wallet .funds-shortcuts button {
+  min-height: clamp(40px, 16cqh, 98px);
+  gap: clamp(5px, 1.6cqw, 17px);
+  border: 2px solid var(--shortcut-edge);
+  border-radius: clamp(8px, 2.2cqh, 15px);
+  font-size: clamp(.84rem, 4.9cqh, 1.7rem);
+  box-shadow: inset 0 0 0 2px #071112c9, inset 0 3px #ffffff55, 0 0 13px var(--shortcut-glow);
+  text-shadow: 0 1px 3px #04070a;
+}
+.funds-wallet .funds-shortcuts svg { width: clamp(16px, 6.25cqh, 38px); height: auto; }
+.funds-wallet .funds-shortcuts .blue {
+  --shortcut-edge: #60baf8;
+  --shortcut-glow: #176ef58c;
+  background: linear-gradient(#33afea, #0c59b0 49%, #0c2c68);
+}
+.funds-wallet .funds-shortcuts .green {
+  --shortcut-edge: #8aca5c;
+  --shortcut-glow: #52a23480;
+  background: linear-gradient(#70ae37, #32761f 49%, #17431a);
+}
+.funds-wallet .funds-shortcuts button[aria-pressed="true"] { outline: 2px solid #ffe4a0; outline-offset: 2px; }
+.funds-wallet-foot { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; }
+.funds-wallet-foot p { margin: 0; color: var(--funds-soft); font-size: clamp(.71rem, 3.45cqh, .92rem); }
+.funds-wallet-score { text-align: end; }
+.funds-wallet-foot .funds-action { min-height: 36px; padding: 3px 10px; }
+.funds-wallet-foot .funds-action svg { width: 15px; height: 15px; }
+.funds-wallet-foot .funds-action[aria-pressed="true"] { border-color: #ffdd7b; }
+.funds-text-button {
+  justify-self: start;
+  padding: 2px 3px;
+  border: 0;
+  background: transparent;
+  color: #ffdf8f;
+  text-decoration: underline;
+}
+.funds-wallet-details .funds-card { background: linear-gradient(160deg, #2e2219, #171014 85%); }
+.funds-wallet:not([data-panel="overview"]) .funds-wallet-hero { min-height: clamp(100px, 33cqh, 190px); }
+.funds-wallet:not([data-panel="overview"]) .funds-wallet-coin-pile { width: clamp(39px, 10cqw, 90px); height: clamp(25px, 14cqh, 60px); }
+.funds-wallet:not([data-panel="overview"]) .funds-wallet-balance strong { font-size: clamp(25px, min(12cqh, 5cqw), 60px); }
+.funds-wallet:not([data-panel="overview"]) .funds-wallet-balance span { font-size: clamp(11px, 3.6cqh, 20px); }
+.funds-wallet:not([data-panel="overview"]) .funds-shortcuts { gap: 8px; }
+.funds-wallet:not([data-panel="overview"]) .funds-shortcuts button { min-height: 42px; font-size: .84rem; gap: 5px; }
+.funds-wallet:not([data-panel="overview"]) .funds-shortcuts svg { width: 16px; }
+
+@container (max-width: 660px) {
+  .funds-wallet .funds-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (max-width: 660px) and (orientation: portrait) {
-  .funds-grid { grid-template-columns: minmax(0, 1fr); }
+  .funds-view:not(.funds-wallet) .funds-grid { grid-template-columns: minmax(0, 1fr); }
   .funds-view { padding-inline: 10px; }
   .funds-record { gap: 6px; }
   .funds-header > span { font-size: .72rem; }
 }
 
 @media (max-height: 475px) and (orientation: landscape) {
-  .funds-view { padding-block: 4px; }
+  .funds-view:not(.funds-wallet) { padding-block: 4px; }
   .funds-header { margin-block-end: 6px; }
   .funds-card { padding: 8px 10px; }
-  .funds-hero { min-height: 120px; }
 }

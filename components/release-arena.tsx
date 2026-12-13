@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, Camera, ChartNoAxesColumn, Clock3, Coins, House, Magnet, Maximize, Minimize, Shield, Skull, Trophy, UserRound, Users, Zap } from "lucide-react";
+import { Camera, ChartNoAxesColumn, Clock3, Coins, House, Maximize, Minimize, Skull, Trophy, UserRound, Users, Zap } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -22,6 +22,7 @@ type ArenaSnake = {
   x: number;
   y: number;
   size: number;
+  angle: number;
   color: string;
   accent: string;
   pattern: Pattern;
@@ -69,9 +70,9 @@ const arenaKeys: Record<string, Point> = {
   ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0],
 };
 const powers = [
-  { code: "speed", label: "دَفعة السرعة", icon: Zap, inventory: "speed_boosts" },
-  { code: "magnet", label: "المغناطيس", icon: Magnet, inventory: "magnets" },
-  { code: "camera", label: "الرؤية الواسعة", icon: Camera, inventory: "cameras" },
+  { code: "speed", label: "دَفعة السرعة", inventory: "speed_boosts" },
+  { code: "magnet", label: "المغناطيس", inventory: "magnets" },
+  { code: "camera", label: "الرؤية الواسعة", inventory: "cameras" },
 ] as const;
 const notificationTime = 3_000;
 
@@ -81,6 +82,57 @@ function frameState(): RenderState {
 
 function interpolate(old: number, current: number, amount: number) {
   return old + (current - old) * amount;
+}
+
+type VisibleSnake = {
+  current: ArenaSnake;
+  previous?: ArenaSnake;
+  points: Point[];
+  bounds: { left: number; top: number; right: number; bottom: number };
+};
+
+function prepareSnakes(snapshot: Snapshot, before: Snapshot | null, playerId: string): VisibleSnake[] {
+  const previous = new Map(before?.snakes.map(snake => [snake.id, snake]));
+  const snakes = snapshot.snakes.filter(snake => snake.alive && snake.body.length > 1);
+  // Keep the local snake above overlapping artwork and labels.
+  snakes.sort((left, right) => Number(left.id === playerId) - Number(right.id === playerId));
+  return snakes.map(current => {
+    const old = previous.get(current.id);
+    const bounds = { left: current.x, top: current.y, right: current.x, bottom: current.y };
+    for (const body of [current.body, old?.body]) {
+      if (!body) continue;
+      for (const [x, y] of body) {
+        bounds.left = Math.min(bounds.left, x);
+        bounds.top = Math.min(bounds.top, y);
+        bounds.right = Math.max(bounds.right, x);
+        bounds.bottom = Math.max(bounds.bottom, y);
+      }
+    }
+    return { current, previous: old, points: current.body.map(([x, y]) => [x, y]), bounds };
+  });
+}
+
+function paintPlayerBadge(context: CanvasRenderingContext2D, score: number, x: number, y: number, head: Point) {
+  const text = "أنت  ·  " + scoreText(score);
+  context.font = "bold 14px Tahoma, sans-serif";
+  const width = Math.max(94, context.measureText(text).width + 24);
+  const left = x - width / 2;
+  if (Math.abs(head[0] - x) > 15) {
+    context.beginPath();
+    context.moveTo(x, y + 5);
+    context.lineTo(head[0], head[1]);
+    context.strokeStyle = "#ffce608f";
+    context.lineWidth = 1.4;
+    context.stroke();
+  }
+  context.fillStyle = "#171003";
+  context.fillRect(left, y - 18, width, 23);
+  context.strokeStyle = "#ffe47b";
+  context.lineWidth = 1.5;
+  context.strokeRect(left, y - 18, width, 23);
+  context.fillStyle = "#fff2a4";
+  context.textAlign = "center";
+  context.fillText(text, x, y - 1);
 }
 
 function scoreText(micros: number) {
@@ -180,6 +232,7 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
       setPhase("error");
       setArenaMusic(null);
     };
+    let lastRemoteElimination = -Infinity;
     const openTimeout = setTimeout(() => {
       reportFailure("تعذّر الاتصال بساحة اللعب.");
       socket.close();
@@ -222,6 +275,7 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
           scene.latest = payload;
           scene.receivedAt = now;
           if (player) {
+            if (!player.alive) setDead(true);
             setActive(current => (
               current.magnet === player.powers.magnet && current.camera === player.powers.camera &&
               current.speed === player.powers.speed ? current : player.powers
@@ -238,7 +292,8 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
           } else if (payload.killer_id === scene.playerId) {
             announce("تم القضاء على " + payload.victim_name, true);
             arenaSound("kill");
-          } else if (payload.killer_name && readAudioPreferences().notifications) {
+          } else if (payload.killer_name && performance.now() - lastRemoteElimination >= 1_000 && readAudioPreferences().notifications) {
+            lastRemoteElimination = performance.now();
             announce(payload.killer_name + " أقصى " + payload.victim_name, true);
           }
           break;
@@ -282,55 +337,113 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    const context = canvas?.getContext("2d");
+    const context = canvas?.getContext("2d", { alpha: false });
     if (!canvas || !context || phase !== "running") return;
     const coin = createArenaCoin();
     const star = pickupSprite("#ffc844");
     const art = new Map<string, ReturnType<typeof createSnakeArt>>();
     const floor = new Image();
     const face = new Image();
-    let terrain: CanvasPattern | null = null;
-    floor.onload = () => { terrain = context.createPattern(floor, "repeat"); };
-    face.onload = () => art.clear();
+    const ground = document.createElement("canvas");
+    const groundPadding = 144;
+    const groundContext = ground.getContext("2d", { alpha: false });
+    const light = document.createElement("canvas");
+    const lightContext = light.getContext("2d");
+    let groundReady = false;
+    let faceReady = false;
+    floor.onload = () => { groundReady = false; };
+    face.onload = () => { faceReady = true; art.clear(); };
     floor.src = "/snickz-arena-floor.webp";
     face.src = "/snickz-arena-head.webp";
-    const particles = ["#4bedff", "#ef4eeb", "#ffcb46", "#7d86ff", "#70ff88"].map((color, band) => ({
-      color,
-      sprite: createArenaGlint(color),
-      dots: Array.from({ length: 51 }, (_, i) => ({
-        x: ((i * 371 + band * 137 + 51) % 1400) / 1400,
-        y: ((i * 173 + band * 83 + 77) % 900) / 900,
-        size: i % 4 === 0 ? 17 + (i % 7) * 2.8 : 1 + (i % 3) * .32,
-        shimmer: (i * 2.399 + band * 1.51) % (Math.PI * 2),
-      })),
-    }));
+    const glintColors = ["#4bedff", "#ef4eeb", "#ffcb46", "#7d86ff", "#70ff88"];
+
+    const bakeGround = (arenaWidth: number, arenaHeight: number) => {
+      if (!groundContext) return;
+      ground.width = arenaWidth + 2 * groundPadding;
+      ground.height = arenaHeight + 2 * groundPadding;
+      const terrain = floor.complete && floor.naturalWidth ? groundContext.createPattern(floor, "repeat") : null;
+      groundContext.fillStyle = terrain ?? "#0b1020";
+      groundContext.fillRect(0, 0, ground.width, ground.height);
+      groundContext.translate(groundPadding, groundPadding);
+      // The camera leaves room around the player at an edge. Keep that view textured and mark the non-playable area.
+      groundContext.fillStyle = "#05061185";
+      groundContext.fillRect(-groundPadding, -groundPadding, ground.width, groundPadding);
+      groundContext.fillRect(-groundPadding, arenaHeight, ground.width, groundPadding);
+      groundContext.fillRect(-groundPadding, 0, groundPadding, arenaHeight);
+      groundContext.fillRect(arenaWidth, 0, groundPadding, arenaHeight);
+      glintColors.forEach((color, band) => {
+        const sprite = createArenaGlint(color);
+        groundContext.fillStyle = color;
+        for (let i = 0; i < 51; i++) {
+          const x = ((i * 371 + band * 137 + 51) % 1400) / 1400 * arenaWidth;
+          const y = ((i * 173 + band * 83 + 77) % 900) / 900 * arenaHeight;
+          if (i % 4 === 0) {
+            const size = 17 + (i % 7) * 2.8;
+            groundContext.globalAlpha = .8;
+            groundContext.drawImage(sprite, x - size / 2, y - size / 2, size, size);
+          } else {
+            groundContext.globalAlpha = .5;
+            groundContext.fillRect(x, y, 1 + i % 3 * .32, 1);
+          }
+        }
+      });
+      groundContext.globalAlpha = 1;
+      groundContext.strokeStyle = "#f4a74733";
+      groundContext.lineWidth = 9;
+      groundContext.strokeRect(4, 4, arenaWidth - 8, arenaHeight - 8);
+      groundContext.strokeStyle = "#eca945ba";
+      groundContext.lineWidth = 1.5;
+      groundContext.strokeRect(8, 8, arenaWidth - 16, arenaHeight - 16);
+      groundReady = true;
+    };
+
     let frame = 0;
     let animation = 0;
+    let lastFrameAt = 0;
     let nextInputAt = 0;
     let lastAngle: number | null = null;
     let sequence = 0;
     let camera: Point | null = null;
     let width = 0, height = 0, dpr = 1;
-    let lighting: CanvasGradient | null = null;
-    let mist: CanvasGradient | null = null;
+    let snapshot: Snapshot | null = null;
+    let snakes: VisibleSnake[] = [];
+    let player: ArenaSnake | undefined;
+    let anchor: VisibleSnake | undefined;
+    let controlsRight = 0;
+    const controls = canvas.parentElement?.querySelector<HTMLElement>(".rel-arena-top");
+
     const resize = () => {
-      width = canvas.clientWidth;
-      height = canvas.clientHeight;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const nextWidth = canvas.clientWidth, nextHeight = canvas.clientHeight;
+      if (!nextWidth || !nextHeight) return;
+      if (controls) controlsRight = controls.offsetLeft + controls.offsetWidth;
+      const scale = Math.min(window.devicePixelRatio || 1, 2.25, Math.sqrt(1_450_000 / (nextWidth * nextHeight)));
+      if (width === nextWidth && height === nextHeight && dpr === scale) return;
+      width = nextWidth;
+      height = nextHeight;
+      dpr = scale;
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
-      context.setTransform(dpr, 0, 0, dpr, 0, 0);
-      lighting = context.createRadialGradient(width * .44, height * .42, 0, width * .49, height * .49, Math.max(width, height) * .69);
+      if (!lightContext) return;
+      // Bake the soft light overlays at low resolution. They never change while the view size is stable.
+      light.width = Math.ceil(width / 3);
+      light.height = Math.ceil(height / 3);
+      const w = light.width, h = light.height;
+      const lighting = lightContext.createRadialGradient(w * .44, h * .42, 0, w * .49, h * .49, Math.max(w, h) * .69);
       lighting.addColorStop(0, "#1769aa44");
       lighting.addColorStop(.42, "#07102500");
       lighting.addColorStop(1, "#020409e0");
-      mist = context.createRadialGradient(width * .78, height * .23, 0, width * .78, height * .23, Math.max(width, height) * .58);
+      lightContext.fillStyle = lighting;
+      lightContext.fillRect(0, 0, w, h);
+      const mist = lightContext.createRadialGradient(w * .78, h * .23, 0, w * .78, h * .23, Math.max(w, h) * .58);
       mist.addColorStop(0, "#9726d039");
       mist.addColorStop(.58, "#451d7420");
       mist.addColorStop(1, "#28134a00");
+      lightContext.fillStyle = mist;
+      lightContext.fillRect(0, 0, w, h);
     };
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
+    if (controls) observer.observe(controls);
     resize();
 
     const render = (now: number) => {
@@ -338,111 +451,100 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
       if (!width || !height) return;
       const angle = angleRef.current;
       if (angle !== null && angle !== lastAngle && now >= nextInputAt) {
-        transmit({ type: "input", angle, sequence: ++sequence });
-        lastAngle = angle;
+        if (transmit({ type: "input", angle, sequence: ++sequence })) lastAngle = angle;
         nextInputAt = now + 35;
       }
       const scene = sceneRef.current;
       const state = scene.latest;
-      context.setTransform(dpr, 0, 0, dpr, 0, 0);
-      context.fillStyle = "#0e1020";
-      context.fillRect(0, 0, width, height);
       if (!state) return;
+      if (snapshot !== state) {
+        snapshot = state;
+        snakes = prepareSnakes(state, scene.before, scene.playerId);
+        player = state.snakes.find(snake => snake.id === scene.playerId);
+        anchor = snakes.find(snake => snake.current.id === scene.playerId) ?? snakes[0];
+      }
       const amount = Math.min(1, (now - scene.receivedAt) / 100);
-      const previous = new Map(scene.before?.snakes.map(snake => [snake.id, snake]));
-      const player = state.snakes.find(snake => snake.id === scene.playerId);
-      const anchor = player?.alive ? player : state.snakes.find(snake => snake.alive) ?? player;
-      const oldAnchor = anchor && previous.get(anchor.id);
-      const focusX = anchor ? interpolate(oldAnchor?.x ?? anchor.x, anchor.x, amount) : scene.width / 2;
-      const focusY = anchor ? interpolate(oldAnchor?.y ?? anchor.y, anchor.y, amount) : scene.height / 2;
+      const focusX = anchor ? interpolate(anchor.previous?.x ?? anchor.current.x, anchor.current.x, amount) : player?.x ?? scene.width / 2;
+      const focusY = anchor ? interpolate(anchor.previous?.y ?? anchor.current.y, anchor.current.y, amount) : player?.y ?? scene.height / 2;
       const zoom = Math.max(.58, Math.min(1.48, height / (player?.powers.camera ? 600 : 435)));
       const viewW = width / zoom, viewH = height / zoom;
+      const sideMargin = player?.alive ? Math.min(108, viewW * .14) : 0;
+      const verticalMargin = player?.alive ? Math.min(32, viewH * .075) : 0;
       const targetX = viewW < scene.width
-        ? Math.max(0, Math.min(scene.width - viewW, focusX - viewW / 2)) : (scene.width - viewW) / 2;
+        ? Math.max(-sideMargin, Math.min(scene.width - viewW + sideMargin, focusX - viewW / 2)) : (scene.width - viewW) / 2;
       const targetY = viewH < scene.height
-        ? Math.max(0, Math.min(scene.height - viewH, focusY - viewH / 2)) : (scene.height - viewH) / 2;
+        ? Math.max(-verticalMargin, Math.min(scene.height - viewH + verticalMargin, focusY - viewH / 2)) : (scene.height - viewH) / 2;
       camera ??= [targetX, targetY];
-      camera[0] = interpolate(camera[0], targetX, .14);
-      camera[1] = interpolate(camera[1], targetY, .14);
+      const ease = 1 - Math.exp(-Math.min(100, now - (lastFrameAt || now)) / 95);
+      lastFrameAt = now;
+      camera[0] = interpolate(camera[0], targetX, ease);
+      camera[1] = interpolate(camera[1], targetY, ease);
+      const [left, top] = camera;
+      const right = left + viewW, bottom = top + viewH;
       const worldScale = zoom * dpr;
-      const cameraX = -camera[0] * worldScale;
-      const cameraY = -camera[1] * worldScale;
-      context.setTransform(worldScale, 0, 0, worldScale, cameraX, cameraY);
-      context.fillStyle = terrain ?? "#0b1020";
-      context.fillRect(0, 0, scene.width, scene.height);
-      context.setTransform(dpr, 0, 0, dpr, 0, 0);
-      if (lighting) {
-        context.fillStyle = lighting;
-        context.fillRect(0, 0, width, height);
+      const cameraX = -left * worldScale, cameraY = -top * worldScale;
+      if (!groundReady || ground.width !== scene.width + 2 * groundPadding || ground.height !== scene.height + 2 * groundPadding) {
+        bakeGround(scene.width, scene.height);
       }
-      if (mist) {
-        context.fillStyle = mist;
-        context.fillRect(0, 0, width, height);
-      }
-      context.setTransform(worldScale, 0, 0, worldScale, cameraX, cameraY);
 
-      for (const { color, dots, sprite } of particles) {
-        context.fillStyle = color;
-        for (const dot of dots) {
-          const x = dot.x * scene.width, y = dot.y * scene.height;
-          if (x < camera[0] - 18 || x > camera[0] + viewW + 18 ||
-            y < camera[1] - 18 || y > camera[1] + viewH + 18) continue;
-          if (dot.size <= 2) {
-            context.globalAlpha = .54;
-            context.fillRect(x, y, dot.size, dot.size);
-            context.globalAlpha = 1;
-          } else {
-            const pulse = .72 + Math.sin(now * .0035 + dot.shimmer) * .28;
-            context.globalAlpha = pulse;
-            context.drawImage(sprite, x - dot.size / 2, y - dot.size / 2, dot.size, dot.size);
-            context.globalAlpha = 1;
-          }
-        }
+      context.setTransform(dpr, 0, 0, dpr, 0, 0);
+      context.fillStyle = "#080a14";
+      context.fillRect(0, 0, width, height);
+      context.setTransform(worldScale, 0, 0, worldScale, cameraX, cameraY);
+      if (groundReady) {
+        const x = Math.max(-groundPadding, Math.floor(left)), y = Math.max(-groundPadding, Math.floor(top));
+        const w = Math.min(scene.width + groundPadding, Math.ceil(right)) - x;
+        const h = Math.min(scene.height + groundPadding, Math.ceil(bottom)) - y;
+        if (w > 0 && h > 0) context.drawImage(ground, x + groundPadding, y + groundPadding, w, h, x, y, w, h);
       }
-      context.strokeStyle = "#f4a74733";
-      context.lineWidth = 9;
-      context.strokeRect(4, 4, scene.width - 8, scene.height - 8);
-      context.strokeStyle = "#eca945ba";
-      context.lineWidth = 1.5;
-      context.strokeRect(8, 8, scene.width - 16, scene.height - 16);
+      if (lightContext) {
+        context.setTransform(dpr, 0, 0, dpr, 0, 0);
+        context.drawImage(light, 0, 0, width, height);
+        context.setTransform(worldScale, 0, 0, worldScale, cameraX, cameraY);
+      }
+
       for (const pickup of state.pickups) {
+        if (pickup.x < left - 19 || pickup.x > right + 19 || pickup.y < top - 19 || pickup.y > bottom + 19) continue;
         const sprite = pickup.kind === "snk_coin" ? coin : star;
         context.drawImage(sprite, pickup.x - 19, pickup.y - 19, 38, 38);
       }
-      scene.effects = scene.effects.filter(effect => effect.removeAt > now);
-      scene.effects.forEach(effect => {
-        drawArenaPickup(context, effect.x, effect.y, "#c4ff97", 1 - (effect.removeAt - now) / 240);
-      });
+      if (scene.effects.length) {
+        scene.effects = scene.effects.filter(effect => effect.removeAt > now);
+        for (const effect of scene.effects) drawArenaPickup(context, effect.x, effect.y, "#c4ff97", 1 - (effect.removeAt - now) / 240);
+      }
 
-      for (const snake of state.snakes) {
-        if (!snake.alive || !snake.body.length || snake.x < camera[0] - 270 ||
-          snake.x > camera[0] + viewW + 270 || snake.y < camera[1] - 270 ||
-          snake.y > camera[1] + viewH + 270) continue;
-        const old = previous.get(snake.id);
-        const body: Point[] = old?.body.length === snake.body.length
-          ? snake.body.map(([x, y], i) => [interpolate(old.body[i][0], x, amount), interpolate(old.body[i][1], y, amount)])
-          : snake.body;
+      for (const { current: snake, previous: old, points, bounds } of snakes) {
+        if (bounds.right < left - 50 || bounds.left > right + 50 || bounds.bottom < top - 50 || bounds.top > bottom + 50) continue;
+        const offset = (old?.body.length ?? 0) - snake.body.length;
+        for (let i = 0; i < points.length; i++) {
+          const [x, y] = snake.body[i];
+          const previous = old?.body[Math.max(0, i + offset)];
+          points[i][0] = interpolate(previous?.[0] ?? x, x, amount);
+          points[i][1] = interpolate(previous?.[1] ?? y, y, amount);
+        }
         const isPlayer = snake.id === scene.playerId;
         const artKey = [snake.color, snake.accent, snake.pattern].join("/");
         let artVariant = art.get(artKey);
         if (!artVariant) {
-          artVariant = createSnakeArt(snake.color, snake.accent, snake.pattern, face);
+          artVariant = createSnakeArt(snake.color, snake.accent, snake.pattern, faceReady ? face : undefined);
           art.set(artKey, artVariant);
         }
-        if (snake.powers.speed) drawArenaBoostTrail(context, body, frame, snake.size);
-        drawArenaSnake(context, body, artVariant, snake.size, isPlayer);
-        if (isPlayer || snake.is_bot) {
-          const [headX, headY] = body[body.length - 1];
-          context.font = isPlayer ? "bold 12px Tahoma, sans-serif" : "10px Tahoma, sans-serif";
+        if (snake.powers.speed) drawArenaBoostTrail(context, points, frame, snake.size);
+        const priorAngle = old?.angle ?? snake.angle;
+        const turn = Math.atan2(Math.sin(snake.angle - priorAngle), Math.cos(snake.angle - priorAngle));
+        drawArenaSnake(context, points, artVariant, snake.size, isPlayer, priorAngle + turn * amount);
+
+        const [headX, headY] = points[points.length - 1];
+        if (isPlayer) {
+          const badgeX = Math.max(left + 72 + controlsRight / zoom, Math.min(right - 72, headX));
+          const above = headY - snake.size * 2.56;
+          paintPlayerBadge(context, snake.round_score_micros, badgeX,
+            above >= top + 21 ? above : headY + snake.size * 2.35, [headX, headY - snake.size * 1.15]);
+        } else if (snake.is_bot && headX >= left && headX <= right && headY >= top && headY <= bottom) {
+          context.font = "10px Tahoma, sans-serif";
           context.textAlign = "center";
-          const badge = isPlayer ? scoreText(snake.round_score_micros) : "آلي";
-          const labelY = headY - snake.size * (isPlayer ? 2.03 : 1);
-          context.lineWidth = 3;
-          context.strokeStyle = "#070910";
-          context.lineJoin = "round";
-          context.strokeText(badge, headX, labelY);
-          context.fillStyle = isPlayer ? "#fff3bb" : "#c2cfdf";
-          context.fillText(badge, headX, labelY);
+          context.fillStyle = "#c2cfdf";
+          context.fillText("آلي", headX, headY - snake.size);
         }
       }
       frame++;
@@ -606,7 +708,7 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
       <canvas ref={canvasRef} className="rel-arena-canvas" aria-label="ميدان اللعب" />
       <div className="rel-arena-top" dir="ltr">
         <div className="rel-arena-powers" role="group" aria-label="أدوات الجولة">
-          {powers.map(({ code, label, icon: Icon, inventory: slot }) => code === "speed"
+          {powers.map(({ code, label, inventory: slot }) => code === "speed"
             ? <button type="button" key={code} data-power={code} aria-label={label} aria-pressed={active.speed}
               disabled={dead || (!inventory[slot] && !active.speed && !boostHeld)}
               onPointerDown={event => {
@@ -629,16 +731,16 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
                   keyboardBoost.current = false;
                   releaseBoost();
                 }
-              }}><Icon aria-hidden="true" /><span>اندفاع</span><small>{inventory[slot]}</small></button>
+              }}><span className="rel-arena-power-art" aria-hidden="true" /><span>اندفاع</span><small>{inventory[slot]}</small></button>
             : <button type="button" key={code} data-power={code} aria-label={label} aria-pressed={active[code]}
               disabled={dead || (code === "magnet" && active.magnet) || (!inventory[slot] && !active[code])}
               onClick={() => code === "camera" && active.camera
                 ? transmit({ type: "power.release", code }) : tryPower(code)}>
-              <Icon aria-hidden="true" />{code === "magnet" && <span>مغناطيس</span>}<small>{inventory[slot]}</small>
+              {code === "magnet" ? <><span className="rel-arena-power-art" aria-hidden="true" /><span>مغناطيس</span></> : <Camera aria-hidden="true" />}<small>{inventory[slot]}</small>
             </button>
           )}
-          <button type="button" disabled data-power="shield" aria-label="الدرع غير متاح"><Shield aria-hidden="true" /><span>درع</span></button>
-          <button type="button" disabled data-power="growth" aria-label="تعزيز النمو غير متاح"><ArrowUpRight aria-hidden="true" /><span>نمو</span></button>
+          <button type="button" disabled data-power="shield" aria-label="الدرع غير متاح"><span className="rel-arena-power-art" aria-hidden="true" /><span>درع</span></button>
+          <button type="button" disabled data-power="growth" aria-label="تعزيز النمو غير متاح"><span className="rel-arena-power-art" aria-hidden="true" /><span>نمو</span></button>
           <button type="button" data-arena-tool="fullscreen" onClick={() => void toggleFullscreen()} aria-label={expanded ? "إنهاء ملء الشاشة" : "ملء الشاشة"}>
             {expanded ? <Minimize /> : <Maximize />}
           </button>

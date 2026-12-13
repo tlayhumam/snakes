@@ -1,0 +1,142 @@
+.release-loading {
+  background-image: url("/snickz-loading.webp");
+}
+.release-loading::before {
+  background: linear-gradient(0deg, #010206d9, #08040a19 35%, transparent 63%);
+}
+.release-loading-title {
+  position: absolute;
+  top: 35%;
+  left: 62%;
+  transform: translateX(-50%) rotate(-5deg);
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  filter: drop-shadow(0 4px 1px #140a09) drop-shadow(0 0 12px #f5b64b73);
+}
+.release-loading-title strong {
+  font: italic 950 clamp(37px, 10.5cqw, 142px)/.91 Impact, "Arial Black", sans-serif;
+  letter-spacing: -.06em;
+  color: #ffd854;
+  background: linear-gradient(#fff4b4, #ffe045 52%, #f29313 94%);
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  -webkit-text-stroke: 1px #ffdb5f;
+}
+.release-loading-title span {
+  color: #fff5dc;
+  font: italic 900 clamp(11px, 2.5cqw, 31px)/1.5 Arial, sans-serif;
+  text-shadow: 0 2px 3px black;
+}
+.release-loading-title b { font-size: .63em; color: #ffda58; vertical-align: .17em; }
+.release-loading .release-loading-meter {
+  width: min(67%, 760px);
+  bottom: max(6%, calc(var(--release-safe-bottom) + 6px));
+}
+.release-loading .release-progress {
+  border: 1px solid #ebbd57;
+  background: #0c090ae8;
+  clip-path: polygon(3% 0,97% 0,100% 50%,97% 100%,3% 100%,0 50%);
+  box-shadow: inset 0 0 0 2px #936e3a62, 0 0 14px #f5b04779;
+}
+.release-loading .release-progress span {
+  border-radius: 7px;
+  background: linear-gradient(#fff6a2, #ffdc3f 47%, #dda01b 86%);
+}
+.release-lobby .release-avatar {
+  background-image: url("/snickz-profile-emblem.webp");
+}
+
+.release[data-release-view="profile"] .release-panel,
+.release[data-release-view="settings"] .release-panel {
+  background: radial-gradient(ellipse at top left, #28243d 0%, transparent 47%),
+    linear-gradient(130deg, #141119 0%, #08080e 59%, #170e11 100%);
+  border-color: #d4a552a9;
+  box-shadow: inset 0 0 0 2px #221914, inset 0 0 25px #9a702721;
+}
+.release[data-release-view="profile"] .release-panel-header h1,
+.release[data-release-view="settings"] .release-panel-header h1 {
+  color: #ffdd74;
+  text-shadow: 0 2px 12px #d99e3045;
+}
+.release[data-release-view="profile"] .release-panel-header button:last-child {
+  background: linear-gradient(#4e3b83, #1c153e);
+  color: #f6edff;
+  border-color: #725db160;
+}
+.release-profile-id {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: clamp(15px, 5cqw, 58px);
+  direction: ltr;
+  padding: clamp(5px, 2cqh, 17px) clamp(0px, 3cqw, 30px);
+}
+.release-profile-medallion {
+  width: clamp(67px, 25.5cqh, 190px);
+  aspect-ratio: 1;
+  position: relative;
+  border-radius: 50%;
+  background: #161315 url("/snickz-profile-emblem.webp") center / cover;
+  border: 2px solid #ffdb76;
+  box-shadow: inset 0 0 0 4px #160c09, 0 0 0 3px #7e5a2c, 0 0 0 5px #e9b9556e, 0 0 26px #d9a83b66;
+}
+.release-profile-medallion svg {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translate(-50%, -62%);
+  width: 32%;
+  height: 32%;
+  color: #ffe692;
+  fill: #bd731d;
+  filter: drop-shadow(0 1px 5px #edbb43);
+}
+.release-profile-copy { overflow: hidden; }
+.release-profile-copy > :is(h2, p) { overflow-wrap: anywhere; text-align: left; }
+.release[data-release-view="profile"] .release-stat-strip { direction: ltr; }
+.release[data-release-view="profile"] .release-stat-strip > div {
+  background: linear-gradient(150deg, #241b23, #0a0910);
+  border-color: #a77a3748;
+  padding: .34em;
+  gap: 2px;
+}
+.release[data-release-view="profile"] .release-stat-strip svg { fill: #9a661dea; color: #ffdd79; }
+.release-achievements > span {
+  opacity: .7;
+  margin: .35em auto;
+}
+.release-achievements > span svg {
+  box-sizing: content-box;
+  padding: clamp(4px, 1.2cqh, 9px);
+  border: 1px solid #9e793d76;
+  border-radius: 11px;
+  background: linear-gradient(#26212b, #0d0b13);
+}
+.release-achievements > span svg:nth-child(n+3) { color: #78c9ff; }
+
+.release[data-release-view="settings"] .release-settings-body {
+  width: min(100%, 610px);
+  margin-inline: auto;
+}
+.release[data-release-view="settings"] .release-toggle-row {
+  background: linear-gradient(#292831, #1a191f);
+  border-radius: clamp(9px, 2.6cqh, 18px);
+  box-shadow: inset 0 1px 1px #ffffff14;
+}
+.release[data-release-view="settings"] .release-toggle-row i {
+  order: -1;
+  width: 2.32em;
+  height: 1.17em;
+  margin-inline-end: .35em;
+}
+.release[data-release-view="settings"] .release-toggle-row i::after {
+  width: .91em;
+  height: .91em;
+  top: .083em;
+}
+.release[data-release-view="settings"] .release-toggle-row[aria-checked="true"] i {
+  background: linear-gradient(#f8d456, #b57a14);
+  box-shadow: inset 0 1px 2px #ffef93a6, 0 0 8px #d49f283a;
+}
+.release[data-release-view="settings"] .release-toggle-row[aria-checked="true"] i::after { transform: translateX(1.17em); }
+.release[data-release-view="settings"] .release-toggle-row svg { order: 2; color: #ddd8d0; }
