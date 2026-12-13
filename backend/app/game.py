@@ -24,7 +24,7 @@ from .economy import (
 from .models import AppSetting, Participant, Round, SnakeProfile, Tier, User, Wallet
 from .transactions import run_transaction
 
-ARENA_WIDTH = 1500
+ARENA_WIDTH = 1680
 ARENA_HEIGHT = 960
 CELL = 48
 BASE_SPEED = 140

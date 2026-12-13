@@ -92,7 +92,7 @@ const inactivePowers: Record<Power, boolean> = { magnet: false, speed: false, ca
 const notificationTime = 3_000;
 
 function frameState(): RenderState {
-  return { before: null, latest: null, receivedAt: 0, playerId: "", width: 1500, height: 960, effects: [] };
+  return { before: null, latest: null, receivedAt: 0, playerId: "", width: 1680, height: 960, effects: [] };
 }
 
 function interpolate(old: number, current: number, amount: number) {
@@ -530,8 +530,9 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
       const amount = Math.min(1, (now - scene.receivedAt) / 100);
       const focusX = anchor ? interpolate(anchor.previous?.x ?? anchor.current.x, anchor.current.x, amount) : player?.x ?? scene.width / 2;
       const focusY = anchor ? interpolate(anchor.previous?.y ?? anchor.current.y, anchor.current.y, amount) : player?.y ?? scene.height / 2;
-      const targetViewHeight = player?.powers.camera ? 700 : 550;
-      const zoom = Math.max(.52, Math.min(1.48, height / targetViewHeight));
+      const wideView = player?.powers.camera;
+      const targetViewHeight = wideView ? 740 : 590;
+      const zoom = Math.max(wideView ? .45 : .5, Math.min(1.48, height / targetViewHeight));
       const viewW = width / zoom, viewH = height / zoom;
       const sideMargin = player?.alive ? Math.min(108, viewW * .14) : 0;
       const verticalMargin = player?.alive ? Math.min(32, viewH * .075) : 0;

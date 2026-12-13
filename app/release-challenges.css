@@ -1,0 +1,235 @@
+.rel-celebrity-history {
+  --rel-celebrity-gold: #ffdd80;
+  --rel-celebrity-cream: #fff3d4;
+  --rel-celebrity-muted: #e4d5ba;
+  --rel-celebrity-line: #b995585f;
+  --rel-celebrity-radius: clamp(5px, .92cqw, 14px);
+  position: absolute;
+  inset: 0;
+  direction: ltr;
+  color: #fffdf6;
+  font-size: clamp(9px, 1.33cqw, 20px);
+  line-height: 1.2;
+  pointer-events: none;
+}
+.rel-celebrity-history :is(button, code) { pointer-events: auto; }
+.rel-celebrity-history :is(h1, h2, p, dl, dd) { margin: 0; }
+.rel-celebrity-history svg { flex: none; width: 1em; height: 1em; }
+.rel-celebrity-header {
+  position: absolute;
+  z-index: 1;
+  top: max(14.25%, calc(var(--lobby-top) + max(29px, 9.2cqh) + 1.25cqh));
+  left: max(16%, calc(var(--lobby-left) + var(--lobby-rail) + 1.4cqw));
+  right: max(12.5%, var(--lobby-right));
+  display: grid;
+  justify-items: center;
+  text-align: center;
+}
+.rel-celebrity-header .rel-celebrity-crown {
+  position: absolute;
+  z-index: 2;
+  top: -9.05cqh;
+  left: 50%;
+  transform: translateX(-50%) rotate(-7deg);
+  width: min(5.4cqw, 9.2cqh);
+  height: min(5.4cqw, 9.2cqh);
+  color: #ffe295;
+  fill: #b67616;
+  filter: drop-shadow(0 0 .45cqw #fcb73db8);
+}
+.rel-celebrity-banner {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: .34cqh;
+  width: 100%;
+  min-height: 11.7cqh;
+  padding: .38cqh 4.3cqw .49cqh;
+  border-block: 1px solid #d6ac5388;
+  background: linear-gradient(90deg, transparent, #251909c9 20%, #120e09f2 37% 63%, #251909c9 80%, transparent);
+  text-shadow: 0 .1em .25em #000;
+}
+.rel-celebrity-banner::before {
+  content: "";
+  position: absolute;
+  inset: 0 17%;
+  z-index: -1;
+  clip-path: polygon(0 0, 100% 0, 91% 100%, 9% 100%);
+  background: linear-gradient(115deg, #f8d16c 0 4%, #65441780 4.5% 13%, #1a120b 26%, #130d07 72%, #63441790 85%, #f6cc67 96% 100%);
+}
+.rel-celebrity-banner > div, .rel-celebrity-banner p { display: flex; align-items: center; justify-content: center; gap: .65em; min-width: 0; }
+.rel-celebrity-banner h1 { color: #ffe08a; font-size: clamp(15px, min(3.2cqw, 6cqh), 47px); line-height: 1.04; font-weight: 950; }
+.rel-celebrity-banner .rel-challenges-soon { text-shadow: none; font-size: .73em; }
+.rel-celebrity-banner p { color: var(--rel-celebrity-cream); font-size: clamp(8px, min(1.34cqw, 2.64cqh), 19px); }
+.rel-celebrity-banner p svg { color: var(--rel-celebrity-gold); }
+.rel-celebrity-summary {
+  display: flex;
+  justify-content: center;
+  gap: clamp(4px, .8cqw, 12px);
+  padding: .36em 1.5em .46em;
+  clip-path: polygon(0 0, 100% 0, 97% 100%, 3% 100%);
+  background: linear-gradient(180deg, #302412f5, #171106f0);
+  box-shadow: inset 0 -1px 0 #e4a9438c;
+  color: var(--rel-celebrity-cream);
+  font-size: .82em;
+}
+.rel-celebrity-summary > div { display: flex; align-items: baseline; gap: .36em; white-space: nowrap; }
+.rel-celebrity-summary > div + div::before { content: ""; width: .26em; height: .26em; margin-inline-end: .36em; border-radius: 50%; background: #e9c56f; }
+.rel-celebrity-summary dd { color: var(--rel-celebrity-gold); font-weight: 850; }
+
+.rel-celebrity-content {
+  position: absolute;
+  top: max(33.4%, calc(var(--lobby-top) + max(29px, 9.2cqh) + 19.8cqh));
+  left: max(10.2%, calc(var(--lobby-left) + var(--lobby-rail) + 1.5cqw));
+  right: var(--lobby-right);
+  bottom: max(11%, calc(var(--lobby-footer) + var(--lobby-safe-bottom) + .9cqh));
+  display: grid;
+  grid-template-columns: minmax(0, 1.81fr) minmax(0, 1fr);
+  gap: 2.75cqw;
+}
+.rel-celebrity-rankings { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 1.1cqh; min-width: 0; min-height: 0; }
+.rel-celebrity-toolbar { display: flex; direction: ltr; justify-content: space-between; align-items: start; gap: .45cqw; }
+.rel-celebrity-views { display: flex; direction: ltr; gap: .38cqw; min-width: 0; }
+.rel-celebrity-toolbar button, .rel-celebrity-full-ranking {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .35em;
+  min-height: max(24px, 4.65cqh);
+  min-width: 0;
+  padding: .34em .57em;
+  color: var(--rel-celebrity-cream);
+  background: linear-gradient(#211b11d9, #100e0bea);
+  border: 1px solid var(--rel-celebrity-line);
+  border-radius: .52em;
+  font: inherit;
+  font-size: .86em;
+  font-weight: 750;
+  line-height: 1.06;
+  white-space: nowrap;
+}
+.rel-celebrity-toolbar button svg, .rel-celebrity-full-ranking svg { color: var(--rel-celebrity-gold); }
+.rel-celebrity-views button[aria-pressed="true"] { color: #ffdf86; border-color: #dbb05a; box-shadow: inset 0 0 12px #f4a4233a, 0 0 .6cqw #e3a4273d; }
+.rel-celebrity-toolbar .rel-celebrity-setup-link { direction: rtl; color: #231605; border-color: #ffdc7f; background: linear-gradient(#ffe386, #eab439); }
+.rel-celebrity-toolbar .rel-celebrity-setup-link svg { color: currentColor; }
+.rel-celebrity-toolbar button.rel-celebrity-setup-link:hover { color: #211404; background: #ffdc7f; }
+
+.rel-celebrity-list {
+  display: grid;
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+  gap: 1.25cqh;
+  direction: ltr;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.rel-celebrity-list > li { display: flex; min-height: 0; min-width: 0; }
+.rel-celebrity-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  width: 100%;
+  min-height: 0;
+  min-width: 0;
+  gap: 1.04cqw;
+  padding: .28cqh 1.05cqw;
+  border: 1px solid #c4a67656;
+  border-radius: var(--rel-celebrity-radius);
+  background: radial-gradient(ellipse at 0 115%, #6446204d, transparent 56%), linear-gradient(170deg, #262520, #151512 67%);
+  color: #fffdf7;
+  font: inherit;
+  text-align: left;
+  box-shadow: inset 0 0 0 2px #19160c94, 0 .35cqh .85cqh #0008;
+}
+.rel-celebrity-row[aria-pressed="true"] { border-color: #edc36a; box-shadow: inset 0 0 1.05cqw #e8ad3d50, 0 0 .8cqw #d99a2a3d; }
+.rel-celebrity-row > span { min-width: 0; }
+.rel-celebrity-row-avatar { position: relative; display: grid; place-items: center; width: min(5.3cqw, 7.8cqh); aspect-ratio: 1; }
+.rel-celebrity-avatar {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border: 1px solid #ddbd77;
+  border-radius: 50%;
+  color: #fff2c2;
+  background: radial-gradient(circle at 42% 34%, color-mix(in srgb, var(--rel-challenge-accent, #c7933d) 43%, #0c0b09), #0c0b09 73%);
+  box-shadow: inset 0 0 0 2px #12100bd9, 0 0 .61cqw #ce9c4357;
+  font-size: 1.68em;
+  font-weight: 900;
+}
+.rel-celebrity-row-avatar > b { position: absolute; top: -.1em; left: -.13em; min-width: 1.48em; padding: .14em .22em; text-align: center; color: #2a1b05; border-radius: .28em; background: linear-gradient(#ffe493, #cda149); font-size: .68em; font-weight: 950; }
+.rel-celebrity-row-player { display: grid; justify-items: start; direction: ltr; gap: .24em; }
+.rel-celebrity-row-player > strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.03em; }
+.rel-celebrity-row-player > span { display: flex; flex-flow: row wrap; align-items: center; gap: .3em; direction: rtl; color: var(--rel-celebrity-muted); font-size: .77em; }
+.rel-celebrity-row-player svg, .rel-celebrity-row-player > span bdi { color: var(--rel-celebrity-gold); }
+.rel-celebrity-row-action {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: .42em;
+  min-width: 9.2cqw;
+  padding: .46em .83em;
+  border: 1px solid #ffe39bab;
+  border-radius: .48em;
+  color: #261700;
+  background: linear-gradient(#ffe58c, #e6b23d);
+  box-shadow: 0 0 .52cqw #f3bb4557;
+  font-size: .88em;
+  font-weight: 950;
+  white-space: nowrap;
+}
+.rel-celebrity-row:hover .rel-celebrity-row-action { background: #ffe58d; }
+
+.rel-celebrity-message, .rel-celebrity-detail {
+  position: relative;
+  display: grid;
+  min-height: 0;
+  min-width: 0;
+  border: 1px solid var(--rel-celebrity-line);
+  border-radius: var(--rel-celebrity-radius);
+  padding: 1.38cqh 1.35cqw;
+  color: var(--rel-celebrity-cream);
+}
+.rel-celebrity-message, .rel-celebrity-detail-wait { align-content: center; justify-items: center; gap: .65em; text-align: center; }
+.rel-celebrity-message { background: linear-gradient(145deg, #252019ed, #12100de8); }
+.rel-celebrity-message > svg, .rel-celebrity-detail-wait > svg { width: 2em; height: 2em; color: var(--rel-celebrity-gold); }
+.rel-celebrity-message h2, .rel-celebrity-detail-wait h2 { font-size: 1.17em; color: var(--rel-celebrity-gold); }
+.rel-celebrity-detail {
+  pointer-events: auto;
+  grid-template-rows: minmax(0, 1fr) auto auto auto;
+  gap: .88cqh;
+  align-items: center;
+  text-align: center;
+  border-color: #e7bd60e3;
+  box-shadow: inset 0 0 0 2px #5c421741, inset 0 0 1.95cqw #b7781b40, 0 0 .75cqw #d7932878;
+  background: linear-gradient(141deg, #5640193d 0 9%, #a87936ac 10% 12%, #52391538 13% 17%, transparent 18% 82%, #9b72315a 86%, #1b150bb3 90%), radial-gradient(ellipse at 50% 25%, #53401d48, transparent 62%), linear-gradient(160deg, #211c12, #0d0b08 71%);
+}
+.rel-celebrity-detail-wait { grid-template-rows: auto; }
+.rel-celebrity-detail-identity { display: grid; align-content: center; justify-items: center; gap: .45cqh; min-height: 0; min-width: 0; }
+.rel-celebrity-portrait { position: relative; width: min(7.4cqw, 11.6cqh); aspect-ratio: 1; }
+.rel-celebrity-portrait .rel-celebrity-avatar { font-size: 2.42em; }
+.rel-celebrity-portrait svg { position: absolute; inset: .15em auto auto -.26em; transform: rotate(-15deg); width: 1.65em; height: 1.65em; color: #ffe68b; fill: #b78223; filter: drop-shadow(0 0 .35cqw #ffb737ad); }
+.rel-celebrity-detail-identity h2 { max-width: 100%; color: #fffaf0; font-size: 1.3em; font-weight: 850; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rel-celebrity-detail-identity h2 small { margin-inline-start: .55em; color: #ffe091; font-size: .62em; }
+.rel-celebrity-detail-identity code { max-width: 100%; color: #e7c992; font: 650 .71em/1.1 var(--font-sans), sans-serif; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.rel-celebrity-player-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .44cqw; }
+.rel-celebrity-player-stats > div { display: grid; justify-items: center; gap: .26em; padding: .41em .18em; border: 1px solid #b8944d61; border-radius: .45em; background: #312719c9; }
+.rel-celebrity-player-stats dt { display: flex; gap: .3em; align-items: center; color: var(--rel-celebrity-muted); font-size: .77em; }
+.rel-celebrity-player-stats svg { color: var(--rel-celebrity-gold); }
+.rel-celebrity-player-stats dd { color: var(--rel-celebrity-gold); font-weight: 850; overflow-wrap: anywhere; }
+.rel-celebrity-demo { display: grid; gap: .27em; padding: .4em .5em; border: 1px solid #b28a465c; border-radius: .45em; background: #2b2316e6; text-align: right; }
+.rel-celebrity-demo p { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .2em .5em; font-size: .84em; }
+.rel-celebrity-demo bdi { color: var(--rel-celebrity-gold); font-weight: 900; }
+.rel-celebrity-demo small { color: var(--rel-celebrity-muted); font-size: .69em; }
+.rel-celebrity-full-ranking { justify-self: center; }
+
+@container (height < 400px) {
+  .rel-celebrity-list { gap: .88cqh; }
+  .rel-celebrity-toolbar button, .rel-celebrity-full-ranking { padding: .31em .49em; }
+  .rel-celebrity-detail { gap: .64cqh; padding-block: 1.05cqh; }
+  .rel-celebrity-portrait { width: min(7.2cqw, 11cqh); }
+}

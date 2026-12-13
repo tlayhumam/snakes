@@ -316,7 +316,9 @@ body:has(.release[data-release-view="settings"]) .pwa-install-action { grid-colu
   .rel-referrals-share { gap: 1.4cqw; }
 }
 
-.release-page[data-page="vs-plus"] { background-image: url("/snickz-challenges-scene.webp"); }
+.release-page[data-page="vs-plus"] { background-image: url("/snickz-challenges-archive.webp"); }
+.release-page[data-page="vs-plus"]:has(.rel-celebrity-setup) { background-image: url("/snickz-challenges-scene.webp"); }
+.release-page[data-page="vs-plus"] .release-lobby-nav { bottom: calc(var(--lobby-footer) + max(1.6cqh, var(--lobby-safe-bottom))); }
 .release-challenges-promo {
   position: absolute;
   inset: max(17.8%, calc(var(--lobby-top) + max(29px, 9.2cqh) + 1.8cqh)) var(--lobby-right) calc(50% + .8 * var(--lobby-safe-bottom)) 69.85%;
@@ -356,47 +358,116 @@ body:has(.release[data-release-view="settings"]) .pwa-install-action { grid-colu
 }
 .release-challenges-promo .rel-challenges-soon { font-size: clamp(8px, min(1.48cqw, 2.9cqh), 21px); }
 .release-challenges-promo:hover { border-color: #fff0a9; }
-.rel-challenges-preview {
+.rel-celebrity-setup {
   position: absolute;
-  inset: max(18%, calc(var(--lobby-top) + max(29px, 9.2cqh) + 2.1cqh)) var(--lobby-right) max(10%, var(--lobby-safe-bottom)) 43%;
+  inset: max(16%, calc(var(--lobby-top) + max(29px, 9.2cqh) + 1.8cqh)) var(--lobby-right)
+    calc(var(--lobby-footer) + var(--lobby-safe-bottom) + .9cqh) 34.2%;
   display: grid;
-  grid-template-rows: minmax(0, .9fr) minmax(0, 1fr);
-  gap: 1.8cqh;
+  grid-template-rows: minmax(0, .88fr) minmax(0, 2.45fr) auto;
+  gap: .85cqh;
   text-align: center;
 }
-.rel-challenges-heading {
+.rel-celebrity-setup-heading {
+  justify-self: center;
   display: grid;
   align-content: center;
   justify-items: center;
-  gap: 1.1cqh;
-  padding: 1.6cqh 1.4cqw;
-  color: #ffdd73;
+  width: min(94%, 46cqw);
+  padding: .8cqh 1.35cqw .65cqh;
+  gap: .42cqh;
+  --page-panel-shape: polygon(8% 0,92% 0,100% 32%,94% 100%,6% 100%,0 32%);
+  color: #ffe085;
 }
-.rel-challenges-heading::after {
-  background: radial-gradient(ellipse at 50% 0%, #6843148a, transparent 70%), linear-gradient(150deg, #1d1409, #080706 77%);
-}
-.rel-challenges-heading > svg {
-  width: min(5.5cqw, 10.2cqh);
-  height: min(5.5cqw, 10.2cqh);
-  color: #ffdf73;
+.rel-celebrity-setup-heading h1 { margin: 0; font-size: clamp(13px, min(3.28cqw, 6cqh), 48px); line-height: 1.08; font-weight: 930; }
+.rel-celebrity-setup-heading p { margin: 0; color: #fff0cf; font-size: clamp(7px, min(1.65cqw, 2.85cqh), 22px); }
+.rel-celebrity-setup-heading > svg {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translate(-50%, 32%);
+  width: min(5.5cqw, 8.5cqh);
+  height: min(5.5cqw, 8.5cqh);
+  color: #ffe48c;
   fill: #b8791a;
-  filter: drop-shadow(0 0 .8cqw #f7b84f9c);
+  filter: drop-shadow(0 0 .65cqw #f7b84f9c);
 }
-.rel-challenges-heading h1 { margin: 0; color: #ffe17e; font-size: clamp(18px, min(4.1cqw, 7.8cqh), 57px); font-weight: 950; line-height: 1.06; }
-.rel-challenges-heading .rel-challenges-soon { font-size: clamp(8px, min(1.47cqw, 2.8cqh), 20px); }
-.rel-challenges-heading p {
+.rel-celebrity-setup-heading .rel-challenges-soon { font-size: clamp(7px, min(1.2cqw, 2.45cqh), 17px); }
+.rel-celebrity-setup-return {
+  position: absolute;
+  top: .7cqh;
+  left: 7%;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: .45em;
-  margin: 0;
-  color: #fff0cb;
-  font-size: clamp(9px, min(1.51cqw, 2.9cqh), 21px);
-  line-height: 1.2;
+  gap: .35em;
+  min-height: max(22px, 4.65cqh);
+  padding: .15em .55em;
+  border: 1px solid #e6b959a8;
+  border-radius: .6cqw;
+  background: #100d08fa;
+  color: #ffe69f;
+  font-size: clamp(7px, min(1.06cqw, 2.25cqh), 15px);
+  font-weight: 850;
 }
-.rel-challenges-heading p svg { width: .87em; height: .87em; color: #ffd269; flex: none; }
-.rel-challenges-features { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .95cqw; }
-.rel-challenges-feature { display: grid; align-content: center; justify-items: center; gap: .9cqh; padding: 1.4cqh 1.55cqw; }
-.rel-challenges-feature > svg { width: min(4.5cqw, 8.7cqh); height: min(4.5cqw, 8.7cqh); color: #ffd263; filter: drop-shadow(0 0 .65cqw #f8b84079); }
-.rel-challenges-feature h2 { margin: 0; color: #ffdc72; font-size: clamp(13px, min(2.23cqw, 4.2cqh), 31px); font-weight: 850; }
-.rel-challenges-feature p { margin: 0; color: #fff0cc; font-size: clamp(9px, min(1.34cqw, 2.7cqh), 19px); line-height: 1.36; }
+.rel-celebrity-setup-return svg { width: .9em; height: .9em; }
+.rel-celebrity-setup-board {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  min-height: 0;
+  padding: 1.75cqh 1.28cqw;
+  gap: 1.05cqw;
+  --page-panel-shape: polygon(3% 0,97% 0,100% 6%,100% 94%,97% 100%,3% 100%,0 94%,0 6%);
+}
+.rel-celebrity-setup-config { display: grid; grid-template-rows: minmax(0, 1.28fr) minmax(0, .83fr); gap: .85cqh; min-height: 0; }
+.rel-celebrity-setup-card {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: .7cqh;
+  min-width: 0;
+  min-height: 0;
+  padding: .65cqh .73cqw;
+  border: 1px solid #a68b5478;
+  border-radius: .72cqw;
+  background: linear-gradient(147deg, #292116, #0b0b0b 76%);
+}
+.rel-celebrity-setup-card h2 { margin: 0; font-size: clamp(9px, min(1.67cqw, 3.18cqh), 25px); font-weight: 850; color: #fff4d5; }
+.rel-celebrity-setup-card p { margin: 0; font-size: clamp(7px, min(1.16cqw, 2.4cqh), 17px); color: #ffecbb; }
+.rel-celebrity-prize-art { display: flex; align-items: center; justify-content: center; gap: .85cqw; color: #ffda69; font-size: clamp(17px, min(4.5cqw, 8.7cqh), 56px); font-weight: 930; line-height: 1; }
+.rel-celebrity-prize-art svg { width: 1em; height: 1em; fill: #a5681966; filter: drop-shadow(0 0 .55cqw #f5b62a9a); }
+.rel-celebrity-invite-preview { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .5cqw; width: 100%; }
+.rel-celebrity-invite-preview span {
+  padding: .45cqh .53cqw;
+  border: 1px solid #a68b5478;
+  border-radius: .45cqw;
+  background: #050505;
+  color: #a9a29a;
+  font: 800 clamp(8px, min(1.25cqw, 2.8cqh), 18px)/1.2 var(--font-sans), sans-serif;
+  text-align: left;
+}
+.rel-celebrity-invite-preview button {
+  display: inline-flex;
+  align-items: center;
+  gap: .3em;
+  padding: .55cqh .6cqw;
+  border: 1px solid #e6b959a8;
+  border-radius: .45cqw;
+  background: #5b3e12;
+  color: #ffe2a1;
+  font-size: clamp(7px, min(1.2cqw, 2.5cqh), 17px);
+  font-weight: 850;
+}
+.rel-celebrity-invite-preview button svg, .rel-celebrity-roster p svg { width: 1em; height: 1em; flex: none; }
+.rel-celebrity-roster { grid-template-rows: auto minmax(0, 1fr) auto; align-content: stretch; }
+.rel-celebrity-roster h2 bdi { color: #ffda78; }
+.rel-celebrity-roster-grid { width: 100%; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(4, minmax(0, 1fr)); gap: .42cqw; }
+.rel-celebrity-roster-grid > span { display: flex; align-items: center; gap: .4cqw; border: 1px solid #c0a26641; border-radius: .43cqw; background: #0a0a09b9; padding: 0 .4cqw; color: #c4a668; }
+.rel-celebrity-roster-grid svg { width: min(1.64cqw, 3.25cqh); height: min(1.64cqw, 3.25cqh); }
+.rel-celebrity-roster-grid i { width: 44%; height: max(2px, .34cqh); border-radius: 999px; background: #ac935440; }
+.rel-celebrity-roster p { display: flex; align-items: center; gap: .35em; }
+.rel-celebrity-setup-action { justify-self: center; height: max(25px, 7.2cqh); font-size: clamp(9px, min(1.95cqw, 3.7cqh), 26px); }
+@container (height < 395px) {
+  .rel-celebrity-setup-heading { width: 98%; }
+  .rel-celebrity-setup-return { left: 4%; }
+  .rel-celebrity-setup-card { gap: .45cqh; }
+}

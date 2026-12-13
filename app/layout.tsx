@@ -5,6 +5,7 @@ import "./arcade.css";
 import "./release.css";
 import "./release-lobby.css";
 import "./release-pages.css";
+import "./release-challenges.css";
 import "./release-player-pages.css";
 import "./release-roulette.css";
 import "./release-funds.css";

@@ -4,10 +4,11 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CS
 import dynamic from "next/dynamic";
 import NextImage from "next/image";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Bell, ChartNoAxesColumnIncreasing, ChevronsLeft, ClipboardList, Crown, Gamepad2, Gift, History, House, LockKeyhole, Mail, Menu, MessageSquareMore, Mic, Palette, Plus, Settings, Shield, Star, Trophy, UserRound, Users, Wallet, Wrench } from "lucide-react";
+import { ArrowRight, Bell, ChartNoAxesColumnIncreasing, ChevronsLeft, ClipboardList, Crown, Gamepad2, Gift, House, Mail, Menu, MessageSquareMore, Palette, Plus, Settings, Shield, Star, Trophy, UserRound, Users, Wallet, Wrench } from "lucide-react";
 import { dollars, money, releaseRequest, releaseTiers, RequestError, requestMessage, type Account, type WalletData } from "@/lib/release-api";
 import { arenaSound, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
 import { ReleaseSnakeDesigner } from "./release-extras";
+import { ReleaseChallengeSetup } from "./release-challenge-setup";
 import { readArenaPreferences } from "@/lib/arena-preferences";
 
 const Arena = dynamic(() => import("./release-arena").then(module => module.ReleaseArena), { loading: () => <Status>جارٍ تجهيز الساحة…</Status> });
@@ -18,6 +19,7 @@ const ReleaseWinners = dynamic(() => import("./release-player-pages").then(modul
 const ReleaseReferrals = dynamic(() => import("./release-social-settings").then(module => module.ReleaseReferrals));
 const ReleaseSettings = dynamic(() => import("./release-social-settings").then(module => module.ReleaseSettings));
 const ReleaseRoulette = dynamic(() => import("./release-roulette").then(module => module.ReleaseRoulette));
+const ReleaseChallenges = dynamic(() => import("./release-challenges").then(module => module.ReleaseChallenges));
 const extras = new Set(["/leaderboard", "/referrals", "/roulette", "/snake", "/vs-plus"]);
 const validDestinations = new Set(["/", "/profile", "/settings", "/wallet", "/game", "/admin", ...extras]);
 const demoNotice = "رصيد تجريبي — بلا قيمة نقدية";
@@ -156,36 +158,31 @@ function LobbyNavigation({ view, onOpen, onGames }: { view: "lobby" | GoldPage; 
   </nav>;
 }
 
+function LobbyDock({ onOpen }: { onOpen: OpenPage }) {
+  return <nav className="release-lobby-dock" dir="ltr" aria-label="اختصارات اللعبة">
+      <button type="button" aria-label="الإحالات" onClick={() => onOpen("/referrals")}><MessageSquareMore /></button>
+      <button type="button" onClick={() => onOpen("/profile")}><ClipboardList /><span>إحصاءاتي</span></button>
+      <button type="button" onClick={() => onOpen("/wallet")}><Wallet /><span>المحفظة</span></button>
+      <button type="button" onClick={() => onOpen("/snake")}><Wrench /><span>ورشة العمل</span></button>
+      <button type="button" onClick={() => onOpen("/leaderboard")}><Trophy /><span>المتصدرون</span></button>
+    </nav>;
+}
+
 function GoldPageShell({ view, account, onOpen, children }: { view: GoldPage; account: Account; onOpen: OpenPage; children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   return <section className="release-lobby release-page" data-page={view}>
     <LobbyHeader account={account} onOpen={onOpen} onSettings={view === "settings"} menu={view === "profile" ? { expanded: menuOpen, toggle: () => setMenuOpen(open => !open) } : undefined} />
     {(view !== "profile" || menuOpen) && <LobbyNavigation view={view} onOpen={path => { setMenuOpen(false); onOpen(path); }} />}
     {children}
+    {view === "vs-plus" && <LobbyDock onOpen={onOpen} />}
   </section>;
 }
 
-function CelebrityChallenges() {
-  return <section className="rel-challenges-preview" aria-labelledby="rel-challenges-title">
-    <header className="rel-page-panel rel-challenges-heading">
-      <Crown aria-hidden="true" />
-      <span className="rel-challenges-soon">قريباً</span>
-      <h1 id="rel-challenges-title">تحديات المشاهير</h1>
-      <p><LockKeyhole aria-hidden="true" />جولات بث مباشر بدعوة خاصة · حتى ٣٠ لاعباً</p>
-    </header>
-    <div className="rel-challenges-features">
-      <article className="rel-page-panel rel-challenges-feature">
-        <Mic aria-hidden="true" />
-        <h2>إنشاء تحدٍّ</h2>
-        <p>ينظّم صانع المحتوى جولة ويدعو لاعبين من جمهوره.</p>
-      </article>
-      <article className="rel-page-panel rel-challenges-feature">
-        <History aria-hidden="true" />
-        <h2>سجل التحديات</h2>
-        <p>تظهر تفاصيل الجولات والنتائج بعد إطلاق التحديات.</p>
-      </article>
-    </div>
-  </section>;
+function CelebrityChallenges({ account, onOpen }: { account: Account; onOpen: OpenPage }) {
+  const [setupOpen, setSetupOpen] = useState(false);
+  return setupOpen
+    ? <ReleaseChallengeSetup onShowRanking={() => setSetupOpen(false)} />
+    : <ReleaseChallenges account={account} onOpen={onOpen} onShowSetup={() => setSetupOpen(true)} />;
 }
 
 function Lobby({ account, onOpen }: { account: Account | null; onOpen: (href: string) => void }) {
@@ -249,13 +246,7 @@ function Lobby({ account, onOpen }: { account: Account | null; onOpen: (href: st
       <button type="button" className="release-gold-button release-play" onClick={play}>دخول الجولة <ChevronsLeft aria-hidden="true" /></button>
       <p className="release-lobby-note" role="status">{notice || demoNotice}</p>
     </div>
-    <nav className="release-lobby-dock" dir="ltr" aria-label="اختصارات اللعبة">
-      <button type="button" aria-label="الإحالات" onClick={() => onOpen("/referrals")}><MessageSquareMore /></button>
-      <button type="button" onClick={() => onOpen("/profile")}><ClipboardList /><span>إحصاءاتي</span></button>
-      <button type="button" onClick={() => onOpen("/wallet")}><Wallet /><span>المحفظة</span></button>
-      <button type="button" onClick={() => onOpen("/snake")}><Wrench /><span>ورشة العمل</span></button>
-      <button type="button" onClick={() => onOpen("/leaderboard")}><Trophy /><span>المتصدرون</span></button>
-    </nav>
+    <LobbyDock onOpen={onOpen} />
   </section>;
 }
 
@@ -365,7 +356,7 @@ export function ReleaseApp({ view }: { view: View }) {
     {view === "referrals" && <><div className="rel-page-panel rel-referrals-brand" aria-hidden="true">SNICKZ</div><ReleaseReferrals account={account} /></>}
     {view === "roulette" && <ReleaseRoulette account={account} onWalletUpdate={updateWallet} />}
     {view === "leaderboard" && <ReleaseWinners account={account} />}
-    {view === "vs-plus" && <CelebrityChallenges />}
+    {view === "vs-plus" && <CelebrityChallenges account={account} onOpen={open} />}
   </GoldPageShell>;
   else if (view === "wallet") page = <ReleaseWallet account={account} onHome={goHome} />;
   else if (view === "admin") page = account.role === "admin" ? <ReleaseAdmin account={account} onHome={goHome} /> : <Panel title="لوحة الإدارة" icon={<Shield />} onHome={goHome}><Status>هذه الصفحة متاحة للإدارة فقط.</Status></Panel>;
