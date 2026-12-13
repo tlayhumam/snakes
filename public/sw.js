@@ -1,5 +1,5 @@
-const CACHE_NAME = "snakes-shell-v20";
-const SHELL = ["/", "/manifest.webmanifest", "/favicon.svg", "/icons/icon-192.png", "/icons/icon-512.png", "/sukkara-studio.webp", "/snickz-loading.webp", "/snickz-lobby-gold.webp", "/snickz-lobby-emblems.webp", "/snickz-stadium.webp", "/snickz-arena-head.webp", "/snickz-power-icons.webp", "/snickz-profile-emblem.webp", "/snickz-cobra-scene.webp", "/snickz-profile-scene.webp", "/snickz-winners-scene.webp", "/snickz-roulette-scene.webp", "/snickz-challenges-scene.webp", "/snickz-challenges-archive.webp"];
+const CACHE_NAME = "snakes-shell-v21";
+const SHELL = ["/", "/manifest.webmanifest", "/favicon.svg", "/icons/icon-192.png", "/icons/icon-512.png", "/sukkara-studio.webp", "/snickz-loading.webp", "/snickz-lobby-gold.webp", "/snickz-lobby-emblems.webp", "/snickz-stadium.webp", "/snickz-arena-head.webp", "/snickz-power-icons.webp", "/snickz-profile-emblem.webp", "/snickz-cobra-scene.webp", "/snickz-profile-scene.webp", "/snickz-winners-scene.webp", "/snickz-roulette-scene.webp", "/snickz-challenges-scene.webp", "/snickz-challenges-archive.webp", "/snickz-reward-atlas.webp", "/snickz-settings-scene.webp", "/snickz-designer-scene.webp", "/snickz-podium-snakes.webp"];
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));

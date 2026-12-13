@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, ChartNoAxesColumn, Clock3, Coins, House, Maximize, Minimize, Shield, Skull, Trophy, UserRound, Users, Zap } from "lucide-react";
+import { Camera, ChartNoAxesColumn, ChevronsLeft, Coins, House, Maximize, Minimize, Shield, Skull, Trophy, UserRound } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 
 import {
@@ -207,7 +207,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
   const [cashoutRemaining, setCashoutRemaining] = useState<number | null>(null);
   const [openingGrace, setOpeningGrace] = useState(0);
   const [expanded, setExpanded] = useState(false);
-  const [notice, setNotice] = useState<{ text: string; elimination: boolean; at: number } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; elimination: boolean; at: number; subject?: string } | null>(null);
   const [feedback, setFeedback] = useState("");
   const [dead, setDead] = useState(false);
   const [prices, setPrices] = useState<PowerPrices | null>(null);
@@ -239,9 +239,9 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
     return true;
   }, []);
 
-  const announce = useCallback((message: string, elimination = false) => {
+  const announce = useCallback((message: string, elimination = false, subject?: string) => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
-    setNotice({ text: message, elimination, at: performance.now() });
+    setNotice({ text: message, elimination, at: performance.now(), subject });
     noticeTimer.current = setTimeout(() => setNotice(null), notificationTime);
   }, []);
 
@@ -343,11 +343,11 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
             arenaSound("crash");
             vibrateOnCrash();
           } else if (payload.killer_id === scene.playerId) {
-            announce("تم القضاء على " + payload.victim_name, true);
+            announce("تم القضاء على", true, payload.victim_name);
             arenaSound("kill");
           } else if (payload.killer_name && performance.now() - lastRemoteElimination >= 1_000 && readAudioPreferences().notifications) {
             lastRemoteElimination = performance.now();
-            announce(payload.killer_name + " أقصى " + payload.victim_name, true);
+            announce(payload.killer_name + " أقصى", true, payload.victim_name);
           }
           break;
         case "power.activated": {
@@ -830,15 +830,18 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
           <div className="rel-arena-knob" style={{ transform: `translate(calc(-50% + ${knob[0]}px), calc(-50% + ${knob[1]}px))` }} />
         </div>
       </div>
-      {notice && <div key={notice.at} className="rel-arena-banner" data-elimination={notice.elimination} role="status">{notice.elimination && <Skull aria-hidden="true" />}<span>{notice.text}</span></div>}
+      {notice && <div key={notice.at} className="rel-arena-banner" data-elimination={notice.elimination} role="status">
+        {notice.elimination && <Skull aria-hidden="true" />}
+        <div className="rel-arena-banner-copy"><span dir="auto">{notice.text}</span>{notice.subject && <bdi>{notice.subject}</bdi>}</div>
+      </div>}
     </>}
     {joining && <section className="rel-arena-queue" aria-labelledby="arena-queue-title">
       <header className="rel-arena-queue-header">
         <h1 id="arena-queue-title">جولة جديدة</h1>
         <dl className="rel-arena-queue-metrics" dir="ltr">
-          <div><dt>لاعب في الانتظار</dt><dd><Users aria-hidden="true" /><bdi>{queueCapacity ? queuePlayers + " / " + queueCapacity : "—"}</bdi></dd></div>
-          <div className="rel-arena-queue-clock"><dt>{queue ? "بدء الجولة خلال" : "جارٍ الاتصال…"}</dt><dd><Clock3 aria-hidden="true" /><bdi>{queue ? queueTime(queue.starts_in) : "—:—:—"}</bdi></dd></div>
-          <div><dt>قيمة الدخول التجريبية</dt><dd><Coins aria-hidden="true" /><bdi>{dollars(tier)}</bdi></dd></div>
+          <div><dt>لاعب في الانتظار</dt><dd><bdi>{queueCapacity ? queuePlayers + "/" + queueCapacity : "—"}</bdi></dd></div>
+          <div className="rel-arena-queue-clock"><dt>{queue ? "بدء الجولة خلال" : "جارٍ الاتصال…"}</dt><dd><bdi>{queue ? queueTime(queue.starts_in) : "—:—:—"}</bdi></dd></div>
+          <div><dt>قيمة الدخول التجريبية</dt><dd><bdi>{dollars(tier)}</bdi></dd></div>
         </dl>
       </header>
       <div className="rel-arena-stadium" aria-hidden="true" />
@@ -879,7 +882,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
           <div className="rel-arena-podium-portrait" aria-hidden="true" />
           <div className="rel-arena-podium-plaque">
             <span className="rel-arena-medal" aria-label={`المركز ${player.rank}`}>{player.rank}</span>
-            <strong><bdi>{player.name}</bdi>{player.is_bot && <small>آلي</small>}</strong>
+            <strong><bdi>{player.name}</bdi>{player.is_bot && !player.name.startsWith("آلي ") && <small>آلي</small>}</strong>
             <bdi>{scoreText(player.round_score_micros)}</bdi>
             <span className="rel-arena-podium-reward"><bdi>{demoDollars(player.earnings_micros)}</bdi> تجريبي</span>
           </div>
@@ -888,13 +891,12 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
       {result.player && <dl className="rel-arena-stats">
         <div><dt><Coins aria-hidden="true" /> أرباحك التجريبية</dt><dd><bdi>{demoDollars(result.player.earnings_micros)}</bdi></dd>
           {!!result.player.refunded_bounty_micros && <small>استرداد <bdi>{demoDollars(result.player.refunded_bounty_micros)}</bdi></small>}</div>
-        <div><dt><Trophy aria-hidden="true" /> ترتيبك</dt><dd>#{result.player.rank}</dd></div>
-        <div><dt><Zap aria-hidden="true" /> نقاط الجولة</dt><dd><bdi>{scoreText(result.player.round_score_micros)}</bdi></dd></div>
+        <div><dt><Trophy aria-hidden="true" /> ترتيبك</dt><dd>#{result.player.rank}</dd><small>نقاط الجولة <bdi>{scoreText(result.player.round_score_micros)}</bdi></small></div>
         <div><dt><ChartNoAxesColumn aria-hidden="true" /> حجم الثعبان</dt><dd>{result.player.segments} جزءاً</dd></div>
         <div><dt><Skull aria-hidden="true" /> الإقصاءات</dt><dd>{result.player.kills}</dd></div>
       </dl>}
       <div className="rel-arena-actions">
-        <button type="button" onClick={onHome}>العودة إلى الرئيسية</button>
+        <button type="button" onClick={onHome}>العودة إلى الرئيسية <ChevronsLeft aria-hidden="true" /></button>
       </div>
     </section>}
   </section>;

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { Bell, ChartNoAxesColumnIncreasing, Check, ChevronRight, CircleCheck, Coins, Copy, Crown, Eye, Gamepad2, Gift, LogOut, Music2, RotateCw, Settings, Share2, SlidersHorizontal, UserRound, Users, Vibrate, Volume2 } from "lucide-react";
+import { Bell, ChartNoAxesColumnIncreasing, Check, ChevronRight, CircleCheck, Coins, Copy, Eye, Gamepad2, Gift, LogOut, Music2, RotateCw, Settings, Share2, SlidersHorizontal, UserRound, Users, Vibrate, Volume2 } from "lucide-react";
 import { readArenaPreferences, saveArenaPreferences, type ArenaPreferences } from "@/lib/arena-preferences";
 import { isCrashVibrationEnabled, saveCrashVibration } from "@/lib/crash-vibration";
 import { money, releaseRequest, requestMessage, type Account } from "@/lib/release-api";
@@ -47,7 +47,7 @@ export function ReleaseReferrals({ account }: { account: Account }) {
 
   return <section className="rel-referrals" aria-label="برنامج الإحالات">
     <header className="rel-page-panel rel-referrals-title" dir="ltr">
-      <Users aria-hidden="true" /><div><h1>برنامج الإحالات</h1><p>ادعُ أصدقاءك واربح المكافآت</p></div><Gift aria-hidden="true" />
+      <span className="release-reward-art" data-art="friends" aria-hidden="true" /><div><h1>برنامج الإحالات</h1><p>ادعُ أصدقاءك واربح المكافآت</p></div><span className="release-reward-art" data-art="gift" aria-hidden="true" />
     </header>
     <div className="rel-page-panel rel-referrals-main">
       <div className="rel-referrals-share">
@@ -60,11 +60,11 @@ export function ReleaseReferrals({ account }: { account: Account }) {
       <div className="rel-referrals-rewards">
         <h2>مكافآت الإحالة</h2>
         <div className="rel-referrals-reward-grid" dir="ltr">
-          <div dir="rtl"><Coins aria-hidden="true" /><strong>٣ تذاكر + ٣ لفات</strong><small>عند تسجيل صديق</small></div>
+          <div dir="rtl"><span className="release-reward-art" data-art="coins" aria-hidden="true" /><strong>٣ تذاكر + ٣ لفات</strong><small>عند تسجيل صديق</small></div>
           <ChevronRight className="rel-referrals-chevron" aria-hidden="true" />
-          <div dir="rtl"><span className="rel-referrals-chest" aria-hidden="true" /><strong>٥ تذاكر + ٥ لفات</strong><small>عند تفعيل الإحالة</small></div>
+          <div dir="rtl"><span className="release-reward-art" data-art="chest" aria-hidden="true" /><strong>٥ تذاكر + ٥ لفات</strong><small>عند تفعيل الإحالة</small></div>
           <ChevronRight className="rel-referrals-chevron" aria-hidden="true" />
-          <div dir="rtl"><Crown aria-hidden="true" /><strong>٢٠٪ عمولة</strong><small>من حصة سنيكس المؤهّلة</small></div>
+          <div dir="rtl"><span className="release-reward-art" data-art="crown" aria-hidden="true" /><strong>٢٠٪ عمولة</strong><small>من حصة سنيكس المؤهّلة</small></div>
         </div>
       </div>
       <p className="rel-referrals-notice" role="status">{notice}</p>

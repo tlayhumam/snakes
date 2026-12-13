@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { Coins, Crown, Gem, Gift, RotateCw, Ticket } from "lucide-react";
+import { Gem, RotateCw } from "lucide-react";
 import { dollars, releaseRequest, requestMessage, type Account, type WalletData } from "@/lib/release-api";
 import { arenaSound } from "@/lib/release-audio";
 
@@ -13,11 +13,15 @@ const spinDuration = 10_000;
 const revolutions = 7;
 
 function describePrize({ reward_type: type, reward_value: value }: Prize) {
-  if (type === "cash") return { Icon: value > 1 ? Gem : Coins, label: "رصيد تجريبي", detail: dollars(value) };
+  if (type === "cash") return { art: value > 1 ? "gem" : "coins", label: "رصيد تجريبي", detail: dollars(value) };
   if (type.startsWith("ticket_")) {
-    return { Icon: Ticket, label: value === 1 ? "تذكرة جولة" : `${value} تذاكر جولات`, detail: dollars(Number(type.slice(7))) };
+    return { art: "ticket", label: value === 1 ? "تذكرة جولة" : `${value} تذاكر جولات`, detail: dollars(Number(type.slice(7))) };
   }
-  return { Icon: Gift, label: type === "voucher" ? "قسيمة مكافأة" : "مكافأة", detail: value > 1 ? String(value) : "" };
+  return { art: "chest", label: type === "voucher" ? "قسيمة مكافأة" : "مكافأة", detail: value > 1 ? String(value) : "" };
+}
+
+function displaySlots(rewards: Prize[]) {
+  return rewards.length <= 6 ? [...rewards, ...rewards] : rewards;
 }
 
 function makeSegments(count: number) {
@@ -96,14 +100,14 @@ export function ReleaseRoulette({ account, onWalletUpdate }: { account: Account;
       const result = await releaseRequest<Spin>("/api/roulette/spin", { method: "POST", signal: controller.signal });
       if (controller.signal.aborted) return;
       setSpins(result.spins_remaining);
-      let slots = catalog.rewards;
-      let index = slots.findIndex(prize => prize.reward_type === result.reward_type && prize.reward_value === result.reward_value);
-      if (index < 0) {
+      let rewards = catalog.rewards;
+      if (!rewards.some(prize => prize.reward_type === result.reward_type && prize.reward_value === result.reward_value)) {
         // A catalog refreshed during deployment can return a newly added prize.
-        index = slots.length;
-        slots = [...slots, { reward_type: result.reward_type, reward_value: result.reward_value }];
-        setCatalog({ rewards: slots, spins_remaining: result.spins_remaining });
+        rewards = [...rewards, { reward_type: result.reward_type, reward_value: result.reward_value }];
+        setCatalog({ rewards, spins_remaining: result.spins_remaining });
       }
+      const slots = displaySlots(rewards);
+      const index = slots.findIndex(prize => prize.reward_type === result.reward_type && prize.reward_value === result.reward_value);
       const angle = (360 - index * 360 / slots.length) % 360;
       const distance = (angle - rotation.current + 360) % 360;
       setPhase("spinning");
@@ -134,6 +138,7 @@ export function ReleaseRoulette({ account, onWalletUpdate }: { account: Account;
 
   const busy = phase !== "idle";
   const rewards = catalog?.rewards ?? [];
+  const slots = displaySlots(rewards);
   const won = outcome ? describePrize(outcome.prize) : null;
   const featured = rewards.slice(-4);
   const buttonText = catalogError ? "إعادة المحاولة" : phase === "spinning" ? "تدور العجلة…" :
@@ -143,13 +148,13 @@ export function ReleaseRoulette({ account, onWalletUpdate }: { account: Account;
     <div className="rel-roulette-wheel" aria-hidden="true" data-spinning={phase === "spinning"}>
       <div className="rel-roulette-metal" />
       <div className="rel-roulette-rim" />
-      <div className="rel-roulette-disc" ref={wheel} style={makeSegments(rewards.length || 6)}>
-        {rewards.map((prize, index) => {
-          const { Icon, label, detail } = describePrize(prize);
-          return <div key={`${prize.reward_type}:${prize.reward_value}`} className="rel-roulette-sector"
-            style={{ "--sector-turn": `${index * 360 / rewards.length}deg` } as CSSProperties}
+      <div className="rel-roulette-disc" ref={wheel} style={makeSegments(slots.length || 12)}>
+        {slots.map((prize, index) => {
+          const { art, detail } = describePrize(prize);
+          return <div key={`${prize.reward_type}:${prize.reward_value}:${index}`} className="rel-roulette-sector"
+            style={{ "--sector-turn": `${index * 360 / slots.length}deg` } as CSSProperties}
             data-selected={outcome?.index === index}>
-            <span className="rel-roulette-wedge-reward" data-type={prize.reward_type}><Icon /><bdi>{detail || label}</bdi></span>
+            <span className="rel-roulette-wedge-reward"><span className="release-reward-art" data-art={art} />{detail && <bdi>{detail}</bdi>}</span>
           </div>;
         })}
       </div>
@@ -159,12 +164,12 @@ export function ReleaseRoulette({ account, onWalletUpdate }: { account: Account;
 
     <div className="rel-roulette-controls">
       <header className="rel-roulette-heading">
-        <Crown aria-hidden="true" />
+        <span className="release-reward-art" data-art="crown" aria-hidden="true" />
         <h1 id="roulette-title">الروليت</h1>
         <p>لفّ واربح</p>
       </header>
       <div className="rel-roulette-info">
-        <p><Gift aria-hidden="true" /> جوائز عجلة المكافآت</p>
+        <p><span className="release-reward-art" data-art="gift" aria-hidden="true" />جوائز عجلة المكافآت</p>
         <div className="rel-roulette-count"><span>اللفات المجانية المتاحة</span><strong>{spins}</strong></div>
         <div className="rel-roulette-status" role="status" aria-live="polite">
           {catalogError || spinError || (won ? <><span>جائزتك</span> <b>{won.label} {won.detail && <bdi>{won.detail}</bdi>}</b></> :
@@ -183,11 +188,11 @@ export function ReleaseRoulette({ account, onWalletUpdate }: { account: Account;
     </div>
 
     {featured.length > 0 && <aside className="rel-roulette-prizes" aria-label="أبرز الجوائز">
-      <h2><Crown aria-hidden="true" /> أبرز الجوائز</h2>
+      <h2><span className="release-reward-art" data-art="crown" aria-hidden="true" />أبرز الجوائز</h2>
       <ul>
         {featured.map(prize => {
-          const { Icon, label, detail } = describePrize(prize);
-          return <li key={`${prize.reward_type}:${prize.reward_value}`}><Icon aria-hidden="true" /><span>{label}</span>{detail && <bdi>{detail}</bdi>}</li>;
+          const { art, label, detail } = describePrize(prize);
+          return <li key={`${prize.reward_type}:${prize.reward_value}`}><span className="release-reward-art" data-art={art} aria-hidden="true" /><span>{label}</span>{detail && <bdi>{detail}</bdi>}</li>;
         })}
       </ul>
     </aside>}

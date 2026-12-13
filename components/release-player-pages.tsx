@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  ArrowUpRight, BarChart3, Check, ChevronLeft, Clock3, Coins, Copy, Crown, Gem, Gift, History,
+  BarChart3, Check, ChevronLeft, Clock3, Coins, Copy, Crown, Gem, Gift, History,
   Mail, Palette, Phone, Shield, Skull, Star, Swords, Target, Ticket, Trophy, UserRound, type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
@@ -97,8 +97,8 @@ function durationLabel(seconds: number) {
   return hours ? `${hours} س ${minutes} د` : `${minutes} د`;
 }
 
-function Stat({ icon: Icon, label, value }: { icon: LucideIcon; label: string; value: ReactNode }) {
-  return <div className="rel-player-stat">
+function Stat({ icon: Icon, label, value, framed = false }: { icon: LucideIcon; label: string; value: ReactNode; framed?: boolean }) {
+  return <div className={framed ? "rel-player-stat rel-player-metal" : "rel-player-stat"}>
     <Icon aria-hidden="true" /><strong><bdi>{value}</bdi></strong><span>{label}</span>
   </div>;
 }
@@ -125,18 +125,18 @@ function ProfileSummary({ stats, onViewAchievements }: { stats: ProfileStats; on
     ? `${stats.completed_rounds ? Math.round(stats.survived_rounds / stats.completed_rounds * 100) : 0}%` : "—";
 
   return <div className="rel-profile-summary">
-    <div className="rel-profile-card-grid">
-      <Stat icon={Swords} label="الجولات التي لعبتها" value={numbers.format(stats.rounds_played)} />
-      <Stat icon={Target} label="نسبة النجاة" value={survivalRate} />
-      <Stat icon={Clock3} label="إجمالي مدة الجولات" value={stats.round_time_seconds === undefined ? "—" : durationLabel(stats.round_time_seconds)} />
-      <Stat icon={Gem} label="إجمالي المكاسب التجريبية" value={money(stats.earnings_micros)} />
+    <div className="rel-profile-card-grid rel-player-metal">
+      <Stat framed icon={Swords} label="الجولات التي لعبتها" value={numbers.format(stats.rounds_played)} />
+      <Stat framed icon={Target} label="نسبة النجاة" value={survivalRate} />
+      <Stat framed icon={Clock3} label="إجمالي مدة الجولات" value={stats.round_time_seconds === undefined ? "—" : durationLabel(stats.round_time_seconds)} />
+      <Stat framed icon={Gem} label="إجمالي المكاسب التجريبية" value={money(stats.earnings_micros)} />
     </div>
     <aside className="rel-profile-badges rel-player-metal" dir="rtl" aria-label="أوسمتي">
       <h2>أوسمتي</h2>
       <ul>
         {achievements(stats).map(({ title, icon: Icon, unlocked }) => <li key={title} data-unlocked={unlocked} aria-label={`${title}، ${unlocked ? "مكتمل" : "قيد التقدّم"}`}><Icon aria-hidden="true" /></li>)}
       </ul>
-      <button className="rel-player-action" type="button" onClick={onViewAchievements}>عرض الأوسمة <ChevronLeft aria-hidden="true" /></button>
+      <button className="rel-player-action rel-player-metal" type="button" onClick={onViewAchievements}>عرض الأوسمة <ChevronLeft aria-hidden="true" /></button>
     </aside>
   </div>;
 }
@@ -144,10 +144,10 @@ function ProfileSummary({ stats, onViewAchievements }: { stats: ProfileStats; on
 function ProfileRewards({ wallet, onOpen }: { wallet: Profile["wallet"]; onOpen: PlayerPageProps["onOpen"] }) {
   return <div className="rel-profile-rewards" dir="rtl">
     <div className="rel-profile-card-grid">
-      <Stat icon={Star} label="لفات الروليت" value={numbers.format(wallet.spins)} />
-      <Stat icon={Ticket} label="تذاكر الجولات" value={wallet.tickets ? numbers.format(Object.values(wallet.tickets).reduce((sum, tickets) => sum + tickets, 0)) : "—"} />
-      <Stat icon={Coins} label="رصيد عملات SNK" value={numbers.format(wallet.snk_coin_micros / 1_000_000)} />
-      <Stat icon={Gift} label="قسائم المكافآت" value={wallet.store_vouchers === undefined ? "—" : numbers.format(wallet.store_vouchers)} />
+      <Stat framed icon={Star} label="لفات الروليت" value={numbers.format(wallet.spins)} />
+      <Stat framed icon={Ticket} label="تذاكر الجولات" value={wallet.tickets ? numbers.format(Object.values(wallet.tickets).reduce((sum, tickets) => sum + tickets, 0)) : "—"} />
+      <Stat framed icon={Coins} label="رصيد عملات SNK" value={numbers.format(wallet.snk_coin_micros / 1_000_000)} />
+      <Stat framed icon={Gift} label="قسائم المكافآت" value={wallet.store_vouchers === undefined ? "—" : numbers.format(wallet.store_vouchers)} />
     </div>
     <button className="rel-player-action" type="button" onClick={() => onOpen("/roulette")}><Star aria-hidden="true" /> افتح الروليت <ChevronLeft aria-hidden="true" /></button>
   </div>;
@@ -188,7 +188,7 @@ export function ReleasePlayerProfile({ account, onOpen }: PlayerPageProps) {
   }
 
   return <section className="rel-player-page rel-profile-page" aria-labelledby="rel-profile-title">
-    <div className="rel-profile-avatar" aria-hidden="true"><Crown /><span /></div>
+    <div className="rel-profile-avatar" aria-hidden="true"><i /><span /></div>
     <button className="rel-profile-palette rel-player-action" type="button" aria-label="تصميم الثعبان" onClick={() => onOpen("/snake")}><Palette aria-hidden="true" /></button>
     <div className="rel-profile-identity" dir="ltr">
       <h1 id="rel-profile-title"><bdi>{identity.display_name}</bdi></h1>
@@ -203,7 +203,7 @@ export function ReleasePlayerProfile({ account, onOpen }: PlayerPageProps) {
       <Stat icon={BarChart3} label="إجمالي النقاط" value={numbers.format(identity.wallet.permanent_score_micros / 1_000_000)} />
       <Stat icon={Skull} label="الإقصاءات" value={stats ? numbers.format(stats.kills) : "—"} />
     </div>
-    <div className="rel-profile-ribbon" dir="rtl"><span>الملف الشخصي</span><Shield aria-hidden="true" /></div>
+    <div className="rel-profile-ribbon"><span className="rel-profile-heraldry" aria-hidden="true"><Crown /></span><span>الملف الشخصي</span></div>
     <button className="rel-profile-more rel-player-action rel-player-metal" type="button" dir="rtl" aria-expanded={detailsOpen} aria-controls="rel-profile-actions" onClick={() => setDetailsOpen(open => !open)}>
       <ChevronLeft aria-hidden="true" />معلومات أكثر
     </button>
@@ -226,10 +226,13 @@ export function ReleasePlayerProfile({ account, onOpen }: PlayerPageProps) {
   </section>;
 }
 
-function StandingAvatar({ row }: { row: RankingRow }) {
+function standingAccent(row: RankingRow) {
   const accent = row.snake?.primary;
-  const style = accent && /^#[\da-f]{6}$/i.test(accent) ? { "--rel-standing-accent": accent } as CSSProperties : undefined;
-  return <span className="rel-standing-avatar" style={style} aria-hidden="true">{Array.from(row.display_name.trim())[0]}</span>;
+  return accent && /^#[\da-f]{6}$/i.test(accent) ? { "--rel-standing-accent": accent } as CSSProperties : undefined;
+}
+
+function StandingAvatar({ row }: { row: RankingRow }) {
+  return <span className="rel-standing-avatar" style={standingAccent(row)} aria-hidden="true">{Array.from(row.display_name.trim())[0]}</span>;
 }
 
 export function ReleaseWinners({ account }: { account: Account }) {
@@ -242,22 +245,24 @@ export function ReleaseWinners({ account }: { account: Account }) {
     <header className="rel-winners-heading" dir="rtl">
       <h1 id="rel-winners-title">المتصدرون</h1><p>ترتيب لاعبي سنيكز</p>
     </header>
-    {!!rows?.length && <div className="rel-winners-podium" aria-label="المراكز الثلاثة الأولى">
-      {[1, 0, 2].map(index => {
+    {!!rows?.length && <ol className="rel-winners-podium" aria-label="المراكز الثلاثة الأولى">
+      {[0, 1, 2].map(index => {
         const row = rows[index];
-        return row ? <div className="rel-winners-podium-place" key={row.snk_id} data-rank={index + 1}>
-          {index === 0 ? <Crown aria-hidden="true" /> : <Trophy aria-hidden="true" />}
-          <div className="rel-player-metal"><strong><bdi>{row.display_name}</bdi></strong><bdi>{money(row.earnings_micros)}</bdi></div>
-        </div> : <div key={index} aria-hidden="true" />;
+        return <li className="rel-winners-podium-place" key={index} data-rank={index + 1} data-occupied={Boolean(row)} style={row ? standingAccent(row) : undefined}>
+          <div className="rel-winners-standard" aria-hidden="true"><span>{index === 0 ? <Crown /> : <Trophy />}</span></div>
+          <div className="rel-winners-podium-name rel-player-metal">
+            {row ? <><strong><bdi>{row.display_name}</bdi></strong><bdi>{money(row.earnings_micros)}</bdi></> : <span>بانتظار لاعب</span>}
+          </div>
+        </li>;
       })}
-    </div>}
+    </ol>}
     <div className="rel-winners-table rel-player-metal" id="rel-winners-results" dir="rtl">
       {!rows ? <PageStatus error={error} retry={retry}>جارٍ تحميل الترتيب…</PageStatus> : !displayRows?.length ? <div className="rel-player-page-status"><Trophy aria-hidden="true" /> تظهر النتائج بعد انتهاء أول جولة.</div> : <table>
         <thead><tr><th scope="col" aria-label="الترتيب">#</th><th scope="col">اللاعب</th><th scope="col">الإقصاءات</th><th scope="col">المكاسب التجريبية</th></tr></thead>
         <tbody>{displayRows.map((row, index) => {
           const rank = row.rank ?? index + 1;
           return <tr key={row.snk_id} data-own={row.snk_id === account.snk_id}>
-            <td><span className="rel-winners-rank" data-rank={rank}>{rank <= 3 && <Crown aria-hidden="true" />}{rank}</span></td>
+            <td><span className="rel-winners-rank" data-rank={rank}>{rank <= 3 && <Crown aria-hidden="true" />}<bdi>{rank}</bdi></span></td>
             <th scope="row"><span className="rel-winners-name"><StandingAvatar row={row} /><bdi>{row.display_name}</bdi></span></th>
             <td><bdi>{numbers.format(row.kills)}</bdi></td>
             <td className="rel-winners-earnings"><bdi>{money(row.earnings_micros)}</bdi></td>
@@ -267,7 +272,7 @@ export function ReleaseWinners({ account }: { account: Account }) {
     </div>
     <div className="rel-winners-footer" dir="rtl">
       {!!rows && rows.length > 5 && <button className="rel-player-action rel-player-metal" type="button" aria-expanded={showAll} aria-controls="rel-winners-results" onClick={() => setShowAll(value => !value)}>
-        <ArrowUpRight aria-hidden="true" /> {showAll ? "أول خمسة متصدرين" : "قائمة المتصدرين الكاملة"} <BarChart3 aria-hidden="true" />
+        <ChevronLeft aria-hidden="true" /><BarChart3 aria-hidden="true" />{showAll ? "أول خمسة متصدرين" : "قائمة المتصدرين الكاملة"}
       </button>}
       <p>{demoNotice}</p>
     </div>

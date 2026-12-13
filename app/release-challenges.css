@@ -30,11 +30,8 @@
   z-index: 2;
   top: -9.05cqh;
   left: 50%;
-  transform: translateX(-50%) rotate(-7deg);
-  width: min(5.4cqw, 9.2cqh);
-  height: min(5.4cqw, 9.2cqh);
-  color: #ffe295;
-  fill: #b67616;
+  transform: translateX(-50%);
+  width: min(6.7cqw, 11.6cqh);
   filter: drop-shadow(0 0 .45cqw #fcb73db8);
 }
 .rel-celebrity-banner {

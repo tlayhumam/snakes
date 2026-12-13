@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowDownToLine, ArrowUpFromLine, Coins, History, Home, Search, ShieldCheck, WalletCards } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, Coins, History, Home, List, Search, ShieldCheck, Wallet, WalletCards } from "lucide-react";
 import { dollars, money, releaseRequest, requestMessage, type Account, type WalletData } from "@/lib/release-api";
 
 type ScreenProps = { account: Account; onHome: () => void };
@@ -110,12 +110,6 @@ function DepositList({ rows }: { rows: DepositRow[] }) {
     <bdi>{money(row.amount_micros)}</bdi>
     {row.checkout_url && <a className="funds-action dark" href={row.checkout_url} target="_blank" rel="noopener noreferrer">فتح الفاتورة</a>}
   </li>)}</ul>;
-}
-
-function WalletCoinStacks({ side }: { side: "left" | "right" }) {
-  return <div className={`funds-wallet-coin-pile ${side}`} aria-hidden="true">
-    <i /><i /><i />
-  </div>;
 }
 
 export function ReleaseWallet({ account, onHome }: ScreenProps) {
@@ -237,18 +231,18 @@ export function ReleaseWallet({ account, onHome }: ScreenProps) {
       <div className="funds-stack funds-wallet-summary">
         <div className="funds-wallet-hero">
           <div className="funds-wallet-balance">
-            <strong><bdi>{money(balance)}</bdi></strong>
-            <span>رصيد اللعب التجريبي</span>
+            <strong><bdi dir="ltr"><span className="funds-wallet-currency">$</span>{money(balance).slice(1)}</bdi></strong>
+            <span className="funds-wallet-caption">الرصيد الحالي</span>
           </div>
-          <WalletCoinStacks side="left" />
-          <WalletCoinStacks side="right" />
+          <div className="funds-wallet-coin-pile left" aria-hidden="true" />
+          <div className="funds-wallet-coin-pile right" aria-hidden="true" />
         </div>
         <div className="funds-shortcuts" aria-label="إجراءات المحفظة">
-          <button type="button" className={`funds-action blue ${panel === "history" ? "selected" : ""}`} aria-pressed={panel === "history"} onClick={() => openPanel("history")}><History /> سجل المعاملات</button>
-          <button type="button" className={`funds-action green ${panel === "withdraw" ? "selected" : ""}`} aria-pressed={panel === "withdraw"} onClick={() => openPanel("withdraw")}><WalletCards /> السحب</button>
+          <button type="button" className={`funds-action blue ${panel === "history" ? "selected" : ""}`} aria-pressed={panel === "history"} onClick={() => openPanel("history")}><List aria-hidden="true" /> سجل المعاملات</button>
+          <button type="button" className={`funds-action green ${panel === "withdraw" ? "selected" : ""}`} aria-pressed={panel === "withdraw"} onClick={() => openPanel("withdraw")}><Wallet aria-hidden="true" /> سحب الرصيد</button>
         </div>
         <div className="funds-wallet-foot">
-          <p className="funds-wallet-disclaimer">بلا قيمة نقدية</p>
+          <p className="funds-wallet-disclaimer">رصيد تجريبي — بلا قيمة نقدية</p>
           <button type="button" className="funds-action dark" aria-pressed={panel === "deposit"} onClick={() => openPanel("deposit")}><ArrowDownToLine /> الإيداع</button>
           <p className="funds-wallet-score">نقاط الجولات <bdi>{((history?.wallet ?? account.wallet).permanent_score_micros / 1_000_000).toFixed(3)} SNK</bdi></p>
         </div>

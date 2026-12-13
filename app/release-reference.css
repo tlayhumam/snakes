@@ -43,3 +43,45 @@
   border-radius: 7px;
   background: linear-gradient(#fff6a2, #ffdc3f 47%, #dda01b 86%);
 }
+
+.release:is([data-release-view="login"], [data-release-view="register"]) .release-stage:has(.release-panel) {
+  isolation: isolate;
+  background: #0c0804 url("/snickz-settings-scene.webp") center / cover no-repeat;
+}
+.release:is([data-release-view="login"], [data-release-view="register"]) .release-panel {
+  width: min(53%, 610px);
+  margin-inline-start: max(2%, calc(var(--release-safe-right) + 10px));
+  margin-inline-end: auto;
+  border: 1px solid #ebc46a;
+  background: radial-gradient(ellipse at 38% 1%, #51310d8c, transparent 48%), linear-gradient(150deg, #1d170ef5, #080706fa 62%, #211305fa);
+  box-shadow: inset 0 0 0 2px #e8bb6322, 0 0 2.4cqh #c78629a3;
+}
+.release:is([data-release-view="login"], [data-release-view="register"]) .release-panel-header {
+  background: linear-gradient(130deg, #32220def, #100e0bea 72%);
+}
+.release-auth-form input, .release-auth-form .release-contact-select button { background: #12100c; border-color: #9f743eb8; }
+.release-auth-form .release-contact-select button[aria-pressed="true"], .release-auth-form .release-gold-button {
+  color: #281606;
+  background: linear-gradient(#ffe783, #ffc526 53%, #dd8d0b);
+}
+.release-auth-form .release-gold-button { clip-path: polygon(3% 0,97% 0,100% 20%,100% 80%,97% 100%,3% 100%,0 80%,0 20%); }
+.release[data-release-view="admin"] .release-stage {
+  background: radial-gradient(ellipse at 42% 3%, #50310e, transparent 53%), #090807;
+}
+.release[data-release-view="admin"] .funds-card {
+  border-color: #b08846;
+  background: linear-gradient(150deg, #21190e, #0d0c0a 70%);
+  box-shadow: inset 0 1px #ffda7c55, 0 0 1cqh #d2942b28;
+}
+.release[data-release-view="admin"] .funds-header {
+  padding: .65em .8em;
+  border: 1px solid #c8a05a;
+  border-radius: 12px;
+  background: linear-gradient(120deg, #2e2315, #0b0a08 74%);
+}
+@container (max-width: 720px) {
+  .release:is([data-release-view="login"], [data-release-view="register"]) .release-panel { width: min(63%, 540px); }
+}
+@container (max-width: 490px) {
+  .release:is([data-release-view="login"], [data-release-view="register"]) .release-panel { width: 94%; margin-inline: auto; }
+}

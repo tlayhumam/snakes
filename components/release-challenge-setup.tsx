@@ -1,9 +1,9 @@
-import { ArrowRight, Crown, LockKeyhole, Plus, Trophy, UserRound } from "lucide-react";
+import { ArrowRight, LockKeyhole, Plus, UserRound } from "lucide-react";
 
 export function ReleaseChallengeSetup({ onShowRanking }: { onShowRanking: () => void }) {
   return <section className="rel-celebrity-setup" aria-labelledby="rel-celebrity-setup-title">
     <header className="rel-page-panel rel-celebrity-setup-heading">
-      <Crown aria-hidden="true" />
+      <span className="release-reward-art" data-art="crown" aria-hidden="true" />
       <span className="rel-challenges-soon">قريباً</span>
       <h1 id="rel-celebrity-setup-title">إنشاء تحدي المشاهير</h1>
       <p>تحديات البث المباشر · ٣٠ لاعباً</p>
@@ -13,7 +13,7 @@ export function ReleaseChallengeSetup({ onShowRanking }: { onShowRanking: () => 
       <div className="rel-celebrity-setup-config" dir="rtl">
         <section className="rel-celebrity-setup-card rel-celebrity-prize" aria-labelledby="rel-celebrity-prize-title">
           <h2 id="rel-celebrity-prize-title">قيمة الجائزة</h2>
-          <div className="rel-celebrity-prize-art"><Trophy aria-hidden="true" /><span>—</span></div>
+          <div className="rel-celebrity-prize-art"><span className="release-reward-art" data-art="trophy" aria-hidden="true" /><span>—</span></div>
           <p>يحدد المنظّم قيمة الجائزة عند إنشاء التحدي.</p>
         </section>
         <section className="rel-celebrity-setup-card rel-celebrity-invite" aria-labelledby="rel-celebrity-invite-title">

@@ -275,19 +275,7 @@
 }
 .release-tier strong { font-size: clamp(12px, min(2.18cqw, 4.1cqh), 33px); font-variant-numeric: tabular-nums; line-height: 1.04; }
 .release-tier small { font-size: clamp(7px, min(1.18cqw, 2.3cqh), 18px); font-weight: 750; line-height: 1.1; }
-.release-coin-stack { display: flex; width: min(65%, 5cqw); justify-content: center; align-items: end; height: 5cqh; gap: .11cqw; }
-.release-coin-stack i {
-  position: relative;
-  width: 34%;
-  height: 61%;
-  border-radius: 32% 32% 20% 20%;
-  border: 1px solid #edb34d;
-  background: repeating-linear-gradient(0deg,#a55e12 0 .25cqw,transparent .25cqw .6cqw), linear-gradient(90deg,#d28d27,#ffed9c 42%,#c97e1a);
-  box-shadow: 0 0 .45cqw #ffd16b65;
-}
-.release-coin-stack i::before { content: ""; position: absolute; inset: -1px -1px auto; height: 40%; border-radius: 50%; background: #ffecab; border: 1px solid #bd7015; }
-.release-coin-stack i:nth-child(2) { height: 93%; }
-.release-coin-stack i:nth-child(3) { height: 66%; }
+.release-tier-coins { width: min(76%, 9cqh); margin-block: -1.4cqh -1.8cqh; filter: drop-shadow(0 0 .65cqh #ed9e267b); }
 
 .release-lobby-promos {
   position: absolute;

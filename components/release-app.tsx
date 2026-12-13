@@ -23,17 +23,22 @@ const ReleaseChallenges = dynamic(() => import("./release-challenges").then(modu
 const extras = new Set(["/leaderboard", "/referrals", "/roulette", "/snake", "/vs-plus"]);
 const validDestinations = new Set(["/", "/profile", "/settings", "/wallet", "/game", "/admin", ...extras]);
 const demoNotice = "رصيد تجريبي — بلا قيمة نقدية";
-type GoldPage = "profile" | "settings" | "leaderboard" | "referrals" | "roulette" | "vs-plus";
-type View = GoldPage | "lobby" | "wallet" | "game" | "admin" | "register" | "login" | "snake";
+type GoldPage = "profile" | "settings" | "leaderboard" | "referrals" | "roulette" | "vs-plus" | "snake";
+type View = GoldPage | "lobby" | "wallet" | "game" | "admin" | "register" | "login";
 
 function isGoldPage(view: View): view is GoldPage {
-  return view === "profile" || view === "settings" || view === "leaderboard" || view === "referrals" || view === "roulette" || view === "vs-plus";
+  return view === "profile" || view === "settings" || view === "leaderboard" || view === "referrals" || view === "roulette" || view === "vs-plus" || view === "snake";
 }
 type TierStatus = { cents: number; enabled: boolean; eligible: boolean };
 
 function subscribeToLocation(callback: () => void) {
   window.addEventListener("popstate", callback);
   return () => window.removeEventListener("popstate", callback);
+}
+
+function subscribeToArenaPreferences(callback: () => void) {
+  window.addEventListener("storage", callback);
+  return () => window.removeEventListener("storage", callback);
 }
 
 function safeNext(value: string | null) {
@@ -228,7 +233,7 @@ function Lobby({ account, onOpen }: { account: Account | null; onOpen: (href: st
       {releaseTiers.map(tier => <button type="button" key={tier.cents} aria-pressed={selection === tier.cents} data-featured={tier.cents === 50} className="release-tier" onClick={() => choose(tier.cents)}>
         {tier.cents === 50 ? <span className="release-tier-feature">جولة مميزة</span> : <Crown aria-hidden="true" />}
         <strong>{tier.cents % 100 ? dollars(tier.cents) : "$" + tier.cents / 100}</strong><small>{tier.title}</small>
-        <span className="release-coin-stack" aria-hidden="true"><i /><i /><i /></span>
+        <span className="release-reward-art release-tier-coins" data-art="coins" aria-hidden="true" />
       </button>)}
     </div>
     <button type="button" className="release-challenges-promo" onClick={() => onOpen("/vs-plus")}>
@@ -306,7 +311,7 @@ export function ReleaseApp({ view }: { view: View }) {
   const query = search === null ? null : new URLSearchParams(search);
   const [intro, setIntro] = useState(view === "lobby");
   const [attempt, setAttempt] = useState(0);
-  const [rotateArena, setRotateArena] = useState(true);
+  const rotateArena = useSyncExternalStore(subscribeToArenaPreferences, () => readArenaPreferences().autoRotate, () => true);
   const goldPage = isGoldPage(view);
   const updateWallet = useCallback((wallet: WalletData) => setAccount(current => current ? { ...current, wallet } : current), []);
   const finishIntro = useCallback(() => setIntro(false), []);
@@ -327,7 +332,6 @@ export function ReleaseApp({ view }: { view: View }) {
     });
     return () => controller.abort();
   }, [view, authPage, attempt, router]);
-  useEffect(() => { if (view === "game") setRotateArena(readArenaPreferences().autoRotate); }, [view]);
   useEffect(() => {
     if (view !== "lobby" && !authPage) return;
     setArenaMusic(intro ? "loading" : "menu");
@@ -356,11 +360,11 @@ export function ReleaseApp({ view }: { view: View }) {
     {view === "referrals" && <><div className="rel-page-panel rel-referrals-brand" aria-hidden="true">SNICKZ</div><ReleaseReferrals account={account} /></>}
     {view === "roulette" && <ReleaseRoulette account={account} onWalletUpdate={updateWallet} />}
     {view === "leaderboard" && <ReleaseWinners account={account} />}
+    {view === "snake" && <ReleaseSnakeDesigner />}
     {view === "vs-plus" && <CelebrityChallenges account={account} onOpen={open} />}
   </GoldPageShell>;
   else if (view === "wallet") page = <ReleaseWallet account={account} onHome={goHome} />;
   else if (view === "admin") page = account.role === "admin" ? <ReleaseAdmin account={account} onHome={goHome} /> : <Panel title="لوحة الإدارة" icon={<Shield />} onHome={goHome}><Status>هذه الصفحة متاحة للإدارة فقط.</Status></Panel>;
-  else if (view === "snake") page = <Panel title="تصميم الثعبان" icon={<Palette />} onHome={goHome}><ReleaseSnakeDesigner /></Panel>;
   else if (view === "game") page = validTier ? <Arena tier={tier} onHome={goHome} /> : <Panel title="الساحة" icon={<Trophy />} onHome={goHome}><Status>الفئة المطلوبة غير متاحة.</Status></Panel>;
   else page = <Status>جارٍ تجهيز الصفحة…</Status>;
   return <main className="release" data-release-view={view} data-gold-page={goldPage} data-auto-rotate={rotateArena} onPointerDown={() => void unlockArenaAudio()}>

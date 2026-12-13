@@ -74,7 +74,7 @@ export function ReleaseChallenges({ account, onOpen, onShowSetup }: ChallengePro
 
   return <section className="rel-celebrity-history" aria-labelledby="rel-celebrity-title">
     <header className="rel-celebrity-header" dir="rtl">
-      <Crown className="rel-celebrity-crown" aria-hidden="true" />
+      <span className="release-reward-art rel-celebrity-crown" data-art="crown" aria-hidden="true" />
       <div className="rel-celebrity-banner">
         <div><h1 id="rel-celebrity-title">سجل تحديات المشاهير</h1><span className="rel-challenges-soon">قريباً</span></div>
         <p><LockKeyhole aria-hidden="true" />جولات بث مباشر بدعوة خاصة · ٣٠ لاعباً</p>

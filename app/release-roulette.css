@@ -47,8 +47,8 @@
 }
 
 .rel-roulette-rim::before {
-  background: repeating-conic-gradient(from 2deg, transparent 0deg 12deg, #ffdb79a5 12deg 12.46deg, #60350c 12.46deg 13deg, transparent 13deg 18deg);
-  mask-image: radial-gradient(circle, transparent 0 61%, #000 68% 71%, transparent 72%);
+  background: repeating-conic-gradient(from 2deg, transparent 0deg 12deg, #ffdc7f 12deg 12.75deg, #60350c 12.75deg 13.45deg, transparent 13.45deg 18deg);
+  mask-image: radial-gradient(circle, transparent 0 65.7%, #000 66.7% 70%, transparent 70.7%);
 }
 
 .rel-roulette-rim::after {
@@ -65,41 +65,40 @@
 }
 
 .rel-roulette-wheel[data-spinning="true"] .rel-roulette-disc { will-change: transform; }
-.rel-roulette-sector { position: absolute; inset: 0; transform: rotate(var(--sector-turn)); }
+.rel-roulette-sector { position: absolute; inset: 0; transform: rotate(var(--sector-turn)); mix-blend-mode: screen; }
 
 .rel-roulette-wedge-reward {
   position: absolute;
-  top: 13%;
+  top: 8%;
   left: 50%;
   transform: translateX(-50%) rotate(calc(-1 * var(--sector-turn)));
   display: grid;
   place-items: center;
-  gap: .45cqh;
+  gap: .12cqh;
   color: #ffe486;
   text-shadow: 0 1px 3px #100600;
   white-space: nowrap;
-  font-size: clamp(7px, 2.25cqh, 16px);
+  font-size: clamp(7px, 1.65cqh, 12px);
   font-weight: 900;
   line-height: 1.05;
 }
 
-.rel-roulette-wedge-reward svg {
-  width: clamp(17px, 5.85cqh, 43px);
-  height: auto;
-  color: #df9d2c;
-  fill: #feda6e;
-  stroke-width: 1.5;
-  filter: drop-shadow(0 0 .48cqh #ffae38b2);
-}
-
-.rel-roulette-sector:nth-child(3) svg { color: #e3f8ff; fill: #46aae1; filter: drop-shadow(0 0 .62cqh #77daff); }
+.rel-roulette-wedge-reward .release-reward-art { width: clamp(16px, 5.6cqh, 42px); filter: drop-shadow(0 0 .48cqh #ffae387a); }
 .rel-roulette-sector[data-selected="true"] .rel-roulette-wedge-reward { color: #fff8cc; filter: drop-shadow(0 0 .55cqh #ffee89); }
 
 .rel-roulette-hub {
   inset: 37%;
   border: .63cqh solid #f8c65c;
-  background: url("/snickz-arena-head.webp") center / 78% auto no-repeat, radial-gradient(circle at 41% 30%, #342415 0%, #17100c 69%, #3c260f 72%, #130b04 100%);
+  background: radial-gradient(circle at 41% 30%, #342415 0%, #17100c 69%, #3c260f 72%, #130b04 100%);
   box-shadow: 0 0 .55cqh .15cqh #ffe092, 0 0 1.5cqh #fdb64884, inset 0 0 1cqh #5c330e;
+}
+.rel-roulette-hub::before {
+  content: "";
+  position: absolute;
+  inset: 12%;
+  background: url("/snickz-lobby-emblems.webp") left center / 300% auto no-repeat;
+  mix-blend-mode: screen;
+  mask-image: radial-gradient(circle, #000 59%, transparent 73%);
 }
 
 .rel-roulette-pointer {
@@ -144,11 +143,9 @@
 }
 
 .rel-roulette-heading { display: flex; flex-direction: column; justify-content: center; align-items: center; min-height: 0; }
-.rel-roulette-heading > svg {
-  width: clamp(18px, 6.8cqh, 59px);
-  height: auto;
-  color: #fff0a1;
-  fill: #deaa41;
+.rel-roulette-heading > .release-reward-art {
+  width: clamp(22px, 9.5cqh, 68px);
+  margin-bottom: -1cqh;
   filter: drop-shadow(0 .3cqh .55cqh #7a380b) drop-shadow(0 0 1.2cqh #ffc04a80);
   transform: rotate(-8deg);
 }
@@ -209,7 +206,7 @@
   line-height: 1.2;
 }
 .rel-roulette-info > p { background: linear-gradient(180deg, #69451959, transparent); font-weight: 800; }
-.rel-roulette-info > p svg { width: 4.4cqh; height: auto; color: var(--roulette-gold); flex-shrink: 0; }
+.rel-roulette-info > p .release-reward-art { width: 5.4cqh; }
 .rel-roulette-count {
   flex-direction: column;
   gap: 0;
@@ -287,7 +284,7 @@
   white-space: nowrap;
   font-weight: 850;
 }
-.rel-roulette-prizes h2 svg { width: 4.35cqh; height: auto; color: #fff1a7; fill: #edac35; }
+.rel-roulette-prizes h2 .release-reward-art { width: 5.25cqh; }
 .rel-roulette-prizes ul { flex: 1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); list-style: none; margin: 0; padding: 0; }
 .rel-roulette-prizes li {
   display: flex;
@@ -301,5 +298,5 @@
   font-size: clamp(7px, 1.82cqh, 13px);
   line-height: 1.13;
 }
-.rel-roulette-prizes li svg { width: clamp(15px, 5.2cqh, 39px); height: auto; color: #d89628; fill: #ffd66c; filter: drop-shadow(0 0 .47cqh #e7a13280); }
+.rel-roulette-prizes li .release-reward-art { width: clamp(16px, 5.8cqh, 43px); filter: drop-shadow(0 0 .47cqh #e7a13280); }
 .rel-roulette-prizes li bdi { color: var(--roulette-gold); font-size: clamp(8px, 2.5cqh, 18px); font-weight: 900; white-space: nowrap; }
