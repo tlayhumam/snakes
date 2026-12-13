@@ -21,8 +21,8 @@ from .economy import ARENA_POWER_PRICES_MICROS, bank_round_progress, purchase_ar
 from .models import AppSetting, Participant, Round, SnakeProfile, Tier, User, Wallet
 from .transactions import run_transaction
 
-ARENA_WIDTH = 1400
-ARENA_HEIGHT = 900
+ARENA_WIDTH = 1500
+ARENA_HEIGHT = 960
 CELL = 48
 BASE_SPEED = 140
 BOOST_SPEED = 215
@@ -112,6 +112,7 @@ class GameRoom:
         self.started_at = 0.0
         self.pickups: dict[str, Pickup] = {}
         self.last_coin_hour: int | None = None
+        self._pending_deaths: set[str] = set()
         self._lock = asyncio.Lock()
         cell_width, cell_height = ARENA_WIDTH / SPAWN_COLUMNS, ARENA_HEIGHT / SPAWN_ROWS
         self._spawn_centers = [
@@ -304,11 +305,18 @@ class GameRoom:
         if self.state == "running" and snake and snake.alive and math.isfinite(angle) and sequence > snake.last_sequence:
             snake.angle = angle % math.tau; snake.last_sequence = sequence
 
+    def _remaining_players(self, *, exclude_pending: bool = False) -> int:
+        return sum(
+            snake.alive and (not exclude_pending or snake.id not in self._pending_deaths)
+            for snake in self.snakes.values()
+        )
+
     async def activate_power(self, participant_id: str, code: str, request_id: str, *, held: bool) -> tuple[bool, int | None]:
         async with self._lock:
             snake = self.snakes.get(participant_id)
             now = time.monotonic()
             if (self.state != "running" or not snake or not snake.alive or snake.is_bot or not snake.user_id
+                or snake.id in self._pending_deaths or self._remaining_players(exclude_pending=True) <= 1
                 or (self.started_at and now - self.started_at >= self.duration)):
                 raise HTTPException(409, "لا يمكنك استخدام الميزة الآن")
             if code not in ARENA_POWER_PRICES_MICROS or (held and code != "speed"):
@@ -350,9 +358,12 @@ class GameRoom:
             while self.state == "running":
                 before = time.monotonic()
                 elapsed = before - self.started_at
-                if elapsed >= self.duration or not any(snake.alive for snake in self.snakes.values()):
+                if elapsed >= self.duration or self._remaining_players() <= 1:
                     break
                 await self._simulate(step, allow_body_collisions=tick * step >= BODY_COLLISION_GRACE_SECONDS)
+                # Resolve every collision from the tick before declaring a survivor.
+                if self._remaining_players() <= 1:
+                    break
                 tick += 1
                 if tick % 2 == 0:
                     await self.broadcast(self.snapshot(elapsed))
@@ -409,8 +420,13 @@ class GameRoom:
             ), None)
             if hit:
                 deaths.append((snake, self.snakes[hit]))
-        for victim, killer in deaths:
-            await self._eliminate(victim, killer, reason="snake" if killer else "wall")
+        # Purchases received while the tick settles should see its pending eliminations.
+        self._pending_deaths = {victim.id for victim, _ in deaths}
+        try:
+            for victim, killer in deaths:
+                await self._eliminate(victim, killer, reason="snake" if killer else "wall")
+        finally:
+            self._pending_deaths.clear()
 
     def _sync_hourly_coins(self) -> None:
         now = time.time()
@@ -488,7 +504,7 @@ class GameRoom:
             "round_id": self.round_id,
             "server_time": time.time(),
             "remaining": max(0, self.duration - int(elapsed)),
-            "alive_players": sum(snake.alive for snake in self.snakes.values()),
+            "alive_players": self._remaining_players(),
             "snakes": [self._snake_snapshot(snake, now) for snake in self.snakes.values()],
             "pickups": [
                 {"id": pickup.id, "kind": pickup.kind, "x": round(pickup.x, 2), "y": round(pickup.y, 2),
@@ -596,6 +612,14 @@ class GameRoom:
             if self.state != "running":
                 return
             await run_transaction(self._settle_round)
+            survivors = [snake.id for snake in self.snakes.values() if snake.alive]
+            winner_id = survivors[0] if len(survivors) == 1 else None
+            if not survivors:
+                end_reason = "no_survivor"
+            elif winner_id:
+                end_reason = "last_survivor"
+            else:
+                end_reason = "time_limit"
             self.state = "complete"
             for task in self.disconnect_tasks.values():
                 task.cancel()
@@ -603,14 +627,15 @@ class GameRoom:
 
         rankings = self.standings()
         by_player = {result["participant_id"]: result for result in rankings}
+        outcome = {"end_reason": end_reason, "winner_id": winner_id}
         await asyncio.gather(*(
             self._send(websocket, {
                 "type": "round_complete", "round_id": self.round_id, "mode": "demo",
-                "top_three": rankings[:3], "player": by_player.get(pid),
+                "top_three": rankings[:3], "player": by_player.get(pid), **outcome,
             })
             for pid, websocket in tuple(self.websockets.items())
         ))
-        await self.broadcast({"type": "round.end", "round_id": self.round_id, "leaderboard": rankings[:5]})
+        await self.broadcast({"type": "round.end", "round_id": self.round_id, "leaderboard": rankings[:5], **outcome})
 
     async def _settle_round(self, db: AsyncSession) -> None:
         row = await db.get(Round, self.round_id, with_for_update=True)

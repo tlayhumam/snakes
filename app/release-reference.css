@@ -43,10 +43,6 @@
   border-radius: 7px;
   background: linear-gradient(#fff6a2, #ffdc3f 47%, #dda01b 86%);
 }
-.release-lobby .release-avatar {
-  background-image: url("/snickz-profile-emblem.webp");
-}
-
 .release[data-release-view="profile"] .release-panel,
 .release[data-release-view="settings"] .release-panel {
   background: radial-gradient(ellipse at top left, #28243d 0%, transparent 47%),

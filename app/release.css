@@ -7,7 +7,6 @@
   --release-safe-bottom: env(safe-area-inset-bottom, 0px);
   --release-safe-left: env(safe-area-inset-left, 0px);
   --release-safe-inline: max(var(--release-safe-left), var(--release-safe-right));
-  --release-lobby-width: min(var(--release-width), 1500px, calc(var(--release-height) * 72 / 29));
   --rel-gold: #ffce4d;
   --rel-pale: #fff0b0;
   --rel-line: #b88837a8;
@@ -40,17 +39,17 @@
   overflow: hidden;
 }
 .release-stage > section { min-height: 0; }
-.release-studio, .release-loading, .release-lobby { position: absolute; inset: 0; }
+.release-studio, .release-loading { position: absolute; inset: 0; }
 .release-studio { background: #000; display: grid; place-items: center; }
 .release-studio img { width: min(68%, 720px); height: auto; max-height: 84%; object-fit: contain; }
-.release-loading, .release-lobby {
+.release-loading {
   overflow: hidden;
   border: 1px solid var(--rel-line);
   border-radius: clamp(10px, 2cqw, 26px);
   background: #09091c url("/snickz-hero.webp") center 48% / cover no-repeat;
   isolation: isolate;
 }
-.release-loading::before, .release-lobby::before {
+.release-loading::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -60,221 +59,23 @@
 }
 .release-loading { display: grid; place-items: center; }
 .release-loading::before { background: radial-gradient(ellipse at center, #08041200 29%, #040309a0 82%), linear-gradient(0deg,#07040cef,transparent 38%); }
-.release-loading .release-brand { transform: translateY(3cqh); }
 .release-loading-meter { width: min(60%, 650px); position: absolute; bottom: 8%; text-align: center; text-shadow: 0 2px 6px black; }
 .release-loading-meter p { margin: 0 0 .45rem; color: white; font-weight: 850; }
 .release-progress { height: clamp(12px, 4.7cqh, 26px); padding: 3px; border: 1px solid #e8ba57; background: #09060d; border-radius: 12px; box-shadow: inset 0 0 9px #ce94153b, 0 0 18px #ffae2833; }
 .release-progress span { height: 100%; display: block; border-radius: inherit; background: linear-gradient(180deg,#fff38e,#ffc726 54%,#ed9007); box-shadow: 0 0 12px #fcba2b; }
-.release-brand { direction: ltr; display: grid; justify-items: center; width: max-content; color: #ffdc61; filter: drop-shadow(0 5px 0 #140827) drop-shadow(0 0 18px #ffd34180); }
-.release-brand svg { width: clamp(30px, 6cqw, 84px); height: clamp(27px, 5cqw, 64px); margin-bottom: -.2em; fill: #eaa224; color: #ffe568; transform: rotate(-9deg); stroke-width: 1.65; }
-.release-brand strong { font-family: Impact, "Arial Black", sans-serif; font-size: clamp(46px, min(11cqw, 23cqh), 146px); font-weight: 950; letter-spacing: -.055em; font-style: italic; line-height: .96; color: #ffd85b; transform: rotate(-5deg) skewX(-5deg); background: linear-gradient(#fff0a0 6%, #ffd22d 43%, #fc980a 85%); background-clip: text; -webkit-text-fill-color: transparent; -webkit-text-stroke: 1px #ffde73; padding: 0 .15em; }
-.release[data-release-view="lobby"] .release-stage {
-  width: var(--release-lobby-width);
-  height: auto;
-  min-height: 0;
-  aspect-ratio: 72 / 29;
-}
-.release-lobby {
-  border-radius: clamp(7px, 1.65cqw, 23px);
-  border-color: #e8bc5c8c;
-  box-shadow: inset 0 0 0 2px #090911, inset 0 0 12px #f4a32b59;
-  background: #09091c url("/snickz-lobby.webp") center / cover no-repeat;
-}
-.release-lobby::before {
-  background: linear-gradient(180deg, #04030ab0, transparent 20%, transparent 76%, #08040c85);
-}
-.release-lobby-header {
-  position: absolute;
-  top: max(2.6%, calc(var(--release-safe-top) + 6px));
-  right: max(2.7%, calc(var(--release-safe-right) + 8px));
-  left: max(2.7%, calc(var(--release-safe-left) + 8px));
-  display: grid;
-  grid-template-columns: 29% 42% 29%;
-  align-items: start;
-  z-index: 3;
-}
-.release-player-chip, .release-balance-chip { color: #f7f4f3; border: 1px solid #b98a4654; background: #0c0812dc; border-radius: 999px; display: flex; align-items: center; height: clamp(35px, 8.3cqh, 62px); padding: 3px clamp(7px, 1.35cqw, 18px) 3px 4px; gap: clamp(4px, .7cqw, 10px); text-align: start; box-shadow: 0 3px 11px #050309a3; }
-.release-player-chip { min-width: 0; width: fit-content; max-width: 100%; }
-.release-player-chip > span:nth-child(2) { display: grid; min-width: 0; }
-.release-player-chip b, .release-player-chip small { display: block; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
-.release-player-chip b { font-size: clamp(11px, 1.7cqw, 23px); line-height: 1.12; }
-.release-player-chip small { color: var(--rel-gold); font-size: clamp(8px, .93cqw, 13px); max-width: 13ch; }
+.release-icon-button { display: inline-grid; place-items: center; width: clamp(32px, 7.3cqh, 54px); aspect-ratio: 1; border-radius: clamp(6px, 1cqw, 11px); border: 1px solid #b88d4548; color: var(--rel-pale); background: linear-gradient(#292135df,#0d0915ed); box-shadow: inset 0 1px 0 #ffffff17, 0 3px 9px #0008; }
+.release-icon-button svg { width: 53%; height: 53%; }
 .release-avatar { position: relative; display: grid; place-items: center; width: clamp(26px, 6.8cqh, 48px); aspect-ratio: 1; border-radius: 50%; flex: none; background: radial-gradient(circle at 50% 25%,#4a324e,#17101c 58%,#07050c); color: #fff7ca; border: 1px solid #d5ac55; box-shadow: inset 0 0 0 2px #100c17, 0 0 8px #f4ba4b40; }
 .release-avatar > svg { position: absolute; width: 75%; height: 75%; color: #a77a31; fill: #1b1220; stroke-width: 1; }
 .release-avatar > span { position: relative; z-index: 1; font-weight: 900; line-height: 1; }
 .release-avatar > span svg { width: 1em; height: 1em; }
-.release-balances, .release-header-actions { display: flex; gap: clamp(4px, .9cqw, 13px); }
-.release-header-actions { justify-self: end; }
-.release-balance-chip { height: clamp(29px, 6.4cqh, 46px); padding-inline: clamp(4px, .8cqw, 11px); font-size: clamp(11px, 1.65cqw, 21px); font-variant-numeric: tabular-nums; align-self: center; }
-.release-balance-chip b { color: var(--rel-gold); font-size: 1.24em; }
-.release-coin { display: inline-grid; place-items: center; font-weight: 950; line-height: 1; width: 1.35em; height: 1.35em; border-radius: 50%; border: 1px solid #fff097; box-shadow: inset 0 0 0 2px #dc8f17, 0 0 7px #f1a0198c; color: #7d3b06; background: radial-gradient(circle at 35% 20%, #fff392, #ffc32c 58%, #b56112); }
-.release-gem-chip svg { width: 1.1em; height: 1.1em; color: #95efff; fill: #2985ef; filter: drop-shadow(0 0 4px #3dbdff); }
-.release-icon-button { display: inline-grid; place-items: center; width: clamp(32px, 7.3cqh, 54px); aspect-ratio: 1; border-radius: clamp(6px, 1cqw, 11px); border: 1px solid #b88d4548; color: var(--rel-pale); background: linear-gradient(#292135df,#0d0915ed); box-shadow: inset 0 1px 0 #ffffff17, 0 3px 9px #0008; }
-.release-icon-button svg { width: 53%; height: 53%; }
-.release-lobby .release-avatar {
-  width: clamp(22px, 7.4cqw, 96px);
-  background: #1b1319 url("/snickz-player-emblem.webp") center / cover no-repeat;
-  border-color: #ffd57c;
-  box-shadow: 0 0 6px #f9bf5b91;
-}
-.release-lobby .release-avatar > * { visibility: hidden; }
-.release-lobby .release-player-chip {
-  height: clamp(23px, 7.5cqw, 100px);
-  padding: 0 2cqw 0 0;
-  border-color: #e8b45851;
-  border-radius: 999px 9px 9px 999px;
-  background: linear-gradient(90deg, #100c10, #07060cf7 61%, #07060c97);
-}
-.release-lobby .release-player-chip small { color: #ffe66c; }
-.release-lobby .release-balances { gap: clamp(5px, 2.4cqw, 27px); padding-top: 1cqw; }
-.release-lobby .release-balance-chip { height: clamp(15px, 3.8cqw, 50px); gap: .55cqw; font-size: clamp(8px, 1.95cqw, 25px); }
-.release-lobby .release-header-actions { gap: clamp(4px, 2.2cqw, 26px); padding-top: .5cqw; }
-.release-lobby .release-header-actions .release-icon-button {
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  width: clamp(20px, 4.5cqw, 60px);
-  color: #ffffff;
-}
-.release-lobby .release-header-actions .release-icon-button:first-child { color: #ffd36b; }
-.release-lobby .release-header-actions svg { width: 82%; height: 82%; fill: #b5a8934b; filter: drop-shadow(0 2px 3px #000); }
-.release-lobby-logo { position: absolute; top: 10.8%; left: 48.7%; transform: translateX(-50%); }
-.release-lobby-logo .release-brand {
-  filter: drop-shadow(0 5px 1px #0e0709) drop-shadow(0 1px 5px #faba4b91);
-}
-.release-lobby-logo .release-brand svg { width: 6cqw; height: 5.2cqw; margin-bottom: -2cqw; color: #ffe2a1; stroke-width: 1.5; }
-.release-lobby-logo .release-brand strong {
-  font-size: 8.75cqw;
-  letter-spacing: -.075em;
-  transform: rotate(-5deg) skewX(-10deg);
-  -webkit-text-stroke: .07cqw #ffe27e;
-  padding: .12em .17em;
-}
-.release-lobby-body, .release-tier-area { position: absolute; inset: 0; pointer-events: none; }
-.release-lobby-nav {
-  position: absolute;
-  left: max(1.4%, calc(var(--release-safe-left) + .5cqw));
-  top: 41%;
-  bottom: max(3%, var(--release-safe-bottom));
-  width: 8.6%;
-  display: grid;
-  grid-template-rows: repeat(3, minmax(0, 1fr));
-  gap: .55cqw;
-  pointer-events: auto;
-  z-index: 2;
-}
-.release-lobby-nav button {
-  display: grid;
-  place-items: center;
-  align-content: center;
-  gap: .3cqw;
-  min-height: 0;
-  padding: 0;
-  border-radius: clamp(4px, 1.18cqw, 16px);
-  border: 1px solid #d5a86299;
-  color: #fff3dc;
-  background: linear-gradient(#1b1716ed, #0b090cf7 64%, #372711f2);
-  box-shadow: inset 0 0 5px #b88d4c61, 0 0 9px #0a050ab0;
-  font-weight: 780;
-  font-size: clamp(6px, 1.32cqw, 18px);
-  line-height: 1;
-}
-.release-lobby-nav svg { width: 4.3cqw; height: 4cqw; color: #ffe396; fill: #bd7523; filter: drop-shadow(0 0 4px #ffb8456f); }
-.release-lobby-nav button:last-child svg { color: #fff1d2; fill: #ba422f; }
-.release-tiers {
-  position: absolute;
-  left: max(13.55%, calc(var(--release-safe-left) + 10.7%));
-  right: max(7.6%, calc(var(--release-safe-right) + .5cqw));
-  top: 49.8%;
-  height: 30%;
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: clamp(2px, .75cqw, 12px);
-  pointer-events: auto;
-}
-.release-tier {
-  --tier-cut: polygon(11% 0, 89% 0, 100% 11%, 100% 89%, 89% 100%, 11% 100%, 0 89%, 0 11%);
-  position: relative;
-  min-width: 0;
-  isolation: isolate;
-  display: grid;
-  justify-items: center;
-  align-content: center;
-  gap: .3cqw;
-  border: 0;
-  padding: 0;
-  color: #fffaf0;
-  background: none;
-  filter: drop-shadow(0 3px 4px #050409b8);
-}
-.release-tier::before, .release-tier::after { content: ""; position: absolute; z-index: -1; clip-path: var(--tier-cut); }
-.release-tier::before { inset: 0; background: linear-gradient(155deg, #ffe2a0, #785320 36%, #ba8e42 75%, #ffce68); }
-.release-tier::after { inset: max(1px, .17cqw); background: linear-gradient(155deg, #272338, #0b0911 48%, #151018 72%, #45290f); }
-.release-tier[aria-pressed="true"], .release-tier[data-featured="true"] { filter: drop-shadow(0 1px 6px #ffb039b0); }
-.release-tier[aria-pressed="true"]::before, .release-tier[data-featured="true"]::before { background: linear-gradient(145deg, #fff4bd, #f8b334 47%, #f5cd73 68%, #ffb535); }
-.release-tier[data-featured="true"]::after { background: radial-gradient(ellipse at 50% 140%, #8b5119, transparent 62%), linear-gradient(160deg, #5b2f13, #1d100f 48%, #522f11); }
-.release-tier > svg, .release-tier-feature { position: absolute; top: 0; transform: translateY(-53%); }
-.release-tier > svg { width: 3.45cqw; height: 3.2cqw; color: #ffe49a; fill: #ba7d25; stroke-width: 1.7; filter: drop-shadow(0 1px 2px #080305) drop-shadow(0 0 4px #fea82d); }
-.release-tier-feature {
-  white-space: nowrap;
-  min-width: 83%;
-  border: 1px solid #f3854c;
-  border-radius: .55cqw;
-  padding: .26cqw .48cqw;
-  color: #fff0c4;
-  background: linear-gradient(#c54b25, #7a1d0f);
-  font-size: clamp(5px, 1.42cqw, 18px);
-  font-weight: 900;
-  line-height: 1.1;
-  box-shadow: 0 0 6px #f9682c93;
-}
-.release-tier strong { font-size: clamp(9px, 2.65cqw, 36px); font-variant-numeric: tabular-nums; line-height: 1.05; }
-.release-tier small { font-size: clamp(6px, 1.45cqw, 19px); color: #fff1dc; font-weight: 780; line-height: 1.1; }
-.release-coin-stack { display: flex; width: 55%; place-content: center; align-items: end; height: 3.5cqw; gap: .12cqw; }
-.release-coin-stack i {
-  position: relative;
-  display: block;
-  width: 34%;
-  min-width: 4px;
-  height: 54%;
-  border-radius: 32% 32% 20% 20%;
-  border: 1px solid #ecb651;
-  background: repeating-linear-gradient(0deg,#9b460e 0 .28cqw,transparent .28cqw .66cqw), linear-gradient(90deg,#c7791c,#ffe986 43%,#d87a13);
-  box-shadow: 0 0 6px #ffbd425e;
-}
-.release-coin-stack i::before { content: ""; position: absolute; inset: -1px -1px auto; height: 38%; border-radius: 100%; background: #fff095; border: 1px solid #c86c10; }
-.release-coin-stack i:nth-child(2) { height: 89%; }
-.release-coin-stack i:nth-child(3) { height: 64%; }
 .release-gold-button {
   min-height: 34px; border: 1px solid #fff0a4; border-radius: 9px;
   color: #221304; background: linear-gradient(180deg,#ffe97e,#ffcc35 51%,#e79814);
   box-shadow: inset 0 0 0 2px #b96c1764, inset 0 2px 3px #fff3af, 0 5px 17px #e58b294b;
   font-weight: 930; padding: .36rem 1.25rem;
 }
-.release-play {
-  position: absolute;
-  bottom: max(4.2%, var(--release-safe-bottom));
-  left: 49.3%;
-  transform: translateX(-50%);
-  min-height: 0;
-  height: 13.4%;
-  width: 27%;
-  padding: 0;
-  font-size: clamp(10px, 2.5cqw, 33px);
-  clip-path: polygon(8% 0,92% 0,100% 50%,92% 100%,8% 100%,0 50%);
-  border-radius: 0;
-  pointer-events: auto;
-}
-.release-play span { margin-inline-start: .23em; }
 .release-lobby-note { color: #e9cfa1; margin: 0; text-align: center; white-space: normal; font-size: clamp(8px, 2.75cqh, 13px); line-height: 1.1; }
-.release-lobby .release-lobby-note {
-  position: absolute;
-  top: 96.2%;
-  left: 20%;
-  right: 21.4%;
-  font-size: clamp(6px, 1.08cqw, 15px);
-  text-shadow: 0 1px 3px #080407;
-}
 .release-panel {
   --panel-top: max(clamp(6px, 2.9cqh, 19px), calc(var(--release-safe-top) + 6px));
   width: min(95%, 840px, calc(100% - 2 * (var(--release-safe-inline) + 6px)));
@@ -356,10 +157,6 @@
     min-height: 0;
     transform: rotate(var(--release-turn));
     transform-origin: top left;
-  }
-  .release[data-release-view="lobby"] .release-stage {
-    top: calc((var(--release-width) - var(--release-lobby-width)) / 2);
-    left: calc((var(--release-height) + var(--release-lobby-width) * 29 / 72) / 2);
   }
   body:has(.release[data-release-view="settings"]) .pwa-install {
     inset: 50% auto auto max(14px, env(safe-area-inset-left));

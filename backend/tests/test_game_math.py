@@ -2,7 +2,7 @@ import math
 
 from app.game import (
     ARENA_HEIGHT, ARENA_WIDTH, BASE_SPEED, BODY_COLLISION_GRACE_SECONDS, BOOST_SPEED, BOT_PALETTE,
-    WALL_MARGIN, GameRoom, Pickup,
+    SPAWN_COLUMNS, SPAWN_ROWS, WALL_MARGIN, GameRoom, Pickup,
 )
 
 
@@ -23,25 +23,27 @@ async def test_full_room_spawns_visible_nonoverlapping_trails():
     }
 
     occupied = set()
+    cell_width = ARENA_WIDTH / SPAWN_COLUMNS
+    cell_height = ARENA_HEIGHT / SPAWN_ROWS
+    opening_travel = BASE_SPEED * BODY_COLLISION_GRACE_SECONDS
     for snake in room.snakes.values():
-        column, row = int(snake.x // 200), int(snake.y // 180)
+        column, row = int(snake.x // cell_width), int(snake.y // cell_height)
         assert (column, row) not in occupied
         occupied.add((column, row))
-        center = ((column + .5) * 200, (row + .5) * 180)
+        center = ((column + .5) * cell_width, (row + .5) * cell_height)
         assert len(set(snake.body)) == 28
         assert snake.body[-1] == (snake.x, snake.y)
         assert all(math.dist(center, point) < 56 for point in snake.body)
-        assert all((int(x // 200), int(y // 180)) == (column, row) for x, y in snake.body)
+        assert all((int(x // cell_width), int(y // cell_height)) == (column, row) for x, y in snake.body)
         length = sum(math.dist(x, y) for x, y in zip(snake.body, snake.body[1:]))
         assert 130 < length < 150
         dx = snake.x - snake.body[-2][0]
         dy = snake.y - snake.body[-2][1]
         assert (dx * math.cos(snake.angle) + dy * math.sin(snake.angle)) / math.hypot(dx, dy) > .99
-        if column in (0, 6):
+        if column in (0, SPAWN_COLUMNS - 1):
             assert (1 if column == 0 else -1) * math.cos(snake.angle) > 0
-        if row in (0, 4):
+        if row in (0, SPAWN_ROWS - 1):
             assert (1 if row == 0 else -1) * math.sin(snake.angle) > 0
-        opening_travel = BASE_SPEED * BODY_COLLISION_GRACE_SECONDS
         assert WALL_MARGIN < snake.x + opening_travel * math.cos(snake.angle) < ARENA_WIDTH - WALL_MARGIN
         assert WALL_MARGIN < snake.y + opening_travel * math.sin(snake.angle) < ARENA_HEIGHT - WALL_MARGIN
 
@@ -62,7 +64,7 @@ async def test_opening_grace_protects_body_contact_but_walls_are_lethal(monkeypa
     runner.body = [(runner.x, runner.y)]
     rival.x, rival.y, rival.angle = 130, 210, 0
     rival.body = [(110, 100)] + [(130, 210)] * 8
-    wall.x, wall.y, wall.angle = 11, 140, math.pi
+    wall.x, wall.y, wall.angle = ARENA_WIDTH - WALL_MARGIN - 1, 140, 0
     wall.body = [(wall.x, wall.y)]
     room.snakes = {snake.id: snake for snake in (runner, rival, wall)}
     monkeypatch.setattr("app.game.random.uniform", lambda low, high: (low + high) / 2)

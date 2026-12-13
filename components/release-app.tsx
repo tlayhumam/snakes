@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import NextImage from "next/image";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Bell, Crown, Gem, Gift, Globe, Mail, Palette, Settings, Shield, Skull, Star, Trophy, UserRound, Vibrate, Volume2, Music2 } from "lucide-react";
+import { ArrowRight, Bell, ChartNoAxesColumnIncreasing, ChevronsLeft, ClipboardList, Crown, Gamepad2, Gem, Gift, Globe, House, Mail, MessageSquareMore, Music2, Palette, Plus, Settings, Shield, Skull, Star, Trophy, UserRound, Users, Vibrate, Volume2, Wallet, Wrench } from "lucide-react";
 import { dollars, money, releaseRequest, releaseTiers, RequestError, requestMessage, type Account } from "@/lib/release-api";
 import { arenaSound, readAudioPreferences, saveAudioPreferences, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
 import { ReleaseExtra, type ExtraView } from "./release-extras";
@@ -52,7 +52,7 @@ function StudioIntro({ onDone }: { onDone: () => void }) {
       return image.decode();
     };
     const studioReady = preload("/sukkara-studio.webp").catch(() => undefined);
-    const assets = Promise.allSettled([preload("/snickz-loading.webp"), preload("/snickz-lobby.webp"), preload("/snickz-stadium.webp"), preload("/snickz-arena-floor.webp"), preload("/snickz-arena-head.webp"), preload("/snickz-power-icons.webp"), import("./release-arena")]);
+    const assets = Promise.allSettled([preload("/snickz-loading.webp"), preload("/snickz-lobby-gold.webp"), preload("/snickz-lobby-emblems.webp"), preload("/snickz-stadium.webp"), preload("/snickz-arena-floor.webp"), preload("/snickz-arena-head.webp"), preload("/snickz-power-icons.webp"), import("./release-arena")]);
     let assetsReady = false;
     void assets.then(() => { assetsReady = true; });
     let started: number | undefined;
@@ -93,10 +93,6 @@ function StudioIntro({ onDone }: { onDone: () => void }) {
     </div>;
 }
 
-function Brand() {
-  return <div className="release-brand" aria-label="SNICKZ"><Crown aria-hidden="true" /><strong dir="ltr">SNICKZ</strong></div>;
-}
-
 function PlayerAvatar({ name }: { name: string }) {
   return <span aria-hidden="true" className="release-avatar">
     <Shield /><span>{Array.from(name.trim())[0]?.toUpperCase() || <UserRound />}</span>
@@ -119,6 +115,7 @@ function Lobby({ account, onOpen }: { account: Account | null; onOpen: (href: st
   const [status, setStatus] = useState<TierStatus[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [notice, setNotice] = useState("");
+  const tiersRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!account) return;
     const controller = new AbortController();
@@ -142,41 +139,66 @@ function Lobby({ account, onOpen }: { account: Account | null; onOpen: (href: st
     }
     onOpen("/game?tier=" + (selection / 100).toFixed(2));
   };
+  const focusTiers = () => {
+    if (!account) { play(); return; }
+    tiersRef.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
+  };
   return <section className="release-lobby" aria-label="الرئيسية">
     <header className="release-lobby-header" dir="ltr">
-      <button className="release-player-chip" onClick={() => onOpen("/profile")} aria-label="الملف الشخصي">
-        <PlayerAvatar name={account?.display_name || ""} />
-        <span dir="auto"><b>{account?.display_name || "الملف الشخصي"}</b><small>{account?.snk_id || "إنشاء حساب"}</small></span>
+      <button type="button" className="release-player-chip" onClick={() => onOpen("/profile")} aria-label="الملف الشخصي">
+        <span className="release-avatar" aria-hidden="true" />
+        <span><bdi>{account?.display_name || "ضيف"}</bdi><small><Star aria-hidden="true" /><bdi>{account?.snk_id || "إنشاء حساب"}</bdi></small></span>
       </button>
-      <div className="release-balances">
-        <button title="المحفظة" className="release-balance-chip" onClick={() => onOpen("/wallet")}><span className="release-coin" aria-hidden="true">$</span><strong>{account ? money(account.wallet.balance_micros) : "—"}</strong><b>+</b></button>
-        <button title="رصيد SNK" className="release-balance-chip release-gem-chip" onClick={() => onOpen("/wallet")}><Gem /><strong>{account ? (account.wallet.snk_coin_micros / 1e6).toFixed(2) : "—"}</strong><b>+</b></button>
+      <div className="release-lobby-logo" aria-label="SNICKZ">
+        <strong aria-hidden="true">SNICK<span>Z</span></strong><span className="release-lobby-emblem" aria-hidden="true" />
       </div>
       <div className="release-header-actions">
-        <button className="release-icon-button" aria-label="المكافآت" onClick={() => onOpen("/roulette")}><Gift /></button>
-        <button className="release-icon-button" aria-label="الدعوات والإحالات" onClick={() => onOpen("/referrals")}><Mail /></button>
-        <button className="release-icon-button" aria-label="الإعدادات" onClick={() => onOpen("/settings")}><Settings /></button>
+        <button type="button" className="release-balance-chip" aria-label={account ? `المحفظة، ${money(account.wallet.balance_micros)} تجريبي` : "المحفظة"} onClick={() => onOpen("/wallet")}>
+          <Wallet aria-hidden="true" /><bdi>{account ? money(account.wallet.balance_micros) : "—"}</bdi><span><Plus aria-hidden="true" /></span>
+        </button>
+        <button type="button" className="release-icon-button" aria-label="إعدادات الإشعارات" onClick={() => onOpen("/settings")}><Bell /></button>
+        <button type="button" className="release-icon-button" aria-label="الدعوات والإحالات" onClick={() => onOpen("/referrals")}><Mail /></button>
+        <button type="button" className="release-icon-button" aria-label="الإعدادات" onClick={() => onOpen("/settings")}><Settings /></button>
       </div>
     </header>
-    <div className="release-lobby-logo"><Brand /></div>
-    <div className="release-lobby-body" dir="ltr">
-      <nav className="release-lobby-nav" aria-label="أقسام اللعبة">
-        <button onClick={() => onOpen("/leaderboard")}><Trophy />المتصدرون</button>
-        <button onClick={() => onOpen("/profile")}><Star />الإنجازات</button>
-        <button type="button" aria-label="تصميم الثعبان" onClick={() => onOpen("/snake")}><Palette />الثعبان</button>
-      </nav>
-      <div className="release-tier-area" dir="rtl">
-        <div className="release-tiers" dir="ltr" role="group" aria-label="فئات الجولات">
-          {releaseTiers.map(tier => <button key={tier.cents} aria-pressed={selection === tier.cents} data-featured={tier.cents === 50} className="release-tier" onClick={() => choose(tier.cents)}>
-            {tier.cents === 50 ? <span className="release-tier-feature">جولة مميزة</span> : <Crown aria-hidden="true" />}
-            <strong>{tier.cents % 100 ? dollars(tier.cents) : "$" + tier.cents / 100}</strong><small>{tier.title}</small>
-            <span className="release-coin-stack" aria-hidden="true"><i /><i /><i /></span>
-          </button>)}
-        </div>
-        <button className="release-gold-button release-play" onClick={play}>دخول الجولة <span aria-hidden="true">❯❯</span></button>
-        <p className="release-lobby-note" role="status">{notice || demoNotice}</p>
-      </div>
+    <nav className="release-lobby-nav" aria-label="أقسام اللعبة">
+      <button type="button" aria-current="page" onClick={() => onOpen("/")}><House />الرئيسية</button>
+      <button type="button" onClick={focusTiers}><Gamepad2 />الألعاب</button>
+      <button type="button" onClick={() => onOpen("/profile")}><Trophy />إحصاءاتي</button>
+      <button type="button" onClick={() => onOpen("/snake")}><Palette />التصميم</button>
+      <button type="button" onClick={() => onOpen("/roulette")}><Gift />المكافآت</button>
+      <button type="button" onClick={() => onOpen("/referrals")}><Users />الأصدقاء</button>
+      <button type="button" onClick={() => onOpen("/leaderboard")}><ChartNoAxesColumnIncreasing />المتصدرون</button>
+    </nav>
+    <div className="release-tier-heading">
+      <span className="release-tier-crown" aria-hidden="true" /><h1>اختر فئة الجولة</h1><p>جولات تجريبية</p>
     </div>
+    <div ref={tiersRef} className="release-tiers" dir="ltr" role="group" aria-label="فئات الجولات">
+      {releaseTiers.map(tier => <button type="button" key={tier.cents} aria-pressed={selection === tier.cents} data-featured={tier.cents === 50} className="release-tier" onClick={() => choose(tier.cents)}>
+        {tier.cents === 50 ? <span className="release-tier-feature">جولة مميزة</span> : <Crown aria-hidden="true" />}
+        <strong>{tier.cents % 100 ? dollars(tier.cents) : "$" + tier.cents / 100}</strong><small>{tier.title}</small>
+        <span className="release-coin-stack" aria-hidden="true"><i /><i /><i /></span>
+      </button>)}
+    </div>
+    <div className="release-lobby-promos" role="group" aria-label="المكافآت والتصميم">
+      <button type="button" className="release-promo" onClick={() => onOpen("/roulette")}>
+        <span className="release-promo-art" aria-hidden="true" /><span><b>المكافآت</b><small>أدر عجلة المكافآت</small></span>
+      </button>
+      <button type="button" className="release-promo" onClick={() => onOpen("/snake")}>
+        <span className="release-promo-art" aria-hidden="true" /><span><b>ورشة العمل</b><small>اختر ألوان ثعبانك</small></span>
+      </button>
+    </div>
+    <div className="release-lobby-entry">
+      <button type="button" className="release-gold-button release-play" onClick={play}>دخول الجولة <ChevronsLeft aria-hidden="true" /></button>
+      <p className="release-lobby-note" role="status">{notice || demoNotice}</p>
+    </div>
+    <nav className="release-lobby-dock" dir="ltr" aria-label="اختصارات اللعبة">
+      <button type="button" aria-label="الإحالات" onClick={() => onOpen("/referrals")}><MessageSquareMore /></button>
+      <button type="button" onClick={() => onOpen("/profile")}><ClipboardList /><span>إحصاءاتي</span></button>
+      <button type="button" onClick={() => onOpen("/wallet")}><Wallet /><span>المحفظة</span></button>
+      <button type="button" onClick={() => onOpen("/snake")}><Wrench /><span>ورشة العمل</span></button>
+      <button type="button" onClick={() => onOpen("/leaderboard")}><Trophy /><span>المتصدرون</span></button>
+    </nav>
   </section>;
 }
 

@@ -3,6 +3,7 @@ import { PwaInstallPrompt } from "@/components/pwa-install-prompt";
 import "./globals.css";
 import "./arcade.css";
 import "./release.css";
+import "./release-lobby.css";
 import "./release-funds.css";
 import "./release-arena.css";
 import "./release-reference.css";
