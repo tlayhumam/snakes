@@ -303,14 +303,22 @@ async def store_purchase(payload: ShopPurchaseInput, user: User = Depends(curren
     return {"id": purchase.id, "item_code": purchase.item_code, "quantity": purchase.quantity, "wallet": wallet_payload(wallet)}
 
 
+def require_vs_challenges() -> None:
+    if not settings.vs_challenges_enabled:
+        raise HTTPException(409, "تحديات المشاهير قادمة قريبًا")
+
+
 @app.get("/api/vs/challenges")
 async def vs_challenges(db: AsyncSession = Depends(get_db)) -> dict:
+    if not settings.vs_challenges_enabled:
+        return {"status": "coming_soon", "challenges": []}
     rows = (await db.execute(select(VsChallenge).where(VsChallenge.status.in_(["open", "running"])).order_by(VsChallenge.created_at.desc()).limit(20))).scalars().all()
     return {"challenges": [{"id": row.id, "title": row.title, "creator_platform_id": row.creator_platform_id, "reward_micros": row.reward_micros, "reward": display_money(row.reward_micros), "status": row.status, "participants_count": row.participants_count, "capacity": 30, "invite_enabled": row.invite_enabled} for row in rows]}
 
 
 @app.post("/api/vs/challenges", status_code=201)
 async def create_vs_challenge(payload: VsChallengeInput, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    require_vs_challenges()
     row = VsChallenge(creator_user_id=user.id, creator_platform_id=payload.creator_platform_id, title=payload.title, reward_micros=payload.reward_cents * MICROS_PER_CENT, invite_enabled=payload.invite_enabled)
     db.add(row)
     await db.commit()
@@ -320,6 +328,7 @@ async def create_vs_challenge(payload: VsChallengeInput, user: User = Depends(cu
 
 @app.post("/api/vs/challenges/{challenge_id}/join", status_code=201)
 async def join_vs_challenge(challenge_id: str, payload: VsChallengeJoinInput, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    require_vs_challenges()
     challenge = (await db.execute(select(VsChallenge).where(VsChallenge.id == challenge_id).with_for_update())).scalar_one_or_none()
     if not challenge or challenge.status != "open":
         raise HTTPException(404, "التحدي غير متاح")

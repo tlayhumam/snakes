@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     round_duration_seconds: int = 300
     matchmaking_seconds: int = 10
     round_capacity: int = Field(default=30, ge=2, le=30)
+    vs_challenges_enabled: bool = False
     live_payments_enabled: bool = False
     coinpayments_api_origin: str | None = None
     coinpayments_client_id: str | None = None

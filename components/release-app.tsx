@@ -4,10 +4,10 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CS
 import dynamic from "next/dynamic";
 import NextImage from "next/image";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Bell, ChartNoAxesColumnIncreasing, ChevronsLeft, ClipboardList, Crown, Gamepad2, Gift, House, Mail, Menu, MessageSquareMore, Palette, Plus, Settings, Shield, Star, Trophy, UserRound, Users, Wallet, Wrench } from "lucide-react";
+import { ArrowRight, Bell, ChartNoAxesColumnIncreasing, ChevronsLeft, ClipboardList, Crown, Gamepad2, Gift, History, House, LockKeyhole, Mail, Menu, MessageSquareMore, Mic, Palette, Plus, Settings, Shield, Star, Trophy, UserRound, Users, Wallet, Wrench } from "lucide-react";
 import { dollars, money, releaseRequest, releaseTiers, RequestError, requestMessage, type Account, type WalletData } from "@/lib/release-api";
 import { arenaSound, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
-import { ReleaseExtra, type ExtraView } from "./release-extras";
+import { ReleaseSnakeDesigner } from "./release-extras";
 import { readArenaPreferences } from "@/lib/arena-preferences";
 
 const Arena = dynamic(() => import("./release-arena").then(module => module.ReleaseArena), { loading: () => <Status>جارٍ تجهيز الساحة…</Status> });
@@ -19,18 +19,15 @@ const ReleaseReferrals = dynamic(() => import("./release-social-settings").then(
 const ReleaseSettings = dynamic(() => import("./release-social-settings").then(module => module.ReleaseSettings));
 const ReleaseRoulette = dynamic(() => import("./release-roulette").then(module => module.ReleaseRoulette));
 const extras = new Set(["/leaderboard", "/referrals", "/roulette", "/snake", "/vs-plus"]);
-function isExtraView(view: View): view is ExtraView { return Object.hasOwn(extraTitles, view); }
 const validDestinations = new Set(["/", "/profile", "/settings", "/wallet", "/game", "/admin", ...extras]);
 const demoNotice = "رصيد تجريبي — بلا قيمة نقدية";
-type GoldPage = "profile" | "settings" | "leaderboard" | "referrals" | "roulette";
-type View = GoldPage | "lobby" | "wallet" | "game" | "admin" | "register" | "login" | ExtraView;
+type GoldPage = "profile" | "settings" | "leaderboard" | "referrals" | "roulette" | "vs-plus";
+type View = GoldPage | "lobby" | "wallet" | "game" | "admin" | "register" | "login" | "snake";
 
 function isGoldPage(view: View): view is GoldPage {
-  return view === "profile" || view === "settings" || view === "leaderboard" || view === "referrals" || view === "roulette";
+  return view === "profile" || view === "settings" || view === "leaderboard" || view === "referrals" || view === "roulette" || view === "vs-plus";
 }
 type TierStatus = { cents: number; enabled: boolean; eligible: boolean };
-
-const extraTitles: Record<ExtraView, string> = { snake: "تصميم الثعبان", "vs-plus": "تحديات +VS" };
 
 function subscribeToLocation(callback: () => void) {
   window.addEventListener("popstate", callback);
@@ -62,7 +59,7 @@ function StudioIntro({ onDone }: { onDone: () => void }) {
       return image.decode();
     };
     const studioReady = preload("/sukkara-studio.webp").catch(() => undefined);
-    const assets = Promise.allSettled([preload("/snickz-loading.webp"), preload("/snickz-lobby-gold.webp"), preload("/snickz-lobby-emblems.webp"), preload("/snickz-stadium.webp"), preload("/snickz-arena-head.webp"), preload("/snickz-power-icons.webp"), import("./release-arena")]);
+    const assets = Promise.allSettled([preload("/snickz-loading.webp"), preload("/snickz-lobby-gold.webp"), preload("/snickz-lobby-emblems.webp"), preload("/snickz-challenges-scene.webp"), preload("/snickz-stadium.webp"), preload("/snickz-arena-head.webp"), preload("/snickz-power-icons.webp"), import("./release-arena")]);
     let assetsReady = false;
     void assets.then(() => { assetsReady = true; });
     let started: number | undefined;
@@ -140,7 +137,7 @@ function LobbyHeader({ account, onOpen, menu, onSettings }: { account: Account |
 const mainNavigation = [
   { view: "lobby", path: "/", label: "الرئيسية", icon: House },
   { view: "game", path: "/", label: "الألعاب", icon: Gamepad2 },
-  { view: "profile", path: "/profile", label: "إحصاءاتي", icon: Trophy },
+  { view: "vs-plus", path: "/vs-plus", label: "التحديات", icon: Trophy },
   { view: "snake", path: "/snake", label: "التصميم", icon: Palette },
   { view: "roulette", path: "/roulette", label: "المكافآت", icon: Gift },
   { view: "referrals", path: "/referrals", label: "الأصدقاء", icon: Users },
@@ -165,6 +162,29 @@ function GoldPageShell({ view, account, onOpen, children }: { view: GoldPage; ac
     <LobbyHeader account={account} onOpen={onOpen} onSettings={view === "settings"} menu={view === "profile" ? { expanded: menuOpen, toggle: () => setMenuOpen(open => !open) } : undefined} />
     {(view !== "profile" || menuOpen) && <LobbyNavigation view={view} onOpen={path => { setMenuOpen(false); onOpen(path); }} />}
     {children}
+  </section>;
+}
+
+function CelebrityChallenges() {
+  return <section className="rel-challenges-preview" aria-labelledby="rel-challenges-title">
+    <header className="rel-page-panel rel-challenges-heading">
+      <Crown aria-hidden="true" />
+      <span className="rel-challenges-soon">قريباً</span>
+      <h1 id="rel-challenges-title">تحديات المشاهير</h1>
+      <p><LockKeyhole aria-hidden="true" />جولات بث مباشر بدعوة خاصة · حتى ٣٠ لاعباً</p>
+    </header>
+    <div className="rel-challenges-features">
+      <article className="rel-page-panel rel-challenges-feature">
+        <Mic aria-hidden="true" />
+        <h2>إنشاء تحدٍّ</h2>
+        <p>ينظّم صانع المحتوى جولة ويدعو لاعبين من جمهوره.</p>
+      </article>
+      <article className="rel-page-panel rel-challenges-feature">
+        <History aria-hidden="true" />
+        <h2>سجل التحديات</h2>
+        <p>تظهر تفاصيل الجولات والنتائج بعد إطلاق التحديات.</p>
+      </article>
+    </div>
   </section>;
 }
 
@@ -214,6 +234,9 @@ function Lobby({ account, onOpen }: { account: Account | null; onOpen: (href: st
         <span className="release-coin-stack" aria-hidden="true"><i /><i /><i /></span>
       </button>)}
     </div>
+    <button type="button" className="release-challenges-promo" onClick={() => onOpen("/vs-plus")}>
+      <strong>تحديات المشاهير</strong><span className="rel-challenges-soon">قريباً</span>
+    </button>
     <div className="release-lobby-promos" role="group" aria-label="المكافآت والتصميم">
       <button type="button" className="release-promo" onClick={() => onOpen("/roulette")}>
         <span className="release-promo-art" aria-hidden="true" /><span><b>المكافآت</b><small>أدر عجلة المكافآت</small></span>
@@ -342,10 +365,11 @@ export function ReleaseApp({ view }: { view: View }) {
     {view === "referrals" && <><div className="rel-page-panel rel-referrals-brand" aria-hidden="true">SNICKZ</div><ReleaseReferrals account={account} /></>}
     {view === "roulette" && <ReleaseRoulette account={account} onWalletUpdate={updateWallet} />}
     {view === "leaderboard" && <ReleaseWinners account={account} />}
+    {view === "vs-plus" && <CelebrityChallenges />}
   </GoldPageShell>;
   else if (view === "wallet") page = <ReleaseWallet account={account} onHome={goHome} />;
   else if (view === "admin") page = account.role === "admin" ? <ReleaseAdmin account={account} onHome={goHome} /> : <Panel title="لوحة الإدارة" icon={<Shield />} onHome={goHome}><Status>هذه الصفحة متاحة للإدارة فقط.</Status></Panel>;
-  else if (isExtraView(view)) page = <Panel title={extraTitles[view]} icon={<Gift />} onHome={goHome}><ReleaseExtra view={view} account={account} /></Panel>;
+  else if (view === "snake") page = <Panel title="تصميم الثعبان" icon={<Palette />} onHome={goHome}><ReleaseSnakeDesigner /></Panel>;
   else if (view === "game") page = validTier ? <Arena tier={tier} onHome={goHome} /> : <Panel title="الساحة" icon={<Trophy />} onHome={goHome}><Status>الفئة المطلوبة غير متاحة.</Status></Panel>;
   else page = <Status>جارٍ تجهيز الصفحة…</Status>;
   return <main className="release" data-release-view={view} data-gold-page={goldPage} data-auto-rotate={rotateArena} onPointerDown={() => void unlockArenaAudio()}>

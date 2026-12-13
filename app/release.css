@@ -150,8 +150,3 @@ body:has(.release:not([data-release-view="settings"])) .pwa-install { display: n
   max-width: calc(100% - 2 * var(--release-safe-inline));
   max-height: calc(100% - var(--release-safe-top) - var(--release-safe-bottom));
 }
-.release-extra-row { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; padding: .5rem; margin-block: .4rem; border: 1px solid #a87b3b64; background: #1c1425; border-radius: 8px; }
-.release-extra-row > svg { width: 23px; color: var(--rel-gold); }
-.release-extra-row > strong { flex: 1; }
-.release-extra-row button { display: flex; gap: .4rem; align-items: center; }
-.release-extra-row button svg { width: 15px; }
