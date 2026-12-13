@@ -1,5 +1,6 @@
 import random
 import string
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
@@ -133,8 +134,15 @@ async def refund_survivor(db: AsyncSession, participant_id: str) -> None:
     if p.state != "alive": return
     p.state = "survived"
     if p.user_id:
-        wallet = await locked_wallet(db, p.user_id); wallet.balance_micros += p.bounty_micros
-        add_ledger(db, user_id=p.user_id, kind="survivor_refund", amount_micros=p.bounty_micros, key=f"survivor:{p.id}", round_id=p.round_id)
+        _refund_bounty(db, p, await locked_wallet(db, p.user_id))
+
+
+def _refund_bounty(db: AsyncSession, participant: Participant, wallet: Wallet) -> None:
+    wallet.balance_micros += participant.bounty_micros
+    add_ledger(
+        db, user_id=participant.user_id, kind="survivor_refund", amount_micros=participant.bounty_micros,
+        key=f"survivor:{participant.id}", round_id=participant.round_id,
+    )
 
 
 async def bank_round_progress(db: AsyncSession, participant_id: str, round_score_micros: int, stars: int, snk_coins: int) -> None:
@@ -155,6 +163,44 @@ async def bank_round_progress(db: AsyncSession, participant_id: str, round_score
         key=f"round-score:{participant.id}",
         round_id=participant.round_id,
         details={"score_micros": round_score_micros, "stars": stars, "snk_coins": snk_coins},
+    )
+
+
+@dataclass(frozen=True)
+class CashoutReceipt:
+    payout_micros: int
+    earnings_micros: int
+    balance_micros: int
+    permanent_score_micros: int
+
+
+async def settle_cashout(
+    db: AsyncSession, participant_id: str, round_score_micros: int, stars: int, snk_coins: int, kills: int,
+) -> CashoutReceipt:
+    participant = await db.get(Participant, participant_id, with_for_update=True)
+    if not participant or not participant.user_id or participant.state not in {"alive", "cashed_out"}:
+        raise RuntimeError(f"Participant {participant_id} is not available for cash-out")
+    wallet = await locked_wallet(db, participant.user_id)
+    if participant.state == "alive":
+        participant.state = "cashed_out"
+        participant.round_score_micros = round_score_micros
+        participant.earnings_micros = round_score_micros
+        participant.collected_stars = stars
+        participant.collected_snk_coins = snk_coins
+        participant.kills = kills
+        wallet.balance_micros += round_score_micros
+        wallet.snk_coin_micros += snk_coins * 30_000
+        _refund_bounty(db, participant, wallet)
+        add_ledger(
+            db, user_id=participant.user_id, kind="round_cashout", amount_micros=round_score_micros,
+            key=f"cashout:{participant.id}", round_id=participant.round_id,
+            details={"stars": stars, "snk_coins": snk_coins},
+        )
+    return CashoutReceipt(
+        payout_micros=participant.earnings_micros + participant.bounty_micros,
+        earnings_micros=participant.earnings_micros,
+        balance_micros=wallet.balance_micros,
+        permanent_score_micros=wallet.permanent_score_micros,
     )
 
 

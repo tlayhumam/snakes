@@ -139,6 +139,71 @@
 .rel-arena-wallet svg { width: 1em; height: 1em; }
 .rel-arena-wallet span { color: #e8dfc7; font-size: .75em; }
 
+.rel-snake-cashout {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: end;
+  gap: 5px;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+.rel-snake-money {
+  display: grid;
+  justify-items: center;
+  min-width: 62px;
+  padding: 3px 8px;
+  border: 1px solid #78f3a5;
+  border-radius: 8px;
+  color: #9affb4;
+  background: #05140cf0;
+  box-shadow: inset 0 0 7px #3cf68a28, 0 2px 9px #0f9b5554;
+  line-height: 1.12;
+  white-space: nowrap;
+}
+.rel-snake-money > span { color: #f0ffe9; font-size: 9px; font-weight: 800; }
+.rel-snake-money > bdi { font-size: 15px; font-weight: 950; font-variant-numeric: tabular-nums; }
+.rel-snake-cashout button {
+  min-width: 52px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid #7af3a4;
+  border-radius: 8px;
+  background: linear-gradient(#165a32, #0b2818);
+  color: #f0fff2;
+  font-size: 13px;
+  font-weight: 900;
+  white-space: nowrap;
+  touch-action: manipulation;
+  pointer-events: auto;
+}
+.rel-snake-cashout button:not(:disabled):hover { background: linear-gradient(#227141, #0c3620); }
+.rel-snake-cashout button[aria-busy="true"] { opacity: 1; color: #ffecad; border-color: #e8bd59; background: #261b0e; }
+.rel-arena-stick[aria-disabled="true"] { opacity: .68; cursor: default; }
+.rel-arena-grace {
+  position: absolute;
+  z-index: 3;
+  top: var(--arena-control-top);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid #77afe783;
+  border-radius: 8px;
+  background: #0c1929ef;
+  color: #e5f2ff;
+  font-size: clamp(10px, calc(.034 * var(--release-height)), 15px);
+  font-weight: 850;
+  pointer-events: none;
+}
+.rel-arena-grace svg { width: 1em; height: 1em; color: #8bd1ff; }
+.rel-arena-grace bdi { color: #ace3ff; font-variant-numeric: tabular-nums; }
+
 .rel-arena-banner {
   position: absolute;
   z-index: 2;
@@ -243,6 +308,11 @@
 
 .rel-arena-result h1 { margin: 0; color: var(--arena-gold); font-size: clamp(1.15rem, calc(0.05 * var(--release-height)), 2rem); line-height: 1.2; }
 .rel-arena-result p { margin: 0; color: #ffe6b7; font-size: clamp(.85rem, calc(0.028 * var(--release-height)), 1rem); }
+.rel-cashout-result { background: radial-gradient(ellipse at 50% 0%, #23543b, #101c17 66%); border-color: #6bc48d; }
+.rel-cashout-result h1, .rel-cashout-result-icon { color: #a4ffbf; }
+.rel-cashout-result p { color: #e3f7e9; }
+.rel-cashout-result p bdi { color: #a4ffbf; font-weight: 900; }
+.rel-cashout-result-icon svg { width: 27px; height: 27px; }
 .rel-arena-actions a,
 .rel-arena-actions button {
   display: inline-flex;

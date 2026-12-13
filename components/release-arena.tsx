@@ -1,11 +1,11 @@
 "use client";
 
-import { Camera, ChartNoAxesColumn, Clock3, Coins, House, Maximize, Minimize, Skull, Trophy, UserRound, Users, Zap } from "lucide-react";
+import { Camera, ChartNoAxesColumn, Clock3, Coins, House, Maximize, Minimize, Shield, Skull, Trophy, UserRound, Users, Zap } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
-  createArenaCoin, createArenaGlint, createSnakeArt,
-  drawArenaBoostTrail, drawArenaPickup, drawArenaSnake,
+  arenaFloorColor, createArenaCoin, createSnakeArt,
+  drawArenaBoostTrail, drawArenaPickup, drawArenaSnake, paintArenaFloor,
 } from "@/lib/arena-art";
 import { vibrateOnCrash } from "@/lib/crash-vibration";
 import { arenaSound, readAudioPreferences, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
@@ -15,7 +15,7 @@ type Point = [number, number];
 type Power = "speed" | "magnet" | "camera";
 type PowerPrices = Record<Power, number>;
 type Pattern = "bands" | "dots" | "stars";
-type Phase = "connecting" | "queue" | "running" | "complete" | "error";
+type Phase = "connecting" | "queue" | "running" | "complete" | "cashout-result" | "error";
 type ArenaSnake = {
   id: string;
   name: string;
@@ -30,10 +30,18 @@ type ArenaSnake = {
   alive: boolean;
   is_bot: boolean;
   round_score_micros: number;
+  cashout_value_micros?: number;
+  cashout_remaining_seconds?: number | null;
   powers: Record<Power, boolean>;
 };
 type Pickup = { id: string; kind: "star" | "snk_coin"; x: number; y: number };
-type Snapshot = { type: "snapshot"; snakes: ArenaSnake[]; pickups: Pickup[] };
+type Snapshot = {
+  type: "snapshot";
+  snakes: ArenaSnake[];
+  pickups: Pickup[];
+  opening_grace_remaining_seconds?: number;
+  cashout_available?: boolean;
+};
 type Standings = {
   participant_id: string;
   rank: number;
@@ -50,11 +58,15 @@ type Standings = {
   survived: boolean;
 };
 type RoundResult = { type: "round_complete"; top_three: Standings[]; player: Standings | null };
+type CashoutOutcome =
+  | { type: "cashout.complete"; request_id: string; payout_micros: number; balance_micros: number }
+  | { type: "cashout.failed"; request_id: string; reason: string };
 type Queue = { type: "queue.status"; participant_id: string; players: number; capacity: number; starts_in: number };
-type ArenaEvent = Queue | Snapshot | RoundResult
-  | { type: "match.start"; participant_id: string; arena_width: number; arena_height: number; players: number; human_players: number; power_prices_micros?: PowerPrices; balance_micros?: number }
+type ArenaEvent = Queue | Snapshot | RoundResult | CashoutOutcome
+  | { type: "match.start"; participant_id: string; arena_width: number; arena_height: number; players: number; human_players: number; power_prices_micros?: PowerPrices; balance_micros?: number; body_collision_grace_seconds?: number }
   | { type: "elimination"; victim_id: string; victim_name: string; killer_id: string | null; killer_name: string | null; reason: string }
   | { type: "power.activated"; code: Power; request_id: string; consumed: boolean; price_micros: number; balance_micros: number | null }
+  | { type: "cashout.started"; request_id: string; duration_seconds: number; remaining_seconds: number }
   | { type: "error"; code: string; message: string; power?: Power; request_id?: string }
   | { type: "queue.cancelled" };
 type RenderState = {
@@ -114,27 +126,25 @@ function prepareSnakes(snapshot: Snapshot, before: Snapshot | null, playerId: st
   });
 }
 
-function paintPlayerBadge(context: CanvasRenderingContext2D, score: number, x: number, y: number, head: Point) {
-  const text = "أنت  ·  " + scoreText(score);
-  context.font = "bold 14px Tahoma, sans-serif";
-  const width = Math.max(94, context.measureText(text).width + 24);
-  const left = x - width / 2;
-  if (Math.abs(head[0] - x) > 15) {
-    context.beginPath();
-    context.moveTo(x, y + 5);
-    context.lineTo(head[0], head[1]);
-    context.strokeStyle = "#ffce608f";
-    context.lineWidth = 1.4;
-    context.stroke();
-  }
-  context.fillStyle = "#171003";
-  context.fillRect(left, y - 18, width, 23);
-  context.strokeStyle = "#ffe47b";
-  context.lineWidth = 1.5;
-  context.strokeRect(left, y - 18, width, 23);
-  context.fillStyle = "#fff2a4";
+function paintOpponentBadge(context: CanvasRenderingContext2D, micros: number, x: number, y: number, bot: boolean) {
+  const text = money(micros);
+  context.font = "bold 12px Tahoma, sans-serif";
+  const width = Math.max(44, context.measureText(text).width + 14);
+  context.beginPath();
+  context.roundRect(x - width / 2, y - 20, width, 20, 6);
+  context.fillStyle = "#06130dec";
+  context.fill();
+  context.strokeStyle = "#76eaa7";
+  context.lineWidth = 1;
+  context.stroke();
+  context.fillStyle = "#91ffad";
   context.textAlign = "center";
-  context.fillText(text, x, y - 1);
+  context.fillText(text, x, y - 6);
+  if (bot) {
+    context.font = "9px Tahoma, sans-serif";
+    context.fillStyle = "#c2cfdf";
+    context.fillText("آلي", x, y + 10);
+  }
 }
 
 function scoreText(micros: number) {
@@ -158,11 +168,18 @@ function pickupSprite(color: string) {
   if (!context) return image;
   const glow = context.createRadialGradient(28, 28, 3, 28, 28, 28);
   glow.addColorStop(0, color);
-  glow.addColorStop(.28, color + "b5");
+  glow.addColorStop(.30, color + "c0");
+  glow.addColorStop(.58, color + "42");
   glow.addColorStop(1, color + "00");
   context.fillStyle = glow;
   context.fillRect(0, 0, 56, 56);
-  context.fillStyle = "#fff5ce";
+  const gleam = context.createLinearGradient(22, 18, 33, 38);
+  gleam.addColorStop(0, "#fff7ce");
+  gleam.addColorStop(.53, "#ffdf67");
+  gleam.addColorStop(1, "#df8a15");
+  context.fillStyle = gleam;
+  context.strokeStyle = "#fff4bb";
+  context.lineWidth = 1.5;
   context.beginPath();
   for (let point = 0; point < 10; point++) {
     const angle = point * Math.PI / 5 - Math.PI / 2;
@@ -171,6 +188,7 @@ function pickupSprite(color: string) {
   }
   context.closePath();
   context.fill();
+  context.stroke();
   return image;
 }
 
@@ -180,6 +198,12 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
   const [queue, setQueue] = useState<Queue | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [result, setResult] = useState<RoundResult | null>(null);
+  const [cashoutOutcome, setCashoutOutcome] = useState<CashoutOutcome | null>(null);
+  const [cashoutValue, setCashoutValue] = useState<number | null>(null);
+  const [cashoutAvailable, setCashoutAvailable] = useState(false);
+  const [cashoutPending, setCashoutPending] = useState(false);
+  const [cashoutRemaining, setCashoutRemaining] = useState<number | null>(null);
+  const [openingGrace, setOpeningGrace] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [notice, setNotice] = useState<{ text: string; elimination: boolean; at: number } | null>(null);
   const [feedback, setFeedback] = useState("");
@@ -191,6 +215,8 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
   const [knob, setKnob] = useState<Point>([0, 0]);
   const hostRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const cashoutBadgeRef = useRef<HTMLDivElement>(null);
+  const cashoutRequestRef = useRef<string | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const homeRef = useRef(onHome);
   const sceneRef = useRef<RenderState>(frameState());
@@ -227,6 +253,13 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
     setPrices(null);
     setBalance(null);
     setActive(inactivePowers);
+    setCashoutValue(null);
+    setCashoutAvailable(false);
+    setCashoutPending(false);
+    setCashoutRemaining(null);
+    setCashoutOutcome(null);
+    setOpeningGrace(0);
+    cashoutRequestRef.current = null;
     keyboardBoost.current = null;
     angleRef.current = null;
     setArenaMusic("loading");
@@ -266,6 +299,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
           scene.height = payload.arena_height;
           setPrices(payload.power_prices_micros ?? null);
           setBalance(payload.balance_micros ?? null);
+          setOpeningGrace(payload.body_collision_grace_seconds ?? 0);
           setPhase("running");
           setArenaMusic(null);
           arenaSound("start");
@@ -283,8 +317,14 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
           scene.before = scene.latest;
           scene.latest = payload;
           scene.receivedAt = now;
+          setOpeningGrace(payload.opening_grace_remaining_seconds ?? 0);
+          setCashoutAvailable(payload.cashout_available === true);
           if (player) {
             if (!player.alive) setDead(true);
+            setCashoutValue(player.alive ? player.cashout_value_micros ?? null : null);
+            if (player.cashout_remaining_seconds != null) {
+              setCashoutRemaining(Math.ceil(player.cashout_remaining_seconds));
+            }
             setActive(current => (
               current.magnet === player.powers.magnet && current.camera === player.powers.camera &&
               current.speed === player.powers.speed ? current : player.powers
@@ -295,7 +335,9 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
         case "elimination":
           if (payload.victim_id === scene.playerId) {
             setDead(true);
-            announce(payload.reason === "wall" ? "اصطدمت بحافة الساحة" : "أُقصيت من الجولة. يمكنك مواصلة المشاهدة.", true);
+            if (!cashoutRequestRef.current) {
+              announce(payload.reason === "wall" ? "اصطدمت بحافة الساحة" : "أُقصيت من الجولة. يمكنك مواصلة المشاهدة.", true);
+            }
             arenaSound("crash");
             vibrateOnCrash();
           } else if (payload.killer_id === scene.playerId) {
@@ -314,7 +356,23 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
           if (payload.consumed) announce("خُصم " + money(payload.price_micros) + " من رصيدك");
           break;
         }
+        case "cashout.started":
+          if (payload.request_id !== cashoutRequestRef.current) break;
+          setCashoutPending(false);
+          setCashoutRemaining(Math.ceil(payload.remaining_seconds));
+          break;
+        case "cashout.complete":
+        case "cashout.failed":
+          if (payload.request_id !== cashoutRequestRef.current) break;
+          finished = true;
+          cashoutRequestRef.current = null;
+          setCashoutOutcome(payload);
+          setPhase("cashout-result");
+          if (payload.type === "cashout.complete") arenaSound("win");
+          socket.close();
+          break;
         case "round_complete":
+          if (finished) break;
           finished = true;
           setResult(payload);
           setPhase("complete");
@@ -325,6 +383,13 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
             if (payload.power && pendingRef.current.get(payload.power) === payload.request_id) {
               pendingRef.current.delete(payload.power);
               setPending([...pendingRef.current.keys()]);
+            }
+            announce(payload.message);
+          } else if (payload.code === "cashout_unavailable") {
+            if (payload.request_id === cashoutRequestRef.current) {
+              cashoutRequestRef.current = null;
+              setCashoutPending(false);
+              setCashoutRemaining(null);
             }
             announce(payload.message);
           } else if (payload.code === "queue_closed") {
@@ -355,7 +420,6 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
     const coin = createArenaCoin();
     const star = pickupSprite("#ffc844");
     const art = new Map<string, ReturnType<typeof createSnakeArt>>();
-    const floor = new Image();
     const face = new Image();
     const ground = document.createElement("canvas");
     const groundPadding = 144;
@@ -364,43 +428,21 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
     const lightContext = light.getContext("2d");
     let groundReady = false;
     let faceReady = false;
-    floor.onload = () => { groundReady = false; };
     face.onload = () => { faceReady = true; art.clear(); };
-    floor.src = "/snickz-arena-floor.webp";
     face.src = "/snickz-arena-head.webp";
-    const glintColors = ["#4bedff", "#ef4eeb", "#ffcb46", "#7d86ff", "#70ff88"];
 
     const bakeGround = (arenaWidth: number, arenaHeight: number) => {
       if (!groundContext) return;
       ground.width = arenaWidth + 2 * groundPadding;
       ground.height = arenaHeight + 2 * groundPadding;
-      const terrain = floor.complete && floor.naturalWidth ? groundContext.createPattern(floor, "repeat") : null;
-      groundContext.fillStyle = terrain ?? "#0b1020";
-      groundContext.fillRect(0, 0, ground.width, ground.height);
       groundContext.translate(groundPadding, groundPadding);
+      paintArenaFloor(groundContext, arenaWidth, arenaHeight, groundPadding);
       // The camera leaves room around the player at an edge. Keep that view textured and mark the non-playable area.
-      groundContext.fillStyle = "#05061185";
+      groundContext.fillStyle = "#02050ca0";
       groundContext.fillRect(-groundPadding, -groundPadding, ground.width, groundPadding);
       groundContext.fillRect(-groundPadding, arenaHeight, ground.width, groundPadding);
       groundContext.fillRect(-groundPadding, 0, groundPadding, arenaHeight);
       groundContext.fillRect(arenaWidth, 0, groundPadding, arenaHeight);
-      glintColors.forEach((color, band) => {
-        const sprite = createArenaGlint(color);
-        groundContext.fillStyle = color;
-        for (let i = 0; i < 51; i++) {
-          const x = ((i * 371 + band * 137 + 51) % 1400) / 1400 * arenaWidth;
-          const y = ((i * 173 + band * 83 + 77) % 900) / 900 * arenaHeight;
-          if (i % 4 === 0) {
-            const size = 17 + (i % 7) * 2.8;
-            groundContext.globalAlpha = .8;
-            groundContext.drawImage(sprite, x - size / 2, y - size / 2, size, size);
-          } else {
-            groundContext.globalAlpha = .5;
-            groundContext.fillRect(x, y, 1 + i % 3 * .32, 1);
-          }
-        }
-      });
-      groundContext.globalAlpha = 1;
       groundContext.strokeStyle = "#f4a74733";
       groundContext.lineWidth = 9;
       groundContext.strokeRect(4, 4, arenaWidth - 8, arenaHeight - 8);
@@ -423,12 +465,22 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
     let player: ArenaSnake | undefined;
     let anchor: VisibleSnake | undefined;
     let controlsRight = 0;
+    let safeTop = 0, safeRight = 0, safeBottom = 0;
+    let badgeWidth = 0, badgeHeight = 0;
     const controls = canvas.parentElement?.querySelector<HTMLElement>(".rel-arena-top");
+    const dock = canvas.parentElement?.querySelector<HTMLElement>(".rel-arena-dock");
+    const wallet = canvas.parentElement?.querySelector<HTMLElement>(".rel-arena-wallet");
+    const cashoutBadge = cashoutBadgeRef.current;
 
     const resize = () => {
       const nextWidth = canvas.clientWidth, nextHeight = canvas.clientHeight;
       if (!nextWidth || !nextHeight) return;
-      if (controls) controlsRight = controls.offsetLeft + controls.offsetWidth;
+      controlsRight = Math.max(controls ? controls.offsetLeft + controls.offsetWidth : 0, dock ? dock.offsetLeft + dock.offsetWidth : 0);
+      safeTop = controls?.offsetTop ?? 6;
+      safeRight = wallet ? nextWidth - wallet.offsetLeft - wallet.offsetWidth : 6;
+      safeBottom = dock ? nextHeight - dock.offsetTop - dock.offsetHeight : 6;
+      badgeWidth = cashoutBadge?.offsetWidth ?? 0;
+      badgeHeight = cashoutBadge?.offsetHeight ?? 0;
       const scale = Math.min(window.devicePixelRatio || 1, 2.25, Math.sqrt(1_450_000 / (nextWidth * nextHeight)));
       if (width === nextWidth && height === nextHeight && dpr === scale) return;
       width = nextWidth;
@@ -437,26 +489,22 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       if (!lightContext) return;
-      // Bake the soft light overlays at low resolution. They never change while the view size is stable.
+      // Bake the vignette at low resolution once per view size.
       light.width = Math.ceil(width / 3);
       light.height = Math.ceil(height / 3);
       const w = light.width, h = light.height;
-      const lighting = lightContext.createRadialGradient(w * .44, h * .42, 0, w * .49, h * .49, Math.max(w, h) * .69);
-      lighting.addColorStop(0, "#1769aa44");
-      lighting.addColorStop(.42, "#07102500");
-      lighting.addColorStop(1, "#020409e0");
-      lightContext.fillStyle = lighting;
-      lightContext.fillRect(0, 0, w, h);
-      const mist = lightContext.createRadialGradient(w * .78, h * .23, 0, w * .78, h * .23, Math.max(w, h) * .58);
-      mist.addColorStop(0, "#9726d039");
-      mist.addColorStop(.58, "#451d7420");
-      mist.addColorStop(1, "#28134a00");
-      lightContext.fillStyle = mist;
+      const shade = lightContext.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, Math.hypot(w, h) / 2);
+      shade.addColorStop(0, "#01040800");
+      shade.addColorStop(.55, "#01040800");
+      shade.addColorStop(1, "#01040870");
+      lightContext.fillStyle = shade;
       lightContext.fillRect(0, 0, w, h);
     };
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
     if (controls) observer.observe(controls);
+    if (dock) observer.observe(dock);
+    if (cashoutBadge) observer.observe(cashoutBadge);
     resize();
 
     const render = (now: number) => {
@@ -475,6 +523,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
         snakes = prepareSnakes(state, scene.before, scene.playerId);
         player = state.snakes.find(snake => snake.id === scene.playerId);
         anchor = snakes.find(snake => snake.current.id === scene.playerId) ?? snakes[0];
+        if (cashoutBadge) cashoutBadge.style.visibility = player?.alive && player.cashout_value_micros != null ? "visible" : "hidden";
       }
       const amount = Math.min(1, (now - scene.receivedAt) / 100);
       const focusX = anchor ? interpolate(anchor.previous?.x ?? anchor.current.x, anchor.current.x, amount) : player?.x ?? scene.width / 2;
@@ -502,7 +551,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
       }
 
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
-      context.fillStyle = "#080a14";
+      context.fillStyle = arenaFloorColor;
       context.fillRect(0, 0, width, height);
       context.setTransform(worldScale, 0, 0, worldScale, cameraX, cameraY);
       if (groundReady) {
@@ -549,16 +598,19 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
         drawArenaSnake(context, points, artVariant, snake.size, isPlayer, priorAngle + turn * amount);
 
         const [headX, headY] = points[points.length - 1];
-        if (isPlayer) {
-          const badgeX = Math.max(left + 72 + controlsRight / zoom, Math.min(right - 72, headX));
-          const above = headY - snake.size * 2.56;
-          paintPlayerBadge(context, snake.round_score_micros, badgeX,
-            above >= top + 21 ? above : headY + snake.size * 2.35, [headX, headY - snake.size * 1.15]);
-        } else if (snake.is_bot && headX >= left && headX <= right && headY >= top && headY <= bottom) {
-          context.font = "10px Tahoma, sans-serif";
-          context.textAlign = "center";
-          context.fillStyle = "#c2cfdf";
-          context.fillText("آلي", headX, headY - snake.size);
+        const headScreenX = (headX - left) * zoom;
+        const badgeEdge = (headY - top - snake.size * 1.75) * zoom;
+        if (isPlayer && cashoutBadge) {
+          const maxX = width - safeRight - badgeWidth;
+          const tagX = Math.min(maxX, Math.max(Math.min(controlsRight + 6, maxX), headScreenX - badgeWidth / 2));
+          const above = badgeEdge - badgeHeight;
+          const tagY = Math.max(safeTop, Math.min(height - safeBottom - badgeHeight,
+            above >= safeTop ? above : (headY - top + snake.size * 1.7) * zoom));
+          cashoutBadge.style.transform = `translate3d(${Math.round(tagX)}px, ${Math.round(tagY)}px, 0)`;
+        } else if (snake.cashout_value_micros != null && headScreenX >= 0 && headScreenX <= width && badgeEdge >= -15 && badgeEdge <= height + 10) {
+          context.setTransform(dpr, 0, 0, dpr, 0, 0);
+          paintOpponentBadge(context, snake.cashout_value_micros, headScreenX, Math.max(21, badgeEdge - (snake.is_bot ? 7 : 0)), snake.is_bot);
+          context.setTransform(worldScale, 0, 0, worldScale, cameraX, cameraY);
         }
       }
       frame++;
@@ -567,19 +619,33 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
     return () => {
       cancelAnimationFrame(animation);
       observer.disconnect();
-      floor.onload = null;
       face.onload = null;
     };
   }, [phase, transmit]);
 
+  const controlsLocked = dead || cashoutPending || cashoutRemaining !== null;
+
+  const startCashout = () => {
+    if (controlsLocked || cashoutRequestRef.current || !cashoutAvailable || !cashoutValue) return;
+    const requestId = crypto.randomUUID();
+    if (!transmit({ type: "cashout.request", request_id: requestId })) return;
+    cashoutRequestRef.current = requestId;
+    angleRef.current = null;
+    heldArrows.current.clear();
+    keyboardBoost.current = null;
+    steeringPointer.current = null;
+    setKnob([0, 0]);
+    setCashoutPending(true);
+  };
+
   const tryPower = useCallback((code: Power, held = false) => {
-    if (phase !== "running" || dead || !prices || active[code] || pendingRef.current.has(code)) return;
+    if (phase !== "running" || controlsLocked || cashoutRequestRef.current || !prices || active[code] || pendingRef.current.has(code)) return;
     const requestId = crypto.randomUUID();
     if (!transmit({ type: "power.activate", code, request_id: requestId, held })) return;
     pendingRef.current.set(code, requestId);
     setPending([...pendingRef.current.keys()]);
     return requestId;
-  }, [active, dead, phase, prices, transmit]);
+  }, [active, controlsLocked, phase, prices, transmit]);
 
   const releaseBoost = useCallback(() => {
     if (!keyboardBoost.current) return;
@@ -599,6 +665,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
       if (event.target instanceof HTMLElement && (event.target.matches("input,textarea,select") || event.target.isContentEditable)) return;
       if (arenaKeys[event.key]) {
         event.preventDefault();
+        if (controlsLocked || cashoutRequestRef.current) return;
         held.add(event.key);
         updateAngle();
       } else if (event.code === "Space" && !(event.target instanceof HTMLElement && event.target.closest("button"))) {
@@ -622,7 +689,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
       window.removeEventListener("keyup", up);
       window.removeEventListener("blur", blur);
     };
-  }, [phase, releaseBoost, tryPower]);
+  }, [controlsLocked, phase, releaseBoost, tryPower]);
 
   useEffect(() => {
     const fullscreenRoot = hostRef.current?.closest(".release");
@@ -703,6 +770,19 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
     onPointerDown={() => void unlockArenaAudio()}>
     {phase === "running" && <>
       <canvas ref={canvasRef} className="rel-arena-canvas" aria-label="ميدان اللعب" />
+      <div className="rel-snake-cashout" ref={cashoutBadgeRef} dir="ltr">
+        <div className="rel-snake-money" aria-label="قيمة السحب التجريبية">
+          <span>أنت</span><bdi>{cashoutValue === null ? "—" : money(cashoutValue)}</bdi>
+        </div>
+        <button type="button" dir="rtl" disabled={controlsLocked || !cashoutAvailable || !cashoutValue}
+          aria-label="سحب قيمة الثعبان إلى المحفظة التجريبية" aria-busy={cashoutPending || cashoutRemaining !== null}
+          onPointerDown={event => event.currentTarget.setPointerCapture(event.pointerId)} onClick={startCashout}>
+          {cashoutRemaining !== null && cashoutRemaining > 0 ? `سحب · ${cashoutRemaining} ث` : cashoutPending || cashoutRemaining !== null ? "جارٍ السحب…" : "سحب"}
+        </button>
+      </div>
+      {openingGrace > 0 && <div className="rel-arena-grace" role="timer" aria-label="حماية بداية الجولة">
+        <Shield aria-hidden="true" /><span>حماية البداية</span><bdi>{openingGrace}</bdi>
+      </div>}
       <div className="rel-arena-top" dir="ltr">
         <div className="rel-arena-powers" role="group" aria-label="أدوات الجولة">
           {powers.map(({ code, label, text }) => {
@@ -712,7 +792,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
             return <button type="button" key={code} data-power={code}
               aria-label={stoppingCamera ? "إيقاف الرؤية الواسعة" : `${label}${price ? ` · ${price} من الرصيد التجريبي` : ""}`}
               aria-pressed={active[code]} aria-busy={purchasing}
-              disabled={dead || !prices || purchasing || (active[code] && !stoppingCamera)}
+              disabled={controlsLocked || !prices || purchasing || (active[code] && !stoppingCamera)}
               onClick={() => stoppingCamera ? transmit({ type: "power.release", code }) : tryPower(code)}>
               {code === "camera" ? <Camera aria-hidden="true" /> : <span className="rel-arena-power-art" aria-hidden="true" />}
               <span className="rel-arena-power-copy"><span>{text}</span><bdi>{purchasing ? "…" : stoppingCamera ? "إيقاف" : price}</bdi></span>
@@ -730,15 +810,15 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
         <Coins aria-hidden="true" /><bdi>{money(balance)}</bdi><span>تجريبي</span>
       </div>}
       <div className="rel-arena-dock" dir="ltr">
-        <div className="rel-arena-stick" aria-label="عصا التوجيه" role="group" aria-disabled={dead}
+        <div className="rel-arena-stick" aria-label="عصا التوجيه" role="group" aria-disabled={controlsLocked}
           onPointerDown={event => {
-            if (dead || steeringPointer.current !== null) return;
+            if (controlsLocked || cashoutRequestRef.current || steeringPointer.current !== null) return;
             event.preventDefault();
             steeringPointer.current = event.pointerId;
             event.currentTarget.setPointerCapture(event.pointerId);
             steer(event);
           }}
-          onPointerMove={event => { if (!dead && steeringPointer.current === event.pointerId) steer(event); }}
+          onPointerMove={event => { if (!controlsLocked && !cashoutRequestRef.current && steeringPointer.current === event.pointerId) steer(event); }}
           onPointerUp={stopSteering} onPointerCancel={stopSteering} onLostPointerCapture={stopSteering}>
           <div className="rel-arena-knob" style={{ transform: `translate(calc(-50% + ${knob[0]}px), calc(-50% + ${knob[1]}px))` }} />
         </div>
@@ -777,6 +857,14 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
         <button type="button" onClick={onHome}>الرئيسية</button>
       </div>
     </div>}
+    {phase === "cashout-result" && cashoutOutcome && <section className="rel-arena-result rel-cashout-result" aria-labelledby="cashout-result-title">
+      <div className="rel-cashout-result-icon" aria-hidden="true">{cashoutOutcome.type === "cashout.complete" ? <Coins /> : <Skull />}</div>
+      <h1 id="cashout-result-title">{cashoutOutcome.type === "cashout.complete" ? "تم السحب بنجاح" : "انتهت محاولة السحب"}</h1>
+      {cashoutOutcome.type === "cashout.complete"
+        ? <p>أُضيف <bdi>{money(cashoutOutcome.payout_micros)}</bdi> إلى محفظتك التجريبية. الرصيد <bdi>{money(cashoutOutcome.balance_micros)}</bdi>.</p>
+        : <p>{cashoutOutcome.reason === "wall" ? "اصطدمت بحافة الساحة أثناء السحب." : cashoutOutcome.reason === "disconnect" ? "انقطع الاتصال أثناء السحب." : "أُقصيت أثناء السحب."} قيمة السحب <bdi>{money(0)}</bdi>.</p>}
+      <div className="rel-arena-actions"><button type="button" onClick={onHome}>العودة إلى الرئيسية</button></div>
+    </section>}
     {phase === "complete" && result && <section className="rel-arena-result rel-arena-result-podium" aria-labelledby="arena-result-title">
       <header className="rel-arena-ribbon"><Trophy aria-hidden="true" /><h1 id="arena-result-title">انتهت الجولة</h1></header>
       <ol className="rel-arena-podium" data-finalists={result.top_three.length} aria-label="المراكز الأولى">

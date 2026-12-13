@@ -363,7 +363,10 @@ async def save_settings(payload: SettingsInput, user: User = Depends(current_use
 async def admin_metrics(_: User = Depends(admin_user), db: AsyncSession = Depends(get_db)) -> dict:
     rounds_by_tier = (await db.execute(select(Round.tier_cents, func.count(Round.id)).group_by(Round.tier_cents))).all()
     platform = (await db.execute(select(func.coalesce(func.sum(LedgerEntry.amount_micros), 0)).where(LedgerEntry.user_id.is_(None)))).scalar_one()
-    payouts = (await db.execute(select(func.coalesce(func.sum(LedgerEntry.amount_micros), 0)).where(LedgerEntry.kind.in_(["kill_reward", "bot_kill_reward"])))).scalar_one()
+    payouts = (await db.execute(
+        select(func.coalesce(func.sum(LedgerEntry.amount_micros), 0))
+        .where(LedgerEntry.kind.in_(["kill_reward", "bot_kill_reward", "round_cashout"]))
+    )).scalar_one()
     active = (await db.execute(select(func.count(Round.id)).where(Round.state == "running"))).scalar_one()
     return {"active_rounds": active, "rounds_by_tier": {str(tier): count for tier, count in rounds_by_tier}, "platform_micros": platform, "platform": display_money(platform), "player_payouts_micros": payouts, "player_payouts": display_money(payouts)}
 
@@ -385,7 +388,7 @@ async def decide_withdrawal(withdrawal_id: str, payload: WithdrawalDecision, adm
     return {"id": row.id, "status": row.status}
 
 
-def power_request_id(value: object) -> str | None:
+def arena_request_id(value: object) -> str | None:
     if not isinstance(value, str) or len(value) != 36:
         return None
     try:
@@ -439,9 +442,20 @@ async def game_socket(websocket: WebSocket, tier_cents: int) -> None:
                 })
             elif event_type == "ping":
                 await websocket.send_json({"type": "pong", "at": event.get("at")})
+            elif event_type == "cashout.request":
+                request_id = arena_request_id(event.get("request_id"))
+                try:
+                    if request_id is None:
+                        raise HTTPException(422, "طلب سحب القيمة غير صالح")
+                    await websocket.send_json(await room.request_cashout(participant.id, request_id))
+                except HTTPException as exc:
+                    await websocket.send_json({
+                        "type": "error", "code": "cashout_unavailable", "request_id": request_id,
+                        "message": exc.detail,
+                    })
             elif event_type == "power.activate":
                 code = event.get("code")
-                request_id = power_request_id(event.get("request_id"))
+                request_id = arena_request_id(event.get("request_id"))
                 held = event.get("held", False)
                 if not isinstance(code, str) or code not in ARENA_POWER_PRICES_MICROS or request_id is None or type(held) is not bool:
                     await websocket.send_json({
@@ -467,7 +481,7 @@ async def game_socket(websocket: WebSocket, tier_cents: int) -> None:
                         "message": "تعذّر تأكيد شراء الميزة الآن",
                     })
             elif event_type == "power.release" and event.get("code") in ("speed", "camera"):
-                room.release_power(participant.id, event["code"], power_request_id(event.get("request_id")))
+                room.release_power(participant.id, event["code"], arena_request_id(event.get("request_id")))
     except WebSocketDisconnect:
         pass
     except HTTPException as exc:

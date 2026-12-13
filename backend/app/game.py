@@ -17,7 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .config import get_settings
 from .database import SessionLocal
 from .domain import EntrySplit, split_star_value
-from .economy import ARENA_POWER_PRICES_MICROS, bank_round_progress, purchase_arena_power, record_star_drop, refund_survivor, reserve_entry
+from .economy import (
+    ARENA_POWER_PRICES_MICROS, bank_round_progress, purchase_arena_power, record_star_drop,
+    refund_survivor, reserve_entry, settle_cashout,
+)
 from .models import AppSetting, Participant, Round, SnakeProfile, Tier, User, Wallet
 from .transactions import run_transaction
 
@@ -27,7 +30,8 @@ CELL = 48
 BASE_SPEED = 140
 BOOST_SPEED = 215
 BOOST_SECONDS = 5
-BODY_COLLISION_GRACE_SECONDS = 2
+BODY_COLLISION_GRACE_SECONDS = 5
+CASHOUT_SECONDS = 5
 WALL_MARGIN = 10
 SNK_COIN_MICROS = 30_000
 STAR_COUNT = 8
@@ -82,6 +86,10 @@ class SnakeState:
     camera_active: bool = False
     last_sequence: int = 0
     death_reason: str | None = None
+    cashout_request_id: str | None = None
+    cashout_deadline: float | None = None
+    cashout_event: dict | None = None
+    cashed_out: bool = False
 
 
 @dataclass
@@ -159,6 +167,17 @@ class GameRoom:
             angle += random.uniform(-math.pi / 12, math.pi / 12)
         else:
             angle = random.uniform(-math.pi, math.pi)
+        opening_x = center_x + opening_travel * math.cos(angle)
+        opening_y = center_y + opening_travel * math.sin(angle)
+        safety_margin = WALL_MARGIN + SPAWN_RADIUS
+        if not (
+            safety_margin < opening_x < ARENA_WIDTH - safety_margin
+            and safety_margin < opening_y < ARENA_HEIGHT - safety_margin
+        ):
+            # Cross the longer dimension when aiming at the center would reach a wall too soon.
+            horizontal = 1 if center_x < ARENA_WIDTH / 2 else -1
+            vertical = .125 if center_y < ARENA_HEIGHT / 2 else -.125
+            angle = math.atan2(vertical, horizontal)
         turn = random.choice((-1, 1))
         end_angle = angle - turn * math.pi / 2
         sweep_per_segment = turn * SPAWN_SPACING / SPAWN_RADIUS
@@ -256,6 +275,7 @@ class GameRoom:
             "players": self.capacity, "human_players": human_players, "mode": "demo",
             "arena_width": ARENA_WIDTH, "arena_height": ARENA_HEIGHT,
             "body_collision_grace_seconds": BODY_COLLISION_GRACE_SECONDS,
+            "cashout_duration_seconds": CASHOUT_SECONDS,
             "power_prices_micros": ARENA_POWER_PRICES_MICROS,
         }
         await asyncio.gather(*(
@@ -302,7 +322,8 @@ class GameRoom:
 
     def input(self, participant_id: str, angle: float, sequence: int) -> None:
         snake = self.snakes.get(participant_id)
-        if self.state == "running" and snake and snake.alive and math.isfinite(angle) and sequence > snake.last_sequence:
+        if (self.state == "running" and snake and snake.alive and snake.cashout_deadline is None
+            and math.isfinite(angle) and sequence > snake.last_sequence):
             snake.angle = angle % math.tau; snake.last_sequence = sequence
 
     def _remaining_players(self, *, exclude_pending: bool = False) -> int:
@@ -311,12 +332,76 @@ class GameRoom:
             for snake in self.snakes.values()
         )
 
+    def _cashout_open(self, elapsed: float) -> bool:
+        return (
+            self.state == "running"
+            and BODY_COLLISION_GRACE_SECONDS <= elapsed < self.duration - CASHOUT_SECONDS
+            and self._remaining_players(exclude_pending=True) > 1
+        )
+
+    async def request_cashout(self, participant_id: str, request_id: str) -> dict:
+        async with self._lock:
+            snake = self.snakes.get(participant_id)
+            now = time.monotonic()
+            if snake and snake.cashout_request_id == request_id:
+                if snake.cashout_event:
+                    return snake.cashout_event
+                return self._cashout_started(snake, now)
+            if (
+                not snake or not snake.alive or snake.is_bot or not snake.user_id
+                or not self.started_at or not self._cashout_open(now - self.started_at)
+                or snake.id in self._pending_deaths or snake.cashout_request_id is not None
+            ):
+                raise HTTPException(409, "لا يمكنك سحب قيمة الأفعى الآن")
+            snake.cashout_request_id = request_id
+            snake.cashout_deadline = now + CASHOUT_SECONDS
+            return self._cashout_started(snake, now)
+
+    @staticmethod
+    def _cashout_started(snake: SnakeState, now: float) -> dict:
+        return {
+            "type": "cashout.started", "request_id": snake.cashout_request_id, "duration_seconds": CASHOUT_SECONDS,
+            "remaining_seconds": max(0, (snake.cashout_deadline or now) - now),
+        }
+
+    async def _complete_cashouts(self, now: float) -> None:
+        due = [
+            snake for snake in self.snakes.values()
+            if snake.alive and snake.cashout_deadline is not None and snake.cashout_deadline <= now
+        ]
+        if not due:
+            return
+        announcements = []
+        async with self._lock:
+            if self.state != "running":
+                return
+            for snake in due:
+                if not snake.alive:
+                    continue
+                receipt = await run_transaction(lambda db: settle_cashout(
+                    db, snake.id, snake.round_score_micros, snake.collected_stars, snake.collected_snk_coins, snake.kills,
+                ))
+                snake.alive = False
+                snake.cashed_out = True
+                snake.cashout_deadline = None
+                snake.earnings_micros = receipt.earnings_micros
+                player = next(entry for entry in self.standings() if entry["participant_id"] == snake.id)
+                snake.cashout_event = {
+                    "type": "cashout.complete", "request_id": snake.cashout_request_id,
+                    "player": player, "payout_micros": receipt.payout_micros,
+                    "balance_micros": receipt.balance_micros, "permanent_score_micros": receipt.permanent_score_micros,
+                }
+                if websocket := self.websockets.get(snake.id):
+                    announcements.append((websocket, snake.cashout_event))
+        await asyncio.gather(*(self._send(websocket, event) for websocket, event in announcements))
+
     async def activate_power(self, participant_id: str, code: str, request_id: str, *, held: bool) -> tuple[bool, int | None]:
         async with self._lock:
             snake = self.snakes.get(participant_id)
             now = time.monotonic()
             if (self.state != "running" or not snake or not snake.alive or snake.is_bot or not snake.user_id
-                or snake.id in self._pending_deaths or self._remaining_players(exclude_pending=True) <= 1
+                or snake.cashout_deadline is not None or snake.id in self._pending_deaths
+                or self._remaining_players(exclude_pending=True) <= 1
                 or (self.started_at and now - self.started_at >= self.duration)):
                 raise HTTPException(409, "لا يمكنك استخدام الميزة الآن")
             if code not in ARENA_POWER_PRICES_MICROS or (held and code != "speed"):
@@ -343,13 +428,18 @@ class GameRoom:
 
     def release_power(self, participant_id: str, code: str, request_id: str | None) -> None:
         snake = self.snakes.get(participant_id)
-        if not snake:
+        if not snake or snake.cashout_deadline is not None:
             return
         if code == "speed" and request_id is not None and request_id == snake.held_speed_request_id:
             snake.speed_active_until = 0.0
             snake.held_speed_request_id = None
         elif code == "camera":
             snake.camera_active = False
+
+    def _last_survivor_ends_round(self) -> bool:
+        return self._remaining_players() <= 1 and not any(
+            snake.alive and snake.cashout_deadline is not None for snake in self.snakes.values()
+        )
 
     async def _game_loop(self) -> None:
         tick = 0
@@ -358,11 +448,15 @@ class GameRoom:
             while self.state == "running":
                 before = time.monotonic()
                 elapsed = before - self.started_at
-                if elapsed >= self.duration or self._remaining_players() <= 1:
+                if elapsed >= self.duration:
+                    await self._complete_cashouts(before)
                     break
-                await self._simulate(step, allow_body_collisions=tick * step >= BODY_COLLISION_GRACE_SECONDS)
-                # Resolve every collision from the tick before declaring a survivor.
-                if self._remaining_players() <= 1:
+                if self._last_survivor_ends_round():
+                    break
+                await self._simulate(step, allow_body_collisions=elapsed >= BODY_COLLISION_GRACE_SECONDS)
+                # Resolve all collisions in the tick before approving departures or declaring a survivor.
+                await self._complete_cashouts(before)
+                if self._last_survivor_ends_round():
                     break
                 tick += 1
                 if tick % 2 == 0:
@@ -463,6 +557,7 @@ class GameRoom:
             self.pickups.pop(pickup_id, None)
 
     async def _eliminate(self, victim: SnakeState, killer: SnakeState | None, *, reason: str) -> None:
+        failed_cashout = None
         async with self._lock:
             if not victim.alive or self.state != "running":
                 return
@@ -470,6 +565,13 @@ class GameRoom:
             victim.speed_active_until = 0.0
             victim.held_speed_request_id = None
             victim.death_reason = reason
+            if victim.cashout_deadline is not None:
+                victim.cashout_deadline = None
+                victim.collected_snk_coins = 0
+                failed_cashout = victim.cashout_event = {
+                    "type": "cashout.failed", "request_id": victim.cashout_request_id,
+                    "reason": reason, "round_score_micros": 0, "payout_micros": 0,
+                }
             dropped_micros = victim.bounty_micros + victim.round_score_micros
             values = split_star_value(dropped_micros, STAR_COUNT)
             trail = victim.body[::max(1, len(victim.body) // STAR_COUNT)] or [(victim.x, victim.y)]
@@ -496,6 +598,8 @@ class GameRoom:
             "killer_is_bot": killer.is_bot if killer else False,
             "dropped_stars": STAR_COUNT, "dropped_micros": dropped_micros,
         })
+        if failed_cashout and (websocket := self.websockets.get(victim.id)):
+            await self._send(websocket, failed_cashout)
 
     def snapshot(self, elapsed: float) -> dict:
         now = time.monotonic()
@@ -504,6 +608,8 @@ class GameRoom:
             "round_id": self.round_id,
             "server_time": time.time(),
             "remaining": max(0, self.duration - int(elapsed)),
+            "opening_grace_remaining_seconds": max(0, math.ceil(BODY_COLLISION_GRACE_SECONDS - elapsed)),
+            "cashout_available": self._cashout_open(elapsed),
             "alive_players": self._remaining_players(),
             "snakes": [self._snake_snapshot(snake, now) for snake in self.snakes.values()],
             "pickups": [
@@ -528,6 +634,10 @@ class GameRoom:
             "color": snake.color, "accent": snake.accent, "pattern": snake.pattern,
             "alive": snake.alive, "is_bot": snake.is_bot, "kills": snake.kills,
             "death_reason": snake.death_reason, "round_score_micros": snake.round_score_micros,
+            "cashout_value_micros": snake.round_score_micros + snake.bounty_micros if snake.alive else 0,
+            "cashout_remaining_seconds": (
+                max(0, snake.cashout_deadline - now) if snake.cashout_deadline is not None else None
+            ),
             "collected_stars": snake.collected_stars, "collected_snk_coins": snake.collected_snk_coins,
             "powers": {"magnet": snake.magnet_active_until > now,
                        "speed": snake.speed_active_until > now, "camera": snake.camera_active},
@@ -588,8 +698,9 @@ class GameRoom:
         ranked = sorted(
             self.snakes.values(),
             key=lambda snake: (
-                -(snake.round_score_micros if snake.alive else 0),
                 not snake.alive,
+                not snake.cashed_out,
+                -(snake.round_score_micros if snake.alive or snake.cashed_out else 0),
                 -snake.kills,
                 -len(snake.body),
                 snake.is_bot,
@@ -598,12 +709,13 @@ class GameRoom:
         )
         return [
             {"participant_id": snake.id, "name": snake.name, "rank": rank, "kills": snake.kills,
-             "round_score_micros": snake.round_score_micros if snake.alive else 0,
+             "round_score_micros": snake.round_score_micros if snake.alive or snake.cashed_out else 0,
              "earnings_micros": snake.earnings_micros,
-             "refunded_bounty_micros": snake.bounty_micros if snake.alive and not snake.is_bot else 0,
+             "refunded_bounty_micros": snake.bounty_micros if (snake.alive or snake.cashed_out) and not snake.is_bot else 0,
              "collected_stars": snake.collected_stars, "collected_snk_coins": snake.collected_snk_coins,
              "size": self._snake_size(snake), "segments": len(snake.body),
-             "survived": snake.alive, "is_bot": snake.is_bot, "death_reason": snake.death_reason}
+             "survived": snake.alive or snake.cashed_out, "cashed_out": snake.cashed_out,
+             "is_bot": snake.is_bot, "death_reason": snake.death_reason}
             for rank, snake in enumerate(ranked, start=1)
         ]
 
@@ -634,6 +746,7 @@ class GameRoom:
                 "top_three": rankings[:3], "player": by_player.get(pid), **outcome,
             })
             for pid, websocket in tuple(self.websockets.items())
+            if (snake := self.snakes.get(pid)) is None or not snake.cashout_event
         ))
         await self.broadcast({"type": "round.end", "round_id": self.round_id, "leaderboard": rankings[:5], **outcome})
 
@@ -642,7 +755,8 @@ class GameRoom:
         if not row or row.state != "running":
             raise RuntimeError(f"Round {self.round_id} is not available for settlement")
         humans = sorted(
-            (snake for snake in self.snakes.values() if not snake.is_bot), key=lambda snake: snake.user_id or "",
+            (snake for snake in self.snakes.values() if not snake.is_bot and not snake.cashed_out),
+            key=lambda snake: snake.user_id or "",
         )
         for snake in humans:
             await bank_round_progress(

@@ -406,30 +406,96 @@ export function drawArenaBoostTrail(
   ctx.restore();
 }
 
-export function createArenaGlint(color: string) {
+export const arenaFloorColor = "#050a11";
+
+const stoneShades = [
+  ["#122030", "#0c1725", "#09121e"],
+  ["#111d2c", "#0b1622", "#08111b"],
+  ["#142233", "#0d1928", "#09121d"],
+  ["#101b2a", "#0a1421", "#080f1a"],
+] as const;
+
+function paintArenaStone(ctx: CanvasRenderingContext2D, x: number, y: number, sample: () => number) {
+  const radiusX = 41 + sample() * 9;
+  const radiusY = 36 + sample() * 10;
+  const rotation = (sample() - .5) * .68;
+  const corners: Point[] = Array.from({ length: 6 }, (_, index) => {
+    const angle = index * Math.PI / 3 + rotation;
+    const shape = .87 + sample() * .23;
+    return [x + Math.cos(angle) * radiusX * shape, y + Math.sin(angle) * radiusY * shape];
+  });
+  const stone = new Path2D();
+  for (let index = 0; index < corners.length; index++) {
+    const [px, py] = corners[(index + corners.length - 1) % corners.length];
+    const [cx, cy] = corners[index];
+    const [nx, ny] = corners[(index + 1) % corners.length];
+    const entryX = cx + (px - cx) * .2, entryY = cy + (py - cy) * .2;
+    if (index === 0) stone.moveTo(entryX, entryY);
+    else stone.lineTo(entryX, entryY);
+    stone.quadraticCurveTo(cx, cy, cx + (nx - cx) * .2, cy + (ny - cy) * .2);
+  }
+  stone.closePath();
+
+  const shade = stoneShades[Math.floor(sample() * stoneShades.length)];
+  const light = ctx.createLinearGradient(x - radiusX * .4, y - radiusY, x + radiusX * .4, y + radiusY);
+  light.addColorStop(0, shade[0]);
+  light.addColorStop(.46, shade[1]);
+  light.addColorStop(1, shade[2]);
+  ctx.fillStyle = light;
+  ctx.fill(stone);
+  ctx.strokeStyle = "#14223942";
+  ctx.lineWidth = 2;
+  ctx.stroke(stone);
+}
+
+function createArenaGlint(color: string) {
   return paintSprite(64, ctx => {
-    const glow = ctx.createRadialGradient(32, 32, 1, 32, 32, 31);
-    glow.addColorStop(0, color + "e4");
-    glow.addColorStop(.18, color + "8b");
-    glow.addColorStop(.48, color + "2b");
+    const glow = ctx.createRadialGradient(32, 32, 2, 32, 32, 31);
+    glow.addColorStop(0, color + "fa");
+    glow.addColorStop(.23, color + "ae");
+    glow.addColorStop(.54, color + "26");
     glow.addColorStop(1, color + "00");
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, 64, 64);
-    ctx.fillStyle = color;
+    ctx.fillStyle = blendColor(color, "#ffffff", .24);
     ctx.beginPath();
-    ctx.moveTo(32, 21);
-    ctx.lineTo(36, 29);
-    ctx.lineTo(44, 32);
-    ctx.lineTo(36, 35);
-    ctx.lineTo(32, 43);
-    ctx.lineTo(28, 35);
-    ctx.lineTo(20, 32);
-    ctx.lineTo(28, 29);
-    ctx.closePath();
+    ctx.arc(32, 32, 7, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = "#f6fbff";
-    ctx.fillRect(31, 30, 2.4, 3.2);
+    ctx.fillStyle = "#fff7ee";
+    ctx.beginPath();
+    ctx.arc(30, 30, 2.7, 0, Math.PI * 2);
+    ctx.fill();
   });
+}
+
+export function paintArenaFloor(ctx: CanvasRenderingContext2D, width: number, height: number, padding: number) {
+  let seed = 0x6ab8e41c;
+  const sample = () => {
+    seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+    return seed / 0x1_0000_0000;
+  };
+  ctx.save();
+  ctx.fillStyle = arenaFloorColor;
+  ctx.fillRect(-padding, -padding, width + padding * 2, height + padding * 2);
+  for (let row = -Math.ceil(padding / 83); row * 83 <= height + padding + 50; row++) {
+    for (let column = -Math.ceil(padding / 103); column * 103 <= width + padding + 50; column++) {
+      const x = column * 103 + (row & 1) * 51.5 + (sample() - .5) * 18;
+      const y = row * 83 + (sample() - .5) * 18;
+      paintArenaStone(ctx, x, y, sample);
+    }
+  }
+
+  const ember = createArenaGlint("#ff3049");
+  const ice = createArenaGlint("#4bc8ed");
+  for (let index = 0; index < 36; index++) {
+    const x = 25 + sample() * (width - 50);
+    const y = 25 + sample() * (height - 50);
+    const size = 17 + sample() * 13;
+    const cool = index % 8 === 0;
+    ctx.globalAlpha = cool ? .57 : .88;
+    ctx.drawImage(cool ? ice : ember, x - size / 2, y - size / 2, size, size);
+  }
+  ctx.restore();
 }
 
 export function createArenaCoin() {
