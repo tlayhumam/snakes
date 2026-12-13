@@ -1,22 +1,14 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Copy, Eye, Gift, Magnet, Zap } from "lucide-react";
+import { Copy, Gift } from "lucide-react";
 import { dollars, money, releaseRequest, requestMessage, type Account } from "@/lib/release-api";
 
-export type ExtraView = "store" | "roulette" | "referrals" | "snake" | "vs-plus";
-type Product = { code: string; price_micros: number; units: number };
+export type ExtraView = "roulette" | "referrals" | "snake" | "vs-plus";
 type Snake = { primary: string; secondary: string; pattern: "dots" | "bands" | "stars" };
 type Challenge = { id: string; title: string; participants_count: number; capacity: number; reward_micros: number; invite_enabled: boolean };
-const powers = {
-  magnet: { title: "المغناطيس", icon: Magnet },
-  speed: { title: "دفعة السرعة", icon: Zap },
-  camera: { title: "الرؤية الواسعة", icon: Eye },
-};
 
-export function ReleaseExtra({ view, account, onOpen }: { view: ExtraView; account: Account; onOpen: (href: string) => void }) {
-  const [products, setProducts] = useState<Product[] | null>(null);
-  const [balance, setBalance] = useState(account.wallet.balance_micros);
+export function ReleaseExtra({ view, account }: { view: ExtraView; account: Account }) {
   const [referrals, setReferrals] = useState<{ code: string; total: number; active: number; commission_micros: number } | null>(null);
   const [spins, setSpins] = useState(account.wallet.spins);
   const [snake, setSnake] = useState<Snake | null>(null);
@@ -27,7 +19,6 @@ export function ReleaseExtra({ view, account, onOpen }: { view: ExtraView; accou
     const controller = new AbortController();
     const options = { signal: controller.signal };
     const error = (reason: unknown) => { if (!controller.signal.aborted) setNotice(requestMessage(reason)); };
-    if (view === "store") void releaseRequest<{ items: Product[] }>("/api/store", options).then(response => setProducts(response.items)).catch(error);
     if (view === "referrals") void releaseRequest<NonNullable<typeof referrals>>("/api/referrals", options).then(setReferrals).catch(error);
     if (view === "snake") void releaseRequest<{ snake: Snake }>("/api/profile", options).then(response => setSnake(response.snake)).catch(error);
     if (view === "vs-plus") void loadChallenges(options).catch(error);
@@ -46,19 +37,11 @@ export function ReleaseExtra({ view, account, onOpen }: { view: ExtraView; accou
     finally { setPending(false); }
   }
 
-  async function purchase(code: string) {
-    const response = await releaseRequest<{ wallet: { balance_micros: number } }>("/api/store/purchase", {
-      method: "POST", body: JSON.stringify({ item_code: code, quantity: 1 }),
-    });
-    setBalance(response.wallet.balance_micros);
-    setNotice("أضيفت الميزة إلى مخزونك.");
-  }
-
   async function spin() {
     const response = await releaseRequest<{ reward_type: string; reward_value: number; spins_remaining: number }>("/api/roulette/spin", { method: "POST" });
     setSpins(response.spins_remaining);
     const prize = response.reward_type === "cash" ? dollars(response.reward_value)
-      : response.reward_type.startsWith("ticket_") ? "تذكرة جولة " + dollars(Number(response.reward_type.slice(7))) : "قسيمة متجر";
+      : response.reward_type.startsWith("ticket_") ? "تذكرة جولة " + dollars(Number(response.reward_type.slice(7))) : "قسيمة مكافأة";
     setNotice("جائزتك " + prize);
   }
 
@@ -75,14 +58,6 @@ export function ReleaseExtra({ view, account, onOpen }: { view: ExtraView; accou
   }
 
   return <div className="release-auth-body release-extra">
-    {view === "store" && <>
-      <p>رصيد المتجر <bdi>{money(balance)}</bdi></p>
-      {products?.filter(item => item.code in powers).map(item => {
-        const { title, icon: Icon } = powers[item.code as keyof typeof powers];
-        return <div className="release-extra-row" key={item.code}><Icon /><strong>{title}</strong><span>{item.units} استخدام</span><button className="release-gold-button" disabled={pending} onClick={() => void run(() => purchase(item.code))}>{money(item.price_micros)}</button></div>;
-      })}
-      <button className="release-text-button" onClick={() => onOpen("/wallet")}>المحفظة</button>
-    </>}
     {view === "roulette" && <div className="release-extra-roulette">
       <div className={"release-roulette-art" + (pending ? " spinning" : "")} aria-hidden="true"><Gift /></div>
       <p>{spins} لفات متاحة</p>

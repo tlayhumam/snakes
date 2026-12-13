@@ -5,8 +5,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   Activity, ArrowDownToLine, ArrowUpFromLine, ChevronLeft, CircleDollarSign,
   Bot, Camera, Check, Clipboard, Clock3, Coins, Crown, Crosshair, Gamepad2,
-  Eye, Gift, Home, Magnet, Maximize2, Menu, Minimize2, PackageOpen, Palette,
-  Play, Settings2, Share2, ShieldCheck, ShoppingBag, SlidersHorizontal,
+  Gift, Home, Magnet, Maximize2, Menu, Minimize2, PackageOpen, Palette,
+  Play, Settings2, Share2, ShieldCheck, SlidersHorizontal,
   Sparkles, Star, Swords, Ticket, Trophy, Users, Video, Volume2,
   WalletCards, X, Zap,
 } from "lucide-react";
@@ -20,7 +20,7 @@ import { apiRequest } from "@/lib/api";
 import { createArenaCoin, createSnakeArt, drawArenaBoostTrail, drawArenaPickup, drawArenaSnake } from "@/lib/arena-art";
 import { isCrashVibrationEnabled, saveCrashVibration, vibrateOnCrash } from "@/lib/crash-vibration";
 
-type View = "lobby" | "game" | "leaderboard" | "wallet" | "roulette" | "snake" | "referrals" | "settings" | "store" | "vs-plus" | "admin" | "login" | "register";
+type View = "lobby" | "game" | "leaderboard" | "wallet" | "roulette" | "snake" | "referrals" | "settings" | "vs-plus" | "admin" | "login" | "register";
 type SnakeStyle = { primary: string; secondary: string; pattern: "dots" | "bands" | "stars" };
 type ArenaStats = {
   kills: number; players: number; value: number; deathCause: "wall" | "snake" | null;
@@ -45,7 +45,7 @@ const snakeStyleKey = "snakes-skin";
 const primaryTabs = [
   { view: "lobby", href: "/", label: "الرئيسية", icon: Home },
   { view: "leaderboard", href: "/leaderboard", label: "الصدارة", icon: Trophy },
-  { view: "store", href: "/store", label: "المتجر", icon: ShoppingBag },
+  { view: "snake", href: "/snake", label: "تصميم الثعبان", icon: Palette },
 ] as const;
 const botNames = ["برق", "نمر", "شبح", "صقر", "موج", "لهب", "ورد", "رعد", "نسر", "فهد", "نور", "سيف", "نجم", "قمر", "ذئب", "ريح", "شمس", "لؤلؤ", "شاهين", "كوبرا", "زمرّد", "عنبر", "مرجان", "ياسمين", "رمح", "أطلس", "وادي", "جبل", "بركان"];
 const botPalette = [
@@ -55,7 +55,6 @@ const botPalette = [
 const navItems: Array<{ view: View; href: string; label: string; icon: typeof Home }> = [
   { view: "roulette", href: "/roulette", label: "الروليت", icon: Gift },
   { view: "vs-plus", href: "/vs-plus", label: "تحديات VS+", icon: Swords },
-  { view: "snake", href: "/snake", label: "تصميم الثعبان", icon: Palette },
   { view: "referrals", href: "/referrals", label: "الإحالات", icon: Users },
   { view: "wallet", href: "/wallet", label: "المحفظة", icon: WalletCards },
   { view: "settings", href: "/settings", label: "الإعدادات", icon: Settings2 },
@@ -567,7 +566,7 @@ function Ledger() { return <section className="paper-card content-card ledger"><
 const wheelPrizes = [
   { label: "$0.01 رصيد", icon: Coins }, { label: "تذكرة $0.01", icon: Ticket },
   { label: "$0.05 رصيد", icon: Star }, { label: "تذكرة $0.10", icon: Zap },
-  { label: "قسيمة متجر", icon: Gift }, { label: "تذكرة $1.00", icon: Crown },
+  { label: "قسيمة مكافأة", icon: Gift }, { label: "تذكرة $1.00", icon: Crown },
 ];
 
 function RouletteView() {
@@ -761,34 +760,6 @@ function Setting({ icon: Icon, label, children }: { icon: typeof Home; label: st
   return <div className="setting-row"><span><Icon />{label}</span>{children}</div>;
 }
 
-function StoreView() {
-  const [inventory, setInventory] = useState({ magnet: 0, speed: 0, camera: 0, premiumSpin: 0 }); const [notice, setNotice] = useState("");
-  const products = [
-    { code: "magnet", title: "المغناطيس", description: "اجذب نجوم الإقصاء البعيدة لمدة 8 ثوانٍ.", price: "$0.25", units: "استخدام واحد", icon: Magnet, tone: "mint" },
-    { code: "speed", title: "دفعة السرعة", description: "اضغط مطولاً للتسارع واترك الزر للعودة للسرعة الطبيعية.", price: "$0.15", units: "3 دفعات", icon: Zap, tone: "coral" },
-    { code: "camera", title: "كاميرا الجمهور", description: "رؤية افتراضية واسعة لتتبّع توزيع العملات والنجوم.", price: "$0.50", units: "جولة واحدة", icon: Eye, tone: "blue" },
-    { code: "premiumSpin", apiCode: "premium_spin", title: "لفة روليت خاصة", description: "لفة بسعر خاص ضمن عجلة الجوائز المميزة.", price: "$0.10", units: "لفة واحدة", icon: Ticket, tone: "yellow" },
-  ] as const;
-  const purchase = async (product: typeof products[number]) => { setNotice("جارٍ تجهيز الميزة…"); try { await apiRequest("/api/store/purchase", { method: "POST", body: JSON.stringify({ item_code: "apiCode" in product ? product.apiCode : product.code, quantity: 1 }) }); } catch {} setInventory(current => ({ ...current, [product.code]: current[product.code] + (product.code === "speed" ? 3 : 1) })); setNotice(`تمت إضافة ${product.title} إلى مخزونك التجريبي.`); };
-  return <Page title="متجر المزايا">
-    <section className="arcade-shop">
-      <div className="arcade-shop-heading"><PackageOpen /><h2>المزايا</h2>
-        <span>في المخزون <bdi>{Object.values(inventory).reduce((sum, count) => sum + count, 0)}</bdi></span>
-      </div>
-      <div className="arcade-product-list">
-        {products.map(product => <article className="arcade-product" key={product.code}>
-          <span className="product-icon"><product.icon /></span>
-          <div><h3>{product.title}</h3><p>{product.description}</p><small>{product.units} · المخزون {inventory[product.code]}</small></div>
-          <button type="button" className="arcade-compact-cta" onClick={() => void purchase(product)} aria-label={`شراء تجريبي: ${product.title} ${product.price}`}><bdi>{product.price}</bdi></button>
-        </article>)}
-      </div>
-      <div aria-live="polite">{notice && <p className="arcade-result">{notice}</p>}</div>
-      <Link href="/roulette" className="arcade-cta"><Gift /> فتح الروليت</Link>
-      <p className="arcade-demo">رصيد تجريبي — بلا قيمة نقدية</p>
-    </section>
-  </Page>;
-}
-
 function VsPlusView() {
   const [created, setCreated] = useState(false); const [accepted, setAccepted] = useState(false); const [notice, setNotice] = useState("");
   const createChallenge = async (event: React.FormEvent<HTMLFormElement>) => { event.preventDefault(); const data = new FormData(event.currentTarget); setNotice("جارٍ نشر التحدي على صفحة VS+…"); try { await apiRequest("/api/vs/challenges", { method: "POST", body: JSON.stringify({ title: data.get("title"), creator_platform_id: data.get("platform_id"), reward_cents: Math.round(Number(data.get("reward")) * 100), invite_enabled: data.get("invite") === "on" }) }); } catch {} setCreated(true); setNotice("تم إنشاء التحدي التجريبي وإتاحته عالمياً لـ30 لاعباً."); };
@@ -865,7 +836,6 @@ export function SnakesApp({ initialView }: { initialView: View }) {
     case "snake": content = <SnakeDesigner style={snakeStyle} setStyle={setSnakeStyle} />; break;
     case "referrals": content = <ReferralsView />; break;
     case "settings": content = <SettingsView />; break;
-    case "store": content = <StoreView />; break;
     case "vs-plus": content = <VsPlusView />; break;
     case "admin": content = <AdminView />; break;
     case "login": content = <AuthView />; break;

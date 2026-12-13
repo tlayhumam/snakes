@@ -1,4 +1,4 @@
-const CACHE_NAME = "snakes-shell-v14";
+const CACHE_NAME = "snakes-shell-v15";
 const SHELL = ["/", "/manifest.webmanifest", "/favicon.svg", "/icons/icon-192.png", "/icons/icon-512.png", "/sukkara-studio.webp", "/snickz-loading.webp", "/snickz-lobby.webp", "/snickz-player-emblem.webp", "/snickz-stadium.webp", "/snickz-arena-floor.webp", "/snickz-arena-head.webp", "/snickz-power-icons.webp", "/snickz-profile-emblem.webp"];
 
 self.addEventListener("install", event => {

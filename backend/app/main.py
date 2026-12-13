@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
+from uuid import UUID
 
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.exception_handlers import request_validation_exception_handler
@@ -11,13 +13,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import get_settings
 from .database import SessionLocal, get_db
 from .domain import MICROS_PER_CENT, MICROS_PER_DOLLAR, display_money
-from .economy import STORE_ITEMS, create_withdrawal, demo_deposit, locked_wallet, make_referral_code, purchase_store_item, spin_roulette
+from .economy import ARENA_POWER_PRICES_MICROS, STORE_ITEMS, create_withdrawal, demo_deposit, locked_wallet, make_referral_code, purchase_store_item, spin_roulette
 from .game import hub
 from .models import (
     AppSetting, AuditEvent, Deposit, LedgerEntry, Participant, ReferralReward,
@@ -37,6 +39,7 @@ from .security import (
 from .transactions import run_transaction
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 app = FastAPI(title="Snakes API", version="0.1.0", docs_url="/api/docs")
 app.include_router(payment_router)
 app.add_middleware(
@@ -254,7 +257,7 @@ async def store(user: User = Depends(current_user), db: AsyncSession = Depends(g
     wallet = await db.get(Wallet, user.id)
     items = [
         {"code": code, "price_micros": item["price_micros"], "price": display_money(int(item["price_micros"])), "units": item["units"]}
-        for code, item in STORE_ITEMS.items()
+        for code, item in STORE_ITEMS.items() if code == "premium_spin"
     ]
     return {"items": items, "wallet": wallet_payload(wallet)}
 
@@ -382,6 +385,15 @@ async def decide_withdrawal(withdrawal_id: str, payload: WithdrawalDecision, adm
     return {"id": row.id, "status": row.status}
 
 
+def power_request_id(value: object) -> str | None:
+    if not isinstance(value, str) or len(value) != 36:
+        return None
+    try:
+        return str(UUID(value))
+    except ValueError:
+        return None
+
+
 @app.websocket("/ws/game/{tier_cents}")
 async def game_socket(websocket: WebSocket, tier_cents: int) -> None:
     origin = websocket.headers.get("origin")
@@ -401,7 +413,6 @@ async def game_socket(websocket: WebSocket, tier_cents: int) -> None:
 
     participant = None
     room = None
-    power_codes = {"speed", "magnet", "camera"}
     try:
         room, participant = await hub.join(websocket, user.id, tier_cents)
         while True:
@@ -428,16 +439,35 @@ async def game_socket(websocket: WebSocket, tier_cents: int) -> None:
                 })
             elif event_type == "ping":
                 await websocket.send_json({"type": "pong", "at": event.get("at")})
-            elif event_type == "power.activate" and isinstance(code := event.get("code"), str) and code in power_codes:
+            elif event_type == "power.activate":
+                code = event.get("code")
+                request_id = power_request_id(event.get("request_id"))
+                held = event.get("held", False)
+                if not isinstance(code, str) or code not in ARENA_POWER_PRICES_MICROS or request_id is None or type(held) is not bool:
+                    await websocket.send_json({
+                        "type": "error", "code": "power_unavailable", "request_id": request_id,
+                        "message": "طلب الميزة غير صالح",
+                    })
+                    continue
                 try:
-                    consumed = await room.activate_power(participant.id, code)
-                    await websocket.send_json({"type": "power.activated", "code": code, "consumed": consumed})
+                    consumed, balance_micros = await room.activate_power(participant.id, code, request_id, held=held)
+                    await websocket.send_json({
+                        "type": "power.activated", "code": code, "request_id": request_id, "consumed": consumed,
+                        "price_micros": ARENA_POWER_PRICES_MICROS[code], "balance_micros": balance_micros,
+                    })
                 except HTTPException as exc:
                     await websocket.send_json({
-                        "type": "error", "code": "power_unavailable", "power": code, "message": exc.detail,
+                        "type": "error", "code": "power_unavailable", "power": code, "request_id": request_id,
+                        "message": exc.detail,
                     })
-            elif event_type == "power.release" and isinstance(code := event.get("code"), str) and code in power_codes:
-                room.release_power(participant.id, code)
+                except SQLAlchemyError:
+                    logger.exception("Could not purchase arena power for participant %s", participant.id)
+                    await websocket.send_json({
+                        "type": "error", "code": "power_unavailable", "power": code, "request_id": request_id,
+                        "message": "تعذّر تأكيد شراء الميزة الآن",
+                    })
+            elif event_type == "power.release" and event.get("code") in ("speed", "camera"):
+                room.release_power(participant.id, event["code"], power_request_id(event.get("request_id")))
     except WebSocketDisconnect:
         pass
     except HTTPException as exc:

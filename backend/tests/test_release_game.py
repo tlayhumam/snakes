@@ -1,9 +1,12 @@
 import asyncio
 import json
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 
+from app import economy, game
 from app.config import Settings
 from app.game import GameRoom, QueuedPlayer
 
@@ -68,7 +71,7 @@ async def test_round_uses_stable_player_id_and_authoritative_results(monkeypatch
     async def start_reservation(callback):
         profile = SimpleNamespace(primary_color="#c01065", secondary_color="#c0f0a0", pattern="stars")
         return [
-            (SimpleNamespace(id="p1", user_id="u1", display_name="لاعب", bounty_micros=250_000), profile),
+            (SimpleNamespace(id="p1", user_id="u1", display_name="لاعب", bounty_micros=250_000), profile, 1_000_000),
         ], {}, 60
 
     async def hold_simulation(room):
@@ -86,6 +89,8 @@ async def test_round_uses_stable_player_id_and_authoritative_results(monkeypatch
     assert start["players"] == capacity
     assert start["duration"] == 60
     assert start["body_collision_grace_seconds"] == 2
+    assert start["power_prices_micros"] == {"magnet": 250_000, "speed": 50_000, "camera": 500_000}
+    assert start["balance_micros"] == 1_000_000
     await asyncio.wait_for(room.queue_task, 1)
     assert room.snakes["p1"].bounty_micros == 250_000
     assert (room.snakes["p1"].color, room.snakes["p1"].accent, room.snakes["p1"].pattern) == ("#c01065", "#c0f0a0", "stars")
@@ -114,7 +119,7 @@ async def test_round_uses_stable_player_id_and_authoritative_results(monkeypatch
 async def test_two_human_players_start_without_waiting_or_adding_bots(monkeypatch):
     async def start_reservation(callback):
         return [
-            (SimpleNamespace(id=f"p{number}", user_id=f"u{number}", display_name=f"Player {number}", bounty_micros=5_000), None)
+            (SimpleNamespace(id=f"p{number}", user_id=f"u{number}", display_name=f"Player {number}", bounty_micros=5_000), None, number * 100_000)
             for number in (1, 2)
         ], {}, 60
 
@@ -129,8 +134,87 @@ async def test_two_human_players_start_without_waiting_or_adding_bots(monkeypatc
     assert await room.enqueue(first, QueuedPlayer("p1", "u1"))
     assert await room.enqueue(second, QueuedPlayer("p2", "u2"))
     await first.wait_for_event("queue.status", capacity=2, players=2)
-    await first.wait_for_event("match.start", human_players=2, players=2, participant_id="p1")
-    await second.wait_for_event("match.start", human_players=2, players=2, participant_id="p2")
+    await first.wait_for_event("match.start", human_players=2, players=2, participant_id="p1", balance_micros=100_000)
+    await second.wait_for_event("match.start", human_players=2, players=2, participant_id="p2", balance_micros=200_000)
     await asyncio.wait_for(room.queue_task, 1)
     assert set(room.snakes) == {"p1", "p2"}
     assert not any(snake.is_bot for snake in room.snakes.values())
+
+
+async def test_arena_power_debits_demo_balance_once_without_inventory(monkeypatch):
+    wallet = SimpleNamespace(balance_micros=100_000, hosted_deposit_micros=4_000_000, speed_boosts=0)
+    ledger = {}
+
+    async def lock_wallet(db, user_id):
+        assert user_id == "u1"
+        return wallet
+
+    class Database:
+        async def scalar(self, query):
+            return ledger.get(query.whereclause.right.value)
+
+        def add(self, entry):
+            ledger[entry.idempotency_key] = entry
+
+    db = Database()
+    monkeypatch.setattr(economy, "locked_wallet", lock_wallet)
+    request = dict(user_id="u1", round_id="round", participant_id="p1", item_code="speed", request_id=str(uuid4()))
+    assert await economy.purchase_arena_power(db, **request) == (True, 50_000)
+    assert await economy.purchase_arena_power(db, **request) == (False, 50_000)
+    with pytest.raises(HTTPException, match="معرّف الطلب"):
+        await economy.purchase_arena_power(db, **{**request, "item_code": "magnet"})
+    with pytest.raises(HTTPException, match="الرصيد التجريبي"):
+        await economy.purchase_arena_power(db, **{**request, "item_code": "camera", "request_id": str(uuid4())})
+    with pytest.raises(HTTPException, match="الحلبة"):
+        await economy.purchase_store_item(db, SimpleNamespace(id="u1"), "speed", 1)
+    assert wallet.hosted_deposit_micros == 4_000_000
+    assert wallet.speed_boosts == 0
+    entry, = ledger.values()
+    assert entry.kind == "arena_power_purchase"
+    assert entry.amount_micros == -50_000
+    assert entry.round_id == "round"
+
+
+async def test_speed_tap_and_held_release_have_a_single_bounded_purchase(monkeypatch):
+    room = GameRoom("round", 1)
+    snake = room._new_snake("p1", "Player", "u1", False)
+    room.snakes[snake.id] = snake
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(game, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    charges = set()
+
+    async def purchase(db, *, request_id, **_):
+        fresh = request_id not in charges
+        charges.add(request_id)
+        return fresh, 100_000 - len(charges) * 50_000
+
+    async def transaction(callback):
+        return await callback(None)
+
+    monkeypatch.setattr(game, "purchase_arena_power", purchase)
+    monkeypatch.setattr(game, "run_transaction", transaction)
+    tap = str(uuid4())
+    with pytest.raises(HTTPException):
+        await room.activate_power(snake.id, "speed", tap, held=False)
+    assert not charges
+
+    room.state = "running"
+    assert await room.activate_power(snake.id, "speed", tap, held=False) == (True, 50_000)
+    assert await room.activate_power(snake.id, "speed", str(uuid4()), held=False) == (False, None)
+    room.release_power(snake.id, "speed", tap)
+    assert room._snake_snapshot(snake, clock.now)["powers"]["speed"]
+    clock.now += game.BOOST_SECONDS
+    assert not room._snake_snapshot(snake, clock.now)["powers"]["speed"]
+    assert await room.activate_power(snake.id, "speed", tap, held=False) == (False, 50_000)
+    assert not room._snake_snapshot(snake, clock.now)["powers"]["speed"]
+
+    held = str(uuid4())
+    assert await room.activate_power(snake.id, "speed", held, held=True) == (True, 0)
+    room.release_power(snake.id, "speed", tap)
+    assert room._snake_snapshot(snake, clock.now)["powers"]["speed"]
+    room.release_power(snake.id, "speed", held)
+    assert not room._snake_snapshot(snake, clock.now)["powers"]["speed"]
+    snake.alive = False
+    with pytest.raises(HTTPException):
+        await room.activate_power(snake.id, "speed", str(uuid4()), held=True)
+    assert charges == {tap, held}

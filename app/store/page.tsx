@@ -1,3 +1,5 @@
-import { ReleaseApp } from "@/components/release-app";
+import { redirect } from "next/navigation";
 
-export default function Page() { return <ReleaseApp view="store" />; }
+export default function Page() {
+  redirect("/");
+}

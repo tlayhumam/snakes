@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent,
 import dynamic from "next/dynamic";
 import NextImage from "next/image";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Bell, Crown, Gem, Gift, Globe, Mail, Settings, Shield, Skull, Star, Store, Trophy, UserRound, Vibrate, Volume2, Music2 } from "lucide-react";
+import { ArrowRight, Bell, Crown, Gem, Gift, Globe, Mail, Palette, Settings, Shield, Skull, Star, Trophy, UserRound, Vibrate, Volume2, Music2 } from "lucide-react";
 import { dollars, money, releaseRequest, releaseTiers, RequestError, requestMessage, type Account } from "@/lib/release-api";
 import { arenaSound, readAudioPreferences, saveAudioPreferences, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
 import { ReleaseExtra, type ExtraView } from "./release-extras";
@@ -13,14 +13,14 @@ import { isCrashVibrationEnabled, saveCrashVibration } from "@/lib/crash-vibrati
 const Arena = dynamic(() => import("./release-arena").then(module => module.ReleaseArena), { loading: () => <Status>جارٍ تجهيز الساحة…</Status> });
 const ReleaseWallet = dynamic(() => import("./release-funds").then(module => module.ReleaseWallet), { loading: () => <Status>جارٍ تحميل المحفظة…</Status> });
 const ReleaseAdmin = dynamic(() => import("./release-funds").then(module => module.ReleaseAdmin), { loading: () => <Status>جارٍ تحميل لوحة الإدارة…</Status> });
-const extras = new Set(["/leaderboard", "/referrals", "/store", "/roulette", "/snake", "/vs-plus"]);
+const extras = new Set(["/leaderboard", "/referrals", "/roulette", "/snake", "/vs-plus"]);
 function isExtraView(view: View): view is ExtraView { return Object.hasOwn(extraTitles, view); }
 const validDestinations = new Set(["/", "/profile", "/settings", "/wallet", "/game", "/admin", ...extras]);
 const demoNotice = "رصيد تجريبي — بلا قيمة نقدية";
 type View = "lobby" | "profile" | "settings" | "wallet" | "game" | "admin" | "register" | "login" | "leaderboard" | ExtraView;
 type TierStatus = { cents: number; enabled: boolean; eligible: boolean };
 
-const extraTitles: Record<ExtraView, string> = { store: "متجر المزايا", roulette: "عجلة المكافآت", referrals: "الإحالات", snake: "تصميم الثعبان", "vs-plus": "تحديات +VS" };
+const extraTitles: Record<ExtraView, string> = { roulette: "عجلة المكافآت", referrals: "الإحالات", snake: "تصميم الثعبان", "vs-plus": "تحديات +VS" };
 
 function subscribeToLocation(callback: () => void) {
   window.addEventListener("popstate", callback);
@@ -163,7 +163,7 @@ function Lobby({ account, onOpen }: { account: Account | null; onOpen: (href: st
       <nav className="release-lobby-nav" aria-label="أقسام اللعبة">
         <button onClick={() => onOpen("/leaderboard")}><Trophy />المتصدرون</button>
         <button onClick={() => onOpen("/profile")}><Star />الإنجازات</button>
-        <button onClick={() => onOpen("/store")}><Store />المتجر</button>
+        <button type="button" aria-label="تصميم الثعبان" onClick={() => onOpen("/snake")}><Palette />الثعبان</button>
       </nav>
       <div className="release-tier-area" dir="rtl">
         <div className="release-tiers" dir="ltr" role="group" aria-label="فئات الجولات">
@@ -365,8 +365,8 @@ export function ReleaseApp({ view }: { view: View }) {
   else if (view === "wallet") page = <ReleaseWallet account={account} onHome={goHome} />;
   else if (view === "admin") page = account.role === "admin" ? <ReleaseAdmin account={account} onHome={goHome} /> : <Panel title="لوحة الإدارة" icon={<Shield />} onHome={goHome}><Status>هذه الصفحة متاحة للإدارة فقط.</Status></Panel>;
   else if (view === "leaderboard") page = <Leaderboard onHome={goHome} />;
-  else if (isExtraView(view)) page = <Panel title={extraTitles[view]} icon={<Gift />} onHome={goHome}><ReleaseExtra view={view} account={account} onOpen={open} /></Panel>;
-  else if (view === "game") page = validTier ? <Arena tier={tier} account={account} onHome={goHome} /> : <Panel title="الساحة" icon={<Trophy />} onHome={goHome}><Status>الفئة المطلوبة غير متاحة.</Status></Panel>;
+  else if (isExtraView(view)) page = <Panel title={extraTitles[view]} icon={<Gift />} onHome={goHome}><ReleaseExtra view={view} account={account} /></Panel>;
+  else if (view === "game") page = validTier ? <Arena tier={tier} onHome={goHome} /> : <Panel title="الساحة" icon={<Trophy />} onHome={goHome}><Status>الفئة المطلوبة غير متاحة.</Status></Panel>;
   else page = <Status>جارٍ تجهيز الصفحة…</Status>;
   return <main className="release" data-release-view={view} onPointerDown={() => void unlockArenaAudio()}>
     <div className="release-stage">{page}</div>

@@ -164,9 +164,15 @@ STORE_ITEMS = {
     "camera": {"price_micros": 500_000, "field": "cameras", "units": 1},
     "premium_spin": {"price_micros": 100_000, "field": "premium_spins", "units": 1},
 }
+ARENA_POWER_PRICES_MICROS = {
+    code: int(STORE_ITEMS[code]["price_micros"]) // int(STORE_ITEMS[code]["units"])
+    for code in ("magnet", "speed", "camera")
+}
 
 
 async def purchase_store_item(db: AsyncSession, user: User, item_code: str, quantity: int) -> ShopPurchase:
+    if item_code in ARENA_POWER_PRICES_MICROS:
+        raise HTTPException(409, "تُشترى هذه الميزة مباشرة من الحلبة أثناء الجولة")
     item = STORE_ITEMS.get(item_code)
     if not item:
         raise HTTPException(404, "العنصر غير موجود")
@@ -184,15 +190,27 @@ async def purchase_store_item(db: AsyncSession, user: User, item_code: str, quan
     return purchase
 
 
-async def consume_powerup(db: AsyncSession, user_id: str, item_code: str) -> None:
-    fields = {"magnet": "magnets", "speed": "speed_boosts", "camera": "cameras"}
-    field = fields.get(item_code)
-    if not field:
+async def purchase_arena_power(
+    db: AsyncSession, *, user_id: str, round_id: str, participant_id: str, item_code: str, request_id: str,
+) -> tuple[bool, int]:
+    cost = ARENA_POWER_PRICES_MICROS.get(item_code)
+    if cost is None:
         raise HTTPException(404, "الميزة غير موجودة")
+
     wallet = await locked_wallet(db, user_id)
-    if getattr(wallet, field) < 1:
-        raise HTTPException(409, "اشترِ الميزة من المتجر أولاً")
-    setattr(wallet, field, getattr(wallet, field) - 1)
+    key = f"arena-power:{participant_id}:{request_id}"
+    previous = await db.scalar(select(LedgerEntry).where(LedgerEntry.idempotency_key == key))
+    if previous is not None:
+        if (previous.details or {}).get("item_code") != item_code:
+            raise HTTPException(409, "معرّف الطلب مستخدم لميزة أخرى")
+        return False, wallet.balance_micros
+    if wallet.balance_micros < cost:
+        raise HTTPException(409, "الرصيد التجريبي غير كافٍ")
+
+    wallet.balance_micros -= cost
+    add_ledger(db, user_id=user_id, kind="arena_power_purchase", amount_micros=-cost,
+               key=key, round_id=round_id, details={"item_code": item_code, "participant_id": participant_id})
+    return True, wallet.balance_micros
 
 
 async def award_bot_kill(db: AsyncSession, user_id: str, round_id: str, tier_cents: int, event_id: str) -> int:

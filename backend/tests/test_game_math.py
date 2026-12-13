@@ -85,7 +85,7 @@ async def test_round_uses_normal_and_boosted_movement_speeds():
 
     await room._simulate(step)
     assert math.isclose(runner.x, 100 + BASE_SPEED * step)
-    runner.speed_active = True
+    runner.speed_active_until = math.inf
     await room._simulate(step)
     assert math.isclose(runner.x, 100 + (BASE_SPEED + BOOST_SPEED) * step)
 

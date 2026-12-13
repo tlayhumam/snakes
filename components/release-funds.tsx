@@ -43,7 +43,7 @@ const ledgerNames: Record<string, string> = {
   withdrawal_hold: "طلب سحب", kill_reward: "مكافأة إقصاء", bot_kill_reward: "مكافأة إقصاء",
   referral_commission: "عمولة إحالة", survivor_refund: "استرداد دخول الجولة",
   round_score_banked: "نقاط الجولة", roulette_reward: "مكافأة الروليت", store_purchase: "شراء من المتجر",
-  admin_wallet_adjustment: "تعديل إداري للرصيد",
+  arena_power_purchase: "شراء ميزة في الجولة", admin_wallet_adjustment: "تعديل إداري للرصيد",
 };
 
 const dateTime = new Intl.DateTimeFormat("ar", { dateStyle: "medium", timeStyle: "short" });

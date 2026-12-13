@@ -9,10 +9,11 @@ import {
 } from "@/lib/arena-art";
 import { vibrateOnCrash } from "@/lib/crash-vibration";
 import { arenaSound, readAudioPreferences, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
-import { dollars, releaseSocket, type Account } from "@/lib/release-api";
+import { dollars, money, releaseSocket } from "@/lib/release-api";
 
 type Point = [number, number];
 type Power = "speed" | "magnet" | "camera";
+type PowerPrices = Record<Power, number>;
 type Pattern = "bands" | "dots" | "stars";
 type Phase = "connecting" | "queue" | "running" | "complete" | "error";
 type ArenaSnake = {
@@ -51,10 +52,10 @@ type Standings = {
 type RoundResult = { type: "round_complete"; top_three: Standings[]; player: Standings | null };
 type Queue = { type: "queue.status"; participant_id: string; players: number; capacity: number; starts_in: number };
 type ArenaEvent = Queue | Snapshot | RoundResult
-  | { type: "match.start"; participant_id: string; arena_width: number; arena_height: number; players: number; human_players: number }
+  | { type: "match.start"; participant_id: string; arena_width: number; arena_height: number; players: number; human_players: number; power_prices_micros?: PowerPrices; balance_micros?: number }
   | { type: "elimination"; victim_id: string; victim_name: string; killer_id: string | null; killer_name: string | null; reason: string }
-  | { type: "power.activated"; code: Power; consumed: boolean }
-  | { type: "error"; code: string; message: string; power?: Power }
+  | { type: "power.activated"; code: Power; request_id: string; consumed: boolean; price_micros: number; balance_micros: number | null }
+  | { type: "error"; code: string; message: string; power?: Power; request_id?: string }
   | { type: "queue.cancelled" };
 type RenderState = {
   before: Snapshot | null;
@@ -70,10 +71,11 @@ const arenaKeys: Record<string, Point> = {
   ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0],
 };
 const powers = [
-  { code: "speed", label: "دَفعة السرعة", inventory: "speed_boosts" },
-  { code: "magnet", label: "المغناطيس", inventory: "magnets" },
-  { code: "camera", label: "الرؤية الواسعة", inventory: "cameras" },
+  { code: "speed", label: "دَفعة السرعة", text: "اندفاع" },
+  { code: "magnet", label: "المغناطيس", text: "مغناطيس" },
+  { code: "camera", label: "الرؤية الواسعة", text: "رؤية واسعة" },
 ] as const;
+const inactivePowers: Record<Power, boolean> = { magnet: false, speed: false, camera: false };
 const notificationTime = 3_000;
 
 function frameState(): RenderState {
@@ -172,7 +174,7 @@ function pickupSprite(color: string) {
   return image;
 }
 
-export function ReleaseArena({ tier, account, onHome }: { tier: number; account: Account; onHome: () => void }) {
+export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => void }) {
   const [phase, setPhase] = useState<Phase>("connecting");
   const [attempt, setAttempt] = useState(0);
   const [queue, setQueue] = useState<Queue | null>(null);
@@ -182,20 +184,20 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
   const [notice, setNotice] = useState<{ text: string; elimination: boolean; at: number } | null>(null);
   const [feedback, setFeedback] = useState("");
   const [dead, setDead] = useState(false);
-  const [inventory, setInventory] = useState(account.wallet.inventory);
-  const [active, setActive] = useState<Record<Power, boolean>>({ magnet: false, speed: false, camera: false });
-  const [boostHeld, setBoostHeld] = useState(false);
+  const [prices, setPrices] = useState<PowerPrices | null>(null);
+  const [balance, setBalance] = useState<number | null>(null);
+  const [active, setActive] = useState(inactivePowers);
+  const [pending, setPending] = useState<Power[]>([]);
   const [knob, setKnob] = useState<Point>([0, 0]);
   const hostRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const homeRef = useRef(onHome);
   const sceneRef = useRef<RenderState>(frameState());
-  const pendingRef = useRef(new Set<Power>());
+  const pendingRef = useRef(new Map<Power, string>());
   const angleRef = useRef<number | null>(null);
   const steeringPointer = useRef<number | null>(null);
-  const boostPointer = useRef<number | null>(null);
-  const keyboardBoost = useRef(false);
+  const keyboardBoost = useRef<string | null>(null);
   const heldArrows = useRef(new Set<string>());
   const nativeFullscreen = useRef(false);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -221,6 +223,11 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
     let failure = false;
     sceneRef.current = frameState();
     pendingRef.current.clear();
+    setPending([]);
+    setPrices(null);
+    setBalance(null);
+    setActive(inactivePowers);
+    keyboardBoost.current = null;
     angleRef.current = null;
     setArenaMusic("loading");
     const socket = releaseSocket(tier);
@@ -257,6 +264,8 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
           scene.playerId = payload.participant_id;
           scene.width = payload.arena_width;
           scene.height = payload.arena_height;
+          setPrices(payload.power_prices_micros ?? null);
+          setBalance(payload.balance_micros ?? null);
           setPhase("running");
           setArenaMusic(null);
           arenaSound("start");
@@ -298,10 +307,11 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
           }
           break;
         case "power.activated": {
-          if (!pendingRef.current.delete(payload.code)) break;
-          if (!payload.consumed) break;
-          const power = powers.find(item => item.code === payload.code);
-          if (power) setInventory(current => ({ ...current, [power.inventory]: Math.max(0, current[power.inventory] - 1) }));
+          if (pendingRef.current.get(payload.code) !== payload.request_id) break;
+          pendingRef.current.delete(payload.code);
+          setPending([...pendingRef.current.keys()]);
+          if (payload.balance_micros !== null) setBalance(payload.balance_micros);
+          if (payload.consumed) announce("خُصم " + money(payload.price_micros) + " من رصيدك");
           break;
         }
         case "round_complete":
@@ -312,7 +322,10 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
           break;
         case "error":
           if (payload.code === "power_unavailable") {
-            if (payload.power) pendingRef.current.delete(payload.power);
+            if (payload.power && pendingRef.current.get(payload.power) === payload.request_id) {
+              pendingRef.current.delete(payload.power);
+              setPending([...pendingRef.current.keys()]);
+            }
             announce(payload.message);
           } else if (payload.code === "queue_closed") {
             setCancelling(false);
@@ -466,7 +479,8 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
       const amount = Math.min(1, (now - scene.receivedAt) / 100);
       const focusX = anchor ? interpolate(anchor.previous?.x ?? anchor.current.x, anchor.current.x, amount) : player?.x ?? scene.width / 2;
       const focusY = anchor ? interpolate(anchor.previous?.y ?? anchor.current.y, anchor.current.y, amount) : player?.y ?? scene.height / 2;
-      const zoom = Math.max(.58, Math.min(1.48, height / (player?.powers.camera ? 600 : 435)));
+      const targetViewHeight = player?.powers.camera ? 675 : 520;
+      const zoom = Math.max(.54, Math.min(1.48, height / targetViewHeight));
       const viewW = width / zoom, viewH = height / zoom;
       const sideMargin = player?.alive ? Math.min(108, viewW * .14) : 0;
       const verticalMargin = player?.alive ? Math.min(32, viewH * .075) : 0;
@@ -558,21 +572,19 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
     };
   }, [phase, transmit]);
 
-  const tryPower = useCallback((code: Power) => {
-    if (phase !== "running" || dead || pendingRef.current.has(code)) return;
-    const power = powers.find(item => item.code === code);
-    if (!power || inventory[power.inventory] < 1) {
-      announce("الميزة غير متاحة في مخزونك");
-      return;
-    }
-    if (transmit({ type: "power.activate", code })) pendingRef.current.add(code);
-  }, [announce, dead, inventory, phase, transmit]);
+  const tryPower = useCallback((code: Power, held = false) => {
+    if (phase !== "running" || dead || !prices || active[code] || pendingRef.current.has(code)) return;
+    const requestId = crypto.randomUUID();
+    if (!transmit({ type: "power.activate", code, request_id: requestId, held })) return;
+    pendingRef.current.set(code, requestId);
+    setPending([...pendingRef.current.keys()]);
+    return requestId;
+  }, [active, dead, phase, prices, transmit]);
 
   const releaseBoost = useCallback(() => {
-    if (boostPointer.current === null && !keyboardBoost.current) {
-      setBoostHeld(false);
-      transmit({ type: "power.release", code: "speed" });
-    }
+    if (!keyboardBoost.current) return;
+    transmit({ type: "power.release", code: "speed", request_id: keyboardBoost.current });
+    keyboardBoost.current = null;
   }, [transmit]);
 
   useEffect(() => {
@@ -591,24 +603,15 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
         updateAngle();
       } else if (event.code === "Space" && !(event.target instanceof HTMLElement && event.target.closest("button"))) {
         event.preventDefault();
-        if (!keyboardBoost.current) {
-          keyboardBoost.current = true;
-          setBoostHeld(true);
-          tryPower("speed");
-        }
+        if (!event.repeat && !keyboardBoost.current) keyboardBoost.current = tryPower("speed", true) ?? null;
       }
     };
     const up = (event: KeyboardEvent) => {
       if (held.delete(event.key)) updateAngle();
-      if (event.code === "Space") {
-        keyboardBoost.current = false;
-        releaseBoost();
-      }
+      if (event.code === "Space") releaseBoost();
     };
     const blur = () => {
       held.clear();
-      keyboardBoost.current = false;
-      boostPointer.current = null;
       releaseBoost();
     };
     window.addEventListener("keydown", down);
@@ -672,12 +675,6 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
     setKnob([0, 0]);
   };
 
-  const stopBoost = (event: React.PointerEvent<HTMLButtonElement>) => {
-    if (boostPointer.current !== event.pointerId) return;
-    boostPointer.current = null;
-    releaseBoost();
-  };
-
   const cancel = () => {
     if (phase === "connecting" || !transmit({ type: "queue.cancel" })) {
       socketRef.current?.close();
@@ -708,37 +705,19 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
       <canvas ref={canvasRef} className="rel-arena-canvas" aria-label="ميدان اللعب" />
       <div className="rel-arena-top" dir="ltr">
         <div className="rel-arena-powers" role="group" aria-label="أدوات الجولة">
-          {powers.map(({ code, label, inventory: slot }) => code === "speed"
-            ? <button type="button" key={code} data-power={code} aria-label={label} aria-pressed={active.speed}
-              disabled={dead || (!inventory[slot] && !active.speed && !boostHeld)}
-              onPointerDown={event => {
-                if (boostPointer.current !== null) return;
-                event.preventDefault();
-                boostPointer.current = event.pointerId;
-                setBoostHeld(true);
-                event.currentTarget.setPointerCapture(event.pointerId);
-                tryPower("speed");
-              }} onPointerUp={stopBoost} onPointerCancel={stopBoost} onLostPointerCapture={stopBoost}
-              onKeyDown={event => {
-                if (!event.repeat && (event.code === "Space" || event.key === "Enter")) {
-                  event.preventDefault();
-                  keyboardBoost.current = true;
-                  setBoostHeld(true);
-                  tryPower("speed");
-                }
-              }} onKeyUp={event => {
-                if (event.code === "Space" || event.key === "Enter") {
-                  keyboardBoost.current = false;
-                  releaseBoost();
-                }
-              }}><span className="rel-arena-power-art" aria-hidden="true" /><span>اندفاع</span><small>{inventory[slot]}</small></button>
-            : <button type="button" key={code} data-power={code} aria-label={label} aria-pressed={active[code]}
-              disabled={dead || (code === "magnet" && active.magnet) || (!inventory[slot] && !active[code])}
-              onClick={() => code === "camera" && active.camera
-                ? transmit({ type: "power.release", code }) : tryPower(code)}>
-              {code === "magnet" ? <><span className="rel-arena-power-art" aria-hidden="true" /><span>مغناطيس</span></> : <Camera aria-hidden="true" />}<small>{inventory[slot]}</small>
-            </button>
-          )}
+          {powers.map(({ code, label, text }) => {
+            const price = prices ? money(prices[code]) : "";
+            const stoppingCamera = code === "camera" && active.camera;
+            const purchasing = pending.includes(code);
+            return <button type="button" key={code} data-power={code}
+              aria-label={stoppingCamera ? "إيقاف الرؤية الواسعة" : `${label}${price ? ` · ${price} من الرصيد التجريبي` : ""}`}
+              aria-pressed={active[code]} aria-busy={purchasing}
+              disabled={dead || !prices || purchasing || (active[code] && !stoppingCamera)}
+              onClick={() => stoppingCamera ? transmit({ type: "power.release", code }) : tryPower(code)}>
+              {code === "camera" ? <Camera aria-hidden="true" /> : <span className="rel-arena-power-art" aria-hidden="true" />}
+              <span className="rel-arena-power-copy"><span>{text}</span><bdi>{purchasing ? "…" : stoppingCamera ? "إيقاف" : price}</bdi></span>
+            </button>;
+          })}
           <button type="button" disabled data-power="shield" aria-label="الدرع غير متاح"><span className="rel-arena-power-art" aria-hidden="true" /><span>درع</span></button>
           <button type="button" disabled data-power="growth" aria-label="تعزيز النمو غير متاح"><span className="rel-arena-power-art" aria-hidden="true" /><span>نمو</span></button>
           <button type="button" data-arena-tool="fullscreen" onClick={() => void toggleFullscreen()} aria-label={expanded ? "إنهاء ملء الشاشة" : "ملء الشاشة"}>
@@ -747,6 +726,9 @@ export function ReleaseArena({ tier, account, onHome }: { tier: number; account:
         </div>
         <button type="button" onClick={onHome} aria-label="مغادرة الجولة"><House /></button>
       </div>
+      {balance !== null && <div className="rel-arena-wallet" aria-label="رصيد المحفظة التجريبي" dir="rtl">
+        <Coins aria-hidden="true" /><bdi>{money(balance)}</bdi><span>تجريبي</span>
+      </div>}
       <div className="rel-arena-dock" dir="ltr">
         <div className="rel-arena-stick" aria-label="عصا التوجيه" role="group" aria-disabled={dead}
           onPointerDown={event => {

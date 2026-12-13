@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .config import get_settings
 from .database import SessionLocal
 from .domain import EntrySplit, split_star_value
-from .economy import bank_round_progress, consume_powerup, record_star_drop, refund_survivor, reserve_entry
+from .economy import ARENA_POWER_PRICES_MICROS, bank_round_progress, purchase_arena_power, record_star_drop, refund_survivor, reserve_entry
 from .models import AppSetting, Participant, Round, SnakeProfile, Tier, User, Wallet
 from .transactions import run_transaction
 
@@ -26,6 +26,7 @@ ARENA_HEIGHT = 900
 CELL = 48
 BASE_SPEED = 140
 BOOST_SPEED = 215
+BOOST_SECONDS = 5
 BODY_COLLISION_GRACE_SECONDS = 2
 WALL_MARGIN = 10
 SNK_COIN_MICROS = 30_000
@@ -75,7 +76,8 @@ class SnakeState:
     round_score_micros: int = 0
     collected_stars: int = 0
     collected_snk_coins: int = 0
-    speed_active: bool = False
+    speed_active_until: float = 0.0
+    held_speed_request_id: str | None = None
     magnet_active_until: float = 0.0
     camera_active: bool = False
     last_sequence: int = 0
@@ -218,7 +220,8 @@ class GameRoom:
                 duration = self.duration
                 rejected = {player.id: "تعذّر بدء الجولة. حاول مجدداً." for player in entrants}
 
-            for participant, profile in accepted:
+            balances = {}
+            for participant, profile, balance_micros in accepted:
                 snake = self._new_snake(participant.id, participant.display_name, participant.user_id, False)
                 snake.bounty_micros = participant.bounty_micros
                 if profile:
@@ -226,6 +229,7 @@ class GameRoom:
                     snake.accent = profile.secondary_color
                     snake.pattern = profile.pattern
                 self.snakes[snake.id] = snake
+                balances[snake.id] = balance_micros
             rejected_sockets = [
                 (self.websockets.pop(player_id, None), message) for player_id, message in rejected.items()
             ]
@@ -246,19 +250,24 @@ class GameRoom:
         ))
         if not human_players:
             return
-        await self.broadcast({
+        start_event = {
             "type": "match.start", "round_id": self.round_id, "duration": self.duration,
             "players": self.capacity, "human_players": human_players, "mode": "demo",
             "arena_width": ARENA_WIDTH, "arena_height": ARENA_HEIGHT,
             "body_collision_grace_seconds": BODY_COLLISION_GRACE_SECONDS,
-        }, include_participant=True)
+            "power_prices_micros": ARENA_POWER_PRICES_MICROS,
+        }
+        await asyncio.gather(*(
+            self._send(websocket, {**start_event, "participant_id": pid, "balance_micros": balances[pid]})
+            for pid, websocket in tuple(self.websockets.items()) if pid in balances
+        ))
         await self.broadcast(self.snapshot(0))
         self.started_at = time.monotonic()
         self.game_task = asyncio.create_task(self._game_loop())
 
     async def _reserve_entrants(
         self, db: AsyncSession, entrants: list[QueuedPlayer],
-    ) -> tuple[list[tuple[Participant, SnakeProfile | None]], dict[str, str], int]:
+    ) -> tuple[list[tuple[Participant, SnakeProfile | None, int]], dict[str, str], int]:
         configured = await db.get(AppSetting, "core")
         runtime = configured.value if configured and isinstance(configured.value, dict) else {}
         configured_duration = runtime.get("round_duration_seconds")
@@ -283,7 +292,8 @@ class GameRoom:
             except HTTPException as error:
                 rejected[player.id] = str(error.detail)
                 continue
-            accepted.append((participant, await db.get(SnakeProfile, player.user_id)))
+            wallet = await db.get(Wallet, player.user_id)
+            accepted.append((participant, await db.get(SnakeProfile, player.user_id), wallet.balance_micros))
         row.state = "running" if accepted else "cancelled"
         row.started_at = now if accepted else None
         row.ended_at = None if accepted else now
@@ -294,31 +304,42 @@ class GameRoom:
         if self.state == "running" and snake and snake.alive and math.isfinite(angle) and sequence > snake.last_sequence:
             snake.angle = angle % math.tau; snake.last_sequence = sequence
 
-    async def activate_power(self, participant_id: str, code: str) -> bool:
+    async def activate_power(self, participant_id: str, code: str, request_id: str, *, held: bool) -> tuple[bool, int | None]:
         async with self._lock:
             snake = self.snakes.get(participant_id)
-            if self.state != "running" or not snake or not snake.alive or not snake.user_id:
-                raise HTTPException(409, "لا يمكنك استخدام الميزة الآن")
             now = time.monotonic()
-            if (code == "speed" and snake.speed_active) or (
+            if (self.state != "running" or not snake or not snake.alive or snake.is_bot or not snake.user_id
+                or (self.started_at and now - self.started_at >= self.duration)):
+                raise HTTPException(409, "لا يمكنك استخدام الميزة الآن")
+            if code not in ARENA_POWER_PRICES_MICROS or (held and code != "speed"):
+                raise HTTPException(404, "الميزة غير متاحة")
+            if (code == "speed" and snake.speed_active_until > now) or (
                 code == "magnet" and snake.magnet_active_until > now
             ) or (code == "camera" and snake.camera_active):
-                return False
-            await run_transaction(lambda db: consume_powerup(db, snake.user_id, code))
+                return False, None
+
+            charged, balance_micros = await run_transaction(lambda db: purchase_arena_power(
+                db, user_id=snake.user_id, round_id=self.round_id, participant_id=snake.id,
+                item_code=code, request_id=request_id,
+            ))
+            if not charged:
+                return False, balance_micros
             if code == "speed":
-                snake.speed_active = True
+                snake.speed_active_until = time.monotonic() + BOOST_SECONDS
+                snake.held_speed_request_id = request_id if held else None
             elif code == "magnet":
                 snake.magnet_active_until = time.monotonic() + 8
             elif code == "camera":
                 snake.camera_active = True
-            return True
+            return True, balance_micros
 
-    def release_power(self, participant_id: str, code: str) -> None:
+    def release_power(self, participant_id: str, code: str, request_id: str | None) -> None:
         snake = self.snakes.get(participant_id)
         if not snake:
             return
-        if code == "speed":
-            snake.speed_active = False
+        if code == "speed" and request_id is not None and request_id == snake.held_speed_request_id:
+            snake.speed_active_until = 0.0
+            snake.held_speed_request_id = None
         elif code == "camera":
             snake.camera_active = False
 
@@ -346,10 +367,11 @@ class GameRoom:
 
     async def _simulate(self, dt: float, *, allow_body_collisions: bool = True) -> None:
         self._sync_hourly_coins()
+        now = time.monotonic()
         for snake in self.snakes.values():
             if not snake.alive: continue
             if snake.is_bot: snake.angle += random.uniform(-0.11, 0.11)
-            speed = BOOST_SPEED if snake.speed_active else BASE_SPEED
+            speed = BOOST_SPEED if snake.speed_active_until > now else BASE_SPEED
             snake.x += math.cos(snake.angle) * speed * dt
             snake.y += math.sin(snake.angle) * speed * dt
             snake.body.append((snake.x, snake.y))
@@ -429,7 +451,8 @@ class GameRoom:
             if not victim.alive or self.state != "running":
                 return
             victim.alive = False
-            victim.speed_active = False
+            victim.speed_active_until = 0.0
+            victim.held_speed_request_id = None
             victim.death_reason = reason
             dropped_micros = victim.bounty_micros + victim.round_score_micros
             values = split_star_value(dropped_micros, STAR_COUNT)
@@ -491,7 +514,7 @@ class GameRoom:
             "death_reason": snake.death_reason, "round_score_micros": snake.round_score_micros,
             "collected_stars": snake.collected_stars, "collected_snk_coins": snake.collected_snk_coins,
             "powers": {"magnet": snake.magnet_active_until > now,
-                       "speed": snake.speed_active, "camera": snake.camera_active},
+                       "speed": snake.speed_active_until > now, "camera": snake.camera_active},
         }
 
     @staticmethod
@@ -531,7 +554,8 @@ class GameRoom:
             snake = self.snakes.get(participant_id)
             if self.state != "running" or not snake or not snake.alive or participant_id in self.disconnect_tasks:
                 return
-            snake.speed_active = False
+            snake.speed_active_until = 0.0
+            snake.held_speed_request_id = None
             self.disconnect_tasks[participant_id] = asyncio.create_task(self._expire_disconnect(participant_id))
 
     async def _expire_disconnect(self, participant_id: str) -> None:

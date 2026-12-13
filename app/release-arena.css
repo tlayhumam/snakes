@@ -15,10 +15,15 @@
   --arena-control-right: calc(var(--arena-inset) + var(--release-safe-right));
   --arena-control-bottom: calc(var(--arena-inset) + var(--release-safe-bottom));
   --arena-dock-bottom: calc(clamp(10px, calc(0.03 * var(--release-height)), 30px) + var(--release-safe-bottom));
-  --arena-stick-size: min(clamp(104px, calc(0.29 * var(--release-height)), 152px), calc(0.36 * var(--release-height)));
-  --arena-rail-height: calc(var(--release-height) - var(--arena-control-top) - var(--arena-dock-bottom) - var(--arena-stick-size) - 12px);
+  --arena-stick-gap: clamp(4px, calc((var(--release-height) - 250px) / 10), 12px);
+  --arena-left-stack-height: calc(var(--release-height) - var(--arena-control-top) - var(--arena-dock-bottom) - var(--arena-stick-gap));
   --arena-rail-gap: clamp(3px, calc(0.01 * var(--release-height)), 6px);
-  --arena-power-height: clamp(24px, calc((var(--arena-rail-height) - 5 * var(--arena-rail-gap)) / 6), 49px);
+  --arena-power-min-height: 24px;
+  --arena-stick-limit: calc(var(--arena-left-stack-height) - 6 * var(--arena-power-min-height) - 5 * var(--arena-rail-gap));
+  --arena-stick-min-size: min(104px, calc(0.36 * var(--release-height)));
+  --arena-stick-size: min(clamp(122px, calc(0.35 * var(--release-height)), 178px), max(var(--arena-stick-min-size), var(--arena-stick-limit)));
+  --arena-rail-height: calc(var(--arena-left-stack-height) - var(--arena-stick-size));
+  --arena-power-height: clamp(var(--arena-power-min-height), calc((var(--arena-rail-height) - 5 * var(--arena-rail-gap)) / 6), 49px);
   --arena-power-width: clamp(59px, calc(0.20 * var(--release-height)), 94px);
   position: relative;
   isolation: isolate;
@@ -111,24 +116,28 @@
   border-radius: 7px;
   touch-action: manipulation;
 }
-.rel-arena-powers button[data-power="speed"] { touch-action: none; }
 .rel-arena-powers button:focus-visible { outline-offset: -2px; }
-.rel-arena-powers small {
+.rel-arena-wallet {
   position: absolute;
-  inset-block-start: 1px;
-  inset-inline-start: 1px;
-  min-width: 13px;
-  padding: 0 2px;
-  border: 1px solid #f3c141;
-  border-radius: 10px;
-  color: #291604;
-  background: #ffca57;
-  text-align: center;
-  font-size: .62rem;
-  line-height: 1.3;
+  z-index: 3;
+  top: var(--arena-control-top);
+  right: var(--arena-control-right);
+  display: flex;
+  align-items: center;
+  gap: .35em;
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 1px solid #a87b38;
+  border-radius: 8px;
+  color: #ffe589;
+  background: #100e11ee;
+  font-size: clamp(10px, calc(.035 * var(--release-height)), 16px);
   font-variant-numeric: tabular-nums;
   font-weight: 900;
+  pointer-events: none;
 }
+.rel-arena-wallet svg { width: 1em; height: 1em; }
+.rel-arena-wallet span { color: #e8dfc7; font-size: .75em; }
 
 .rel-arena-banner {
   position: absolute;
@@ -513,7 +522,13 @@
 .rel-arena-powers [data-power="shield"] { order: 2; --power-ink: #79e1ff; --power-frame: #58aaff; --power-wash: #1452aa; }
 .rel-arena-powers [data-power="magnet"] { order: 3; --power-ink: #ff6588; --power-frame: #c97cff; --power-wash: #732ea0; }
 .rel-arena-powers [data-power="growth"] { order: 4; --power-ink: #ffd05c; --power-frame: #efb257; --power-wash: #7e4513; }
-.rel-arena-powers [data-power="camera"] { order: 5; color: #9ef0ff; }
+.rel-arena-powers [data-power="camera"] {
+  order: 5;
+  grid-template-columns: minmax(0, .85fr) minmax(0, 1fr);
+  padding: 2px 4px;
+  color: #9ef0ff;
+}
+.rel-arena-powers [data-power="camera"] > svg { width: min(21px, 75%); height: auto; }
 .rel-arena-powers [data-arena-tool="fullscreen"] { order: 6; }
 .rel-arena-powers button[data-power]:not([data-power="camera"]) {
   --tile-cut: polygon(15% 0,85% 0,100% 15%,100% 85%,85% 100%,15% 100%,0 85%,0 15%);
@@ -555,7 +570,7 @@
 [data-power="shield"] .rel-arena-power-art { background-position: 100% 0; }
 [data-power="magnet"] .rel-arena-power-art { background-position: 0 100%; }
 [data-power="growth"] .rel-arena-power-art { background-position: 100% 100%; }
-.rel-arena-powers button[data-power]:not([data-power="camera"]) > span:not(.rel-arena-power-art) {
+.rel-arena-powers button[data-power] > span:not(.rel-arena-power-art) {
   color: #fffaf0;
   font-size: clamp(8px, calc(0.27 * var(--arena-power-height)), 13px);
   line-height: 1;
@@ -563,6 +578,9 @@
   white-space: nowrap;
   text-shadow: 0 1px 3px #08080d;
 }
+.rel-arena-power-copy { display: grid; justify-items: center; gap: 2px; }
+.rel-arena-power-copy bdi { color: #ffdc7b; font-size: .9em; font-variant-numeric: tabular-nums; }
+.rel-arena-powers button[aria-busy="true"] .rel-arena-power-copy { opacity: .7; }
 .rel-arena-powers button[data-power]:not([data-power="camera"]):disabled { opacity: .81; }
 .rel-arena-powers button[data-power]:not([data-power="camera"])[aria-pressed="true"] { filter: drop-shadow(0 0 7px var(--power-frame)); }
 .rel-arena-banner[data-elimination="true"] {
@@ -583,6 +601,9 @@
   animation: rel-elimination-in .24s cubic-bezier(.15,.83,.3,1) both;
 }
 .rel-arena-banner > svg { width: 1.1em; flex: none; color: #ff8995; }
+.rel-arena-wallet ~ .rel-arena-banner[data-elimination="true"] {
+  inset-block-start: calc(var(--arena-control-top) + 32px);
+}
 @keyframes rel-elimination-in {
   from { opacity: 0; transform: translateX(12px) scale(.96); }
   to { opacity: 1; transform: translateX(0) scale(1); }
