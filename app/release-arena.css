@@ -21,7 +21,7 @@
   --arena-power-min-height: 24px;
   --arena-stick-limit: calc(var(--arena-left-stack-height) - 6 * var(--arena-power-min-height) - 5 * var(--arena-rail-gap));
   --arena-stick-min-size: min(104px, calc(0.36 * var(--release-height)));
-  --arena-stick-size: min(clamp(122px, calc(0.35 * var(--release-height)), 178px), max(var(--arena-stick-min-size), var(--arena-stick-limit)));
+  --arena-stick-size: min(calc(clamp(122px, calc(0.35 * var(--release-height)), 178px) * var(--arena-joystick-scale, 1)), max(var(--arena-stick-min-size), var(--arena-stick-limit)));
   --arena-rail-height: calc(var(--arena-left-stack-height) - var(--arena-stick-size));
   --arena-power-height: clamp(var(--arena-power-min-height), calc((var(--arena-rail-height) - 5 * var(--arena-rail-gap)) / 6), 49px);
   --arena-power-width: clamp(59px, calc(0.20 * var(--release-height)), 94px);
@@ -41,6 +41,20 @@
 
 .rel-arena.fullscreen {
   border-radius: 0;
+}
+.rel-arena :is(.rel-arena-top, .rel-arena-dock, .rel-arena-wallet) { opacity: var(--arena-hud-opacity, 1); }
+
+@media (orientation: portrait) and (pointer: coarse) {
+  .release[data-release-view="game"][data-auto-rotate="false"] {
+    --release-width: 100dvw;
+    --release-height: 100dvh;
+    --release-turn: 0deg;
+    --release-safe-top: env(safe-area-inset-top, 0px);
+    --release-safe-right: env(safe-area-inset-right, 0px);
+    --release-safe-bottom: env(safe-area-inset-bottom, 0px);
+    --release-safe-left: env(safe-area-inset-left, 0px);
+  }
+  .release[data-release-view="game"][data-auto-rotate="false"] .release-stage { left: 0; transform: none; }
 }
 
 .rel-arena-canvas {

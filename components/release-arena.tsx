@@ -1,12 +1,13 @@
 "use client";
 
 import { Camera, ChartNoAxesColumn, Clock3, Coins, House, Maximize, Minimize, Shield, Skull, Trophy, UserRound, Users, Zap } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 
 import {
   arenaFloorColor, createArenaCoin, createSnakeArt,
   drawArenaBoostTrail, drawArenaPickup, drawArenaSnake, paintArenaFloor,
 } from "@/lib/arena-art";
+import { readArenaPreferences } from "@/lib/arena-preferences";
 import { vibrateOnCrash } from "@/lib/crash-vibration";
 import { arenaSound, readAudioPreferences, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
 import { dollars, money, releaseSocket } from "@/lib/release-api";
@@ -126,7 +127,7 @@ function prepareSnakes(snapshot: Snapshot, before: Snapshot | null, playerId: st
   });
 }
 
-function paintOpponentBadge(context: CanvasRenderingContext2D, micros: number, x: number, y: number, bot: boolean) {
+function paintOpponentBadge(context: CanvasRenderingContext2D, micros: number, x: number, y: number, caption: string) {
   const text = money(micros);
   context.font = "bold 12px Tahoma, sans-serif";
   const width = Math.max(44, context.measureText(text).width + 14);
@@ -140,10 +141,10 @@ function paintOpponentBadge(context: CanvasRenderingContext2D, micros: number, x
   context.fillStyle = "#91ffad";
   context.textAlign = "center";
   context.fillText(text, x, y - 6);
-  if (bot) {
+  if (caption) {
     context.font = "9px Tahoma, sans-serif";
     context.fillStyle = "#c2cfdf";
-    context.fillText("آلي", x, y + 10);
+    context.fillText(caption, x, y + 10, 112);
   }
 }
 
@@ -193,6 +194,7 @@ function pickupSprite(color: string) {
 }
 
 export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => void }) {
+  const [preferences] = useState(readArenaPreferences);
   const [phase, setPhase] = useState<Phase>("connecting");
   const [attempt, setAttempt] = useState(0);
   const [queue, setQueue] = useState<Queue | null>(null);
@@ -566,14 +568,16 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
         context.setTransform(worldScale, 0, 0, worldScale, cameraX, cameraY);
       }
 
-      for (const pickup of state.pickups) {
+      for (const pickup of preferences.showPickups ? state.pickups : []) {
         if (pickup.x < left - 19 || pickup.x > right + 19 || pickup.y < top - 19 || pickup.y > bottom + 19) continue;
         const sprite = pickup.kind === "snk_coin" ? coin : star;
         context.drawImage(sprite, pickup.x - 19, pickup.y - 19, 38, 38);
       }
       if (scene.effects.length) {
         scene.effects = scene.effects.filter(effect => effect.removeAt > now);
-        for (const effect of scene.effects) drawArenaPickup(context, effect.x, effect.y, "#c4ff97", 1 - (effect.removeAt - now) / 240);
+        if (preferences.showPickups) {
+          for (const effect of scene.effects) drawArenaPickup(context, effect.x, effect.y, "#c4ff97", 1 - (effect.removeAt - now) / 240);
+        }
       }
 
       for (const { current: snake, previous: old, points, bounds } of snakes) {
@@ -609,7 +613,8 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
           cashoutBadge.style.transform = `translate3d(${Math.round(tagX)}px, ${Math.round(tagY)}px, 0)`;
         } else if (snake.cashout_value_micros != null && headScreenX >= 0 && headScreenX <= width && badgeEdge >= -15 && badgeEdge <= height + 10) {
           context.setTransform(dpr, 0, 0, dpr, 0, 0);
-          paintOpponentBadge(context, snake.cashout_value_micros, headScreenX, Math.max(21, badgeEdge - (snake.is_bot ? 7 : 0)), snake.is_bot);
+          const caption = snake.is_bot ? "آلي" : preferences.showNames ? snake.name : "";
+          paintOpponentBadge(context, snake.cashout_value_micros, headScreenX, Math.max(21, badgeEdge - (caption ? 7 : 0)), caption);
           context.setTransform(worldScale, 0, 0, worldScale, cameraX, cameraY);
         }
       }
@@ -621,7 +626,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
       observer.disconnect();
       face.onload = null;
     };
-  }, [phase, transmit]);
+  }, [phase, preferences, transmit]);
 
   const controlsLocked = dead || cashoutPending || cashoutRemaining !== null;
 
@@ -767,6 +772,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
   const queuePlayers = queue?.players ?? 0;
   const visibleSeats = Math.min(7, queueCapacity);
   return <section className={expanded ? "rel-arena fullscreen" : "rel-arena"} ref={hostRef} aria-label="حلبة سنيكز"
+    style={{ "--arena-joystick-scale": preferences.joystickScale / 100, "--arena-hud-opacity": preferences.hudOpacity / 100 } as CSSProperties}
     onPointerDown={() => void unlockArenaAudio()}>
     {phase === "running" && <>
       <canvas ref={canvasRef} className="rel-arena-canvas" aria-label="ميدان اللعب" />

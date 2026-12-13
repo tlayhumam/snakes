@@ -1,17 +1,17 @@
-.release[data-release-view="lobby"] {
+.release:is([data-release-view="lobby"], [data-gold-page="true"]) {
   --lobby-width: min(var(--release-width), 1500px, calc(var(--release-height) * 2.4));
   --lobby-height: min(var(--release-height), calc(var(--lobby-width) * 9 / 16));
   --lobby-margin-x: calc((var(--release-width) - var(--lobby-width)) / 2);
   --lobby-margin-y: calc((var(--release-height) - var(--lobby-height)) / 2);
   background: #070604;
 }
-.release[data-release-view="lobby"] .release-stage {
+.release:is([data-release-view="lobby"], [data-gold-page="true"]) .release-stage {
   width: var(--lobby-width);
   height: var(--lobby-height);
   min-height: 0;
 }
 @media (orientation: portrait) and (pointer: coarse) {
-  .release[data-release-view="lobby"] .release-stage {
+  .release:is([data-release-view="lobby"], [data-gold-page="true"]) .release-stage {
     top: var(--lobby-margin-x);
     left: calc(var(--lobby-height) + var(--lobby-margin-y));
   }

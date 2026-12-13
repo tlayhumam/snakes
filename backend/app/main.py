@@ -12,14 +12,17 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import func, select
+from sqlalchemy import Integer, case, cast, func, literal_column, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import get_settings
 from .database import SessionLocal, get_db
 from .domain import MICROS_PER_CENT, MICROS_PER_DOLLAR, display_money
-from .economy import ARENA_POWER_PRICES_MICROS, STORE_ITEMS, create_withdrawal, demo_deposit, locked_wallet, make_referral_code, purchase_store_item, spin_roulette
+from .economy import (
+    ARENA_POWER_PRICES_MICROS, ROULETTE_REWARDS, STORE_ITEMS, create_withdrawal, demo_deposit,
+    locked_wallet, make_referral_code, purchase_store_item, spin_roulette,
+)
 from .game import hub
 from .models import (
     AppSetting, AuditEvent, Deposit, LedgerEntry, Participant, ReferralReward,
@@ -204,18 +207,32 @@ async def wallet_history(user: User = Depends(current_user), db: AsyncSession = 
 
 @app.get("/api/leaderboard")
 async def leaderboard(_: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
-    earnings = func.sum(Participant.earnings_micros)
-    kills = func.sum(Participant.kills)
-    rows = (await db.execute(
-        select(User.snk_id, User.display_name, kills, earnings)
-        .join(Participant, Participant.user_id == User.id)
+    totals = (
+        select(
+            Participant.user_id,
+            func.sum(Participant.earnings_micros).label("earnings"),
+            func.sum(Participant.kills).label("kills"),
+            func.sum(case((Participant.state == "survived", Participant.round_score_micros), else_=0)).label("score"),
+        )
         .join(Round, Round.id == Participant.round_id)
-        .where(Round.state == "complete")
-        .group_by(User.id, User.snk_id, User.display_name)
-        .order_by(earnings.desc(), kills.desc(), User.id)
+        .where(Round.state == "complete", Participant.user_id.is_not(None))
+        .group_by(Participant.user_id)
+        .subquery()
+    )
+    rows = (await db.execute(
+        select(User.snk_id, User.display_name, totals.c.kills, totals.c.earnings, totals.c.score, SnakeProfile)
+        .join(totals, totals.c.user_id == User.id)
+        .outerjoin(SnakeProfile, SnakeProfile.user_id == User.id)
+        .order_by(totals.c.earnings.desc(), totals.c.kills.desc(), User.id)
         .limit(30)
     )).all()
-    return {"rows": [{"snk_id": snk_id, "display_name": name, "kills": int(kill_count), "earnings_micros": int(total)} for snk_id, name, kill_count, total in rows]}
+    return {"rows": [
+        {
+            "rank": rank, "snk_id": snk_id, "display_name": name, "kills": int(kill_count),
+            "earnings_micros": int(total), "round_score_micros": int(banked_score), "snake": snake_payload(profile),
+        }
+        for rank, (snk_id, name, kill_count, total, banked_score, profile) in enumerate(rows, start=1)
+    ]}
 
 
 @app.post("/api/deposits/demo", status_code=201)
@@ -241,15 +258,28 @@ async def withdraw(payload: WithdrawalInput, user: User = Depends(current_user))
     return {"id": row.id, "status": row.status, "amount": display_money(row.amount_micros)}
 
 
+@app.get("/api/roulette")
+async def roulette_catalog(response: Response, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    wallet = await db.get(Wallet, user.id)
+    return {
+        "rewards": [{"reward_type": kind, "reward_value": value} for kind, value, _ in ROULETTE_REWARDS],
+        "spins_remaining": wallet.spins,
+    }
+
+
 @app.post("/api/roulette/spin")
 async def roulette(user: User = Depends(current_user)) -> dict:
     async def work(db: AsyncSession):
         fresh = await db.get(User, user.id)
         row = await spin_roulette(db, fresh)
         wallet = await db.get(Wallet, user.id)
-        return row, wallet.spins
-    row, spins_remaining = await run_transaction(work)
-    return {"id": row.id, "reward_type": row.reward_type, "reward_value": row.reward_value, "spins_remaining": spins_remaining}
+        return row, wallet_payload(wallet)
+    row, wallet = await run_transaction(work)
+    return {
+        "id": row.id, "reward_type": row.reward_type, "reward_value": row.reward_value,
+        "spins_remaining": wallet["spins"], "wallet": wallet,
+    }
 
 
 @app.get("/api/store")
@@ -313,35 +343,75 @@ async def referrals(user: User = Depends(current_user), db: AsyncSession = Depen
     return {"code": user.referral_code, "total": len(referred), "active": sum(1 for item in referred if item.referral_activated_at), "commission_micros": commission, "commission": display_money(commission)}
 
 
+def snake_payload(profile: SnakeProfile | None) -> dict:
+    snake = SnakeInput() if profile is None else SnakeInput(
+        primary=profile.primary_color, secondary=profile.secondary_color, pattern=profile.pattern
+    )
+    return snake.model_dump()
+
+
+def round_time_seconds(db: AsyncSession):
+    if db.get_bind().dialect.name == "sqlite":
+        started = cast(func.strftime("%s", Round.started_at), Integer)
+        ended = cast(func.strftime("%s", Round.ended_at), Integer)
+        return ended - started
+    return func.timestampdiff(literal_column("SECOND"), Round.started_at, Round.ended_at)
+
+
 @app.get("/api/profile")
 async def read_profile(response: Response, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
     response.headers["Cache-Control"] = "no-store"
     wallet = await db.get(Wallet, user.id)
     profile = await db.get(SnakeProfile, user.id)
-    round_stats = await db.execute(
-        select(
-            func.count(Participant.id),
-            func.coalesce(func.sum(Participant.kills), 0),
-            func.coalesce(func.sum(Participant.earnings_micros), 0),
+    own_rounds = select().select_from(Participant).join(Round, Round.id == Participant.round_id).where(
+        Participant.user_id == user.id, Round.started_at.is_not(None),
+    )
+    completed = Round.state == "complete"
+    round_stats = await db.execute(own_rounds.with_only_columns(
+        func.count(Participant.id),
+        func.coalesce(func.sum(Participant.kills), 0),
+        func.coalesce(func.sum(Participant.earnings_micros), 0),
+        func.count(case((completed, Participant.id))),
+        func.count(case((completed & (Participant.state == "survived"), Participant.id))),
+        func.count(case((completed & (Participant.state == "cashed_out"), Participant.id))),
+        func.coalesce(func.sum(case((completed, round_time_seconds(db)), else_=0)), 0),
+    ))
+    rounds_played, kills, earnings_micros, completed_rounds, survived_rounds, cashed_out_rounds, elapsed = round_stats.one()
+    recent_rounds = (await db.execute(
+        own_rounds.with_only_columns(
+            Round.id, Round.tier_cents, Round.started_at, Round.ended_at,
+            Participant.state, Participant.kills, Participant.round_score_micros, Participant.earnings_micros,
         )
-        .join(Round, Round.id == Participant.round_id)
-        .where(Participant.user_id == user.id, Round.started_at.is_not(None))
-    )
-    rounds_played, kills, earnings_micros = round_stats.one()
-    snake = SnakeInput() if profile is None else SnakeInput(
-        primary=profile.primary_color, secondary=profile.secondary_color, pattern=profile.pattern
-    )
+        .where(
+            completed, Round.ended_at.is_not(None),
+            Participant.state.in_(["survived", "eliminated", "cashed_out"]),
+        )
+        .order_by(Round.ended_at.desc(), Round.id)
+        .limit(20)
+    )).all()
     preferences = SettingsInput() if profile is None else SettingsInput.model_validate(profile, from_attributes=True)
     return {
         **user_payload(user, wallet),
-        "snake": snake.model_dump(),
+        "snake": snake_payload(profile),
         "settings": preferences.model_dump(),
         "stats": {
             "rounds_played": rounds_played,
             "kills": int(kills),
             "earnings_micros": int(earnings_micros),
             "earnings": display_money(int(earnings_micros)),
+            "completed_rounds": completed_rounds,
+            "survived_rounds": survived_rounds,
+            "cashed_out_rounds": cashed_out_rounds,
+            "round_time_seconds": max(0, int(elapsed)),
         },
+        "recent_rounds": [
+            {
+                "id": rid, "tier_cents": tier, "started_at": started_at.replace(tzinfo=timezone.utc),
+                "ended_at": ended_at.replace(tzinfo=timezone.utc), "outcome": outcome, "kills": kills,
+                "round_score_micros": score, "earnings_micros": earnings,
+            }
+            for rid, tier, started_at, ended_at, outcome, kills, score, earnings in recent_rounds
+        ],
     }
 
 

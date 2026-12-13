@@ -1,16 +1,13 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Copy, Gift } from "lucide-react";
-import { dollars, money, releaseRequest, requestMessage, type Account } from "@/lib/release-api";
+import { money, releaseRequest, requestMessage, type Account } from "@/lib/release-api";
 
-export type ExtraView = "roulette" | "referrals" | "snake" | "vs-plus";
+export type ExtraView = "snake" | "vs-plus";
 type Snake = { primary: string; secondary: string; pattern: "dots" | "bands" | "stars" };
 type Challenge = { id: string; title: string; participants_count: number; capacity: number; reward_micros: number; invite_enabled: boolean };
 
 export function ReleaseExtra({ view, account }: { view: ExtraView; account: Account }) {
-  const [referrals, setReferrals] = useState<{ code: string; total: number; active: number; commission_micros: number } | null>(null);
-  const [spins, setSpins] = useState(account.wallet.spins);
   const [snake, setSnake] = useState<Snake | null>(null);
   const [challenges, setChallenges] = useState<Challenge[] | null>(null);
   const [notice, setNotice] = useState("");
@@ -19,7 +16,6 @@ export function ReleaseExtra({ view, account }: { view: ExtraView; account: Acco
     const controller = new AbortController();
     const options = { signal: controller.signal };
     const error = (reason: unknown) => { if (!controller.signal.aborted) setNotice(requestMessage(reason)); };
-    if (view === "referrals") void releaseRequest<NonNullable<typeof referrals>>("/api/referrals", options).then(setReferrals).catch(error);
     if (view === "snake") void releaseRequest<{ snake: Snake }>("/api/profile", options).then(response => setSnake(response.snake)).catch(error);
     if (view === "vs-plus") void loadChallenges(options).catch(error);
     return () => controller.abort();
@@ -37,14 +33,6 @@ export function ReleaseExtra({ view, account }: { view: ExtraView; account: Acco
     finally { setPending(false); }
   }
 
-  async function spin() {
-    const response = await releaseRequest<{ reward_type: string; reward_value: number; spins_remaining: number }>("/api/roulette/spin", { method: "POST" });
-    setSpins(response.spins_remaining);
-    const prize = response.reward_type === "cash" ? dollars(response.reward_value)
-      : response.reward_type.startsWith("ticket_") ? "تذكرة جولة " + dollars(Number(response.reward_type.slice(7))) : "قسيمة مكافأة";
-    setNotice("جائزتك " + prize);
-  }
-
   function createChallenge(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -58,18 +46,6 @@ export function ReleaseExtra({ view, account }: { view: ExtraView; account: Acco
   }
 
   return <div className="release-auth-body release-extra">
-    {view === "roulette" && <div className="release-extra-roulette">
-      <div className={"release-roulette-art" + (pending ? " spinning" : "")} aria-hidden="true"><Gift /></div>
-      <p>{spins} لفات متاحة</p>
-      <button className="release-gold-button" disabled={pending || spins === 0} onClick={() => void run(spin)}>ابدأ اللفة</button>
-    </div>}
-    {view === "referrals" && referrals && <>
-      <div className="release-stat-strip"><div><span>الدعوات</span><b>{referrals.total}</b></div><div><span>الدعوات النشطة</span><b>{referrals.active}</b></div><div><span>العمولة</span><bdi>{money(referrals.commission_micros)}</bdi></div></div>
-      <div className="release-extra-row"><code dir="ltr">{referrals.code}</code><button className="release-gold-button" onClick={() => void run(async () => {
-        await navigator.clipboard.writeText(window.location.origin + "/register?ref=" + encodeURIComponent(referrals.code));
-        setNotice("تم نسخ الرابط.");
-      })}><Copy /> نسخ رابط الدعوة</button></div>
-    </>}
     {view === "snake" && snake && <form className="release-auth-form" onSubmit={(event) => {
       event.preventDefault();
       void run(async () => {

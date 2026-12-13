@@ -1,26 +1,36 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import NextImage from "next/image";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Bell, ChartNoAxesColumnIncreasing, ChevronsLeft, ClipboardList, Crown, Gamepad2, Gem, Gift, Globe, House, Mail, MessageSquareMore, Music2, Palette, Plus, Settings, Shield, Skull, Star, Trophy, UserRound, Users, Vibrate, Volume2, Wallet, Wrench } from "lucide-react";
-import { dollars, money, releaseRequest, releaseTiers, RequestError, requestMessage, type Account } from "@/lib/release-api";
-import { arenaSound, readAudioPreferences, saveAudioPreferences, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
+import { ArrowRight, Bell, ChartNoAxesColumnIncreasing, ChevronsLeft, ClipboardList, Crown, Gamepad2, Gift, House, Mail, Menu, MessageSquareMore, Palette, Plus, Settings, Shield, Star, Trophy, UserRound, Users, Wallet, Wrench } from "lucide-react";
+import { dollars, money, releaseRequest, releaseTiers, RequestError, requestMessage, type Account, type WalletData } from "@/lib/release-api";
+import { arenaSound, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
 import { ReleaseExtra, type ExtraView } from "./release-extras";
-import { isCrashVibrationEnabled, saveCrashVibration } from "@/lib/crash-vibration";
+import { readArenaPreferences } from "@/lib/arena-preferences";
 
 const Arena = dynamic(() => import("./release-arena").then(module => module.ReleaseArena), { loading: () => <Status>جارٍ تجهيز الساحة…</Status> });
 const ReleaseWallet = dynamic(() => import("./release-funds").then(module => module.ReleaseWallet), { loading: () => <Status>جارٍ تحميل المحفظة…</Status> });
 const ReleaseAdmin = dynamic(() => import("./release-funds").then(module => module.ReleaseAdmin), { loading: () => <Status>جارٍ تحميل لوحة الإدارة…</Status> });
+const ReleasePlayerProfile = dynamic(() => import("./release-player-pages").then(module => module.ReleasePlayerProfile));
+const ReleaseWinners = dynamic(() => import("./release-player-pages").then(module => module.ReleaseWinners));
+const ReleaseReferrals = dynamic(() => import("./release-social-settings").then(module => module.ReleaseReferrals));
+const ReleaseSettings = dynamic(() => import("./release-social-settings").then(module => module.ReleaseSettings));
+const ReleaseRoulette = dynamic(() => import("./release-roulette").then(module => module.ReleaseRoulette));
 const extras = new Set(["/leaderboard", "/referrals", "/roulette", "/snake", "/vs-plus"]);
 function isExtraView(view: View): view is ExtraView { return Object.hasOwn(extraTitles, view); }
 const validDestinations = new Set(["/", "/profile", "/settings", "/wallet", "/game", "/admin", ...extras]);
 const demoNotice = "رصيد تجريبي — بلا قيمة نقدية";
-type View = "lobby" | "profile" | "settings" | "wallet" | "game" | "admin" | "register" | "login" | "leaderboard" | ExtraView;
+type GoldPage = "profile" | "settings" | "leaderboard" | "referrals" | "roulette";
+type View = GoldPage | "lobby" | "wallet" | "game" | "admin" | "register" | "login" | ExtraView;
+
+function isGoldPage(view: View): view is GoldPage {
+  return view === "profile" || view === "settings" || view === "leaderboard" || view === "referrals" || view === "roulette";
+}
 type TierStatus = { cents: number; enabled: boolean; eligible: boolean };
 
-const extraTitles: Record<ExtraView, string> = { roulette: "عجلة المكافآت", referrals: "الإحالات", snake: "تصميم الثعبان", "vs-plus": "تحديات +VS" };
+const extraTitles: Record<ExtraView, string> = { snake: "تصميم الثعبان", "vs-plus": "تحديات +VS" };
 
 function subscribeToLocation(callback: () => void) {
   window.addEventListener("popstate", callback);
@@ -93,12 +103,6 @@ function StudioIntro({ onDone }: { onDone: () => void }) {
     </div>;
 }
 
-function PlayerAvatar({ name }: { name: string }) {
-  return <span aria-hidden="true" className="release-avatar">
-    <Shield /><span>{Array.from(name.trim())[0]?.toUpperCase() || <UserRound />}</span>
-  </span>;
-}
-
 function Panel({ children, title, icon, onHome, action }: { children: ReactNode; title: string; icon: ReactNode; onHome: () => void; action?: ReactNode }) {
   return <section className="release-panel">
     <header className="release-panel-header">
@@ -106,6 +110,60 @@ function Panel({ children, title, icon, onHome, action }: { children: ReactNode;
       <h1>{icon}{title}</h1>
       {action ?? <span className="release-icon-spacer" />}
     </header>
+    {children}
+  </section>;
+}
+
+type OpenPage = (path: string) => void;
+
+function LobbyHeader({ account, onOpen, menu, onSettings }: { account: Account | null; onOpen: OpenPage; menu?: { expanded: boolean; toggle: () => void }; onSettings?: boolean }) {
+  return <header className="release-lobby-header" dir="ltr">
+      {menu ? <button type="button" className="release-icon-button release-page-menu" aria-label="أقسام اللعبة"
+        aria-expanded={menu.expanded} aria-controls="release-profile-nav" onClick={menu.toggle}><Menu /></button> : <button type="button" className="release-player-chip" onClick={() => onOpen("/profile")} aria-label="الملف الشخصي">
+        <span className="release-avatar" aria-hidden="true" />
+        <span><bdi>{account?.display_name || "ضيف"}</bdi><small><Star aria-hidden="true" /><bdi>{account?.snk_id || "إنشاء حساب"}</bdi></small></span>
+      </button>}
+      <div className="release-lobby-logo">
+        <strong>SNICK<span>Z</span></strong><span className="release-lobby-emblem" aria-hidden="true" />
+      </div>
+      <div className="release-header-actions">
+        <button type="button" className="release-balance-chip" aria-label={account ? `المحفظة، ${money(account.wallet.balance_micros)} تجريبي` : "المحفظة"} onClick={() => onOpen("/wallet")}>
+          <Wallet aria-hidden="true" /><bdi>{account ? money(account.wallet.balance_micros) : "—"}</bdi><span><Plus aria-hidden="true" /></span>
+        </button>
+        <button type="button" className="release-icon-button" aria-label="إعدادات الإشعارات" onClick={() => onOpen("/settings")}><Bell /></button>
+        <button type="button" className="release-icon-button" aria-label="الدعوات والإحالات" onClick={() => onOpen("/referrals")}><Mail /></button>
+        <button type="button" className="release-icon-button" aria-label="الإعدادات" aria-current={onSettings ? "page" : undefined} onClick={() => onOpen("/settings")}><Settings /></button>
+      </div>
+    </header>;
+}
+
+const mainNavigation = [
+  { view: "lobby", path: "/", label: "الرئيسية", icon: House },
+  { view: "game", path: "/", label: "الألعاب", icon: Gamepad2 },
+  { view: "profile", path: "/profile", label: "إحصاءاتي", icon: Trophy },
+  { view: "snake", path: "/snake", label: "التصميم", icon: Palette },
+  { view: "roulette", path: "/roulette", label: "المكافآت", icon: Gift },
+  { view: "referrals", path: "/referrals", label: "الأصدقاء", icon: Users },
+  { view: "leaderboard", path: "/leaderboard", label: "المتصدرون", icon: ChartNoAxesColumnIncreasing },
+] as const;
+const settingsItem = { view: "settings", path: "/settings", label: "الإعدادات", icon: Settings } as const;
+
+function LobbyNavigation({ view, onOpen, onGames }: { view: "lobby" | GoldPage; onOpen: OpenPage; onGames?: () => void }) {
+  const items = view === "referrals" || view === "settings" || view === "profile" ? [...mainNavigation, settingsItem] : mainNavigation;
+  return <nav id={view === "profile" ? "release-profile-nav" : undefined} className="release-lobby-nav" aria-label="أقسام اللعبة"
+    style={{ "--rel-page-nav-count": items.length } as CSSProperties}>
+    {items.map(({ view: destination, path, label, icon: Icon }) => <button key={destination} type="button"
+      aria-current={destination === view ? "page" : undefined} onClick={destination === "game" && onGames ? onGames : () => onOpen(path)}>
+      <Icon aria-hidden="true" />{label}
+    </button>)}
+  </nav>;
+}
+
+function GoldPageShell({ view, account, onOpen, children }: { view: GoldPage; account: Account; onOpen: OpenPage; children: ReactNode }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  return <section className="release-lobby release-page" data-page={view}>
+    <LobbyHeader account={account} onOpen={onOpen} onSettings={view === "settings"} menu={view === "profile" ? { expanded: menuOpen, toggle: () => setMenuOpen(open => !open) } : undefined} />
+    {(view !== "profile" || menuOpen) && <LobbyNavigation view={view} onOpen={path => { setMenuOpen(false); onOpen(path); }} />}
     {children}
   </section>;
 }
@@ -144,32 +202,8 @@ function Lobby({ account, onOpen }: { account: Account | null; onOpen: (href: st
     tiersRef.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
   };
   return <section className="release-lobby" aria-label="الرئيسية">
-    <header className="release-lobby-header" dir="ltr">
-      <button type="button" className="release-player-chip" onClick={() => onOpen("/profile")} aria-label="الملف الشخصي">
-        <span className="release-avatar" aria-hidden="true" />
-        <span><bdi>{account?.display_name || "ضيف"}</bdi><small><Star aria-hidden="true" /><bdi>{account?.snk_id || "إنشاء حساب"}</bdi></small></span>
-      </button>
-      <div className="release-lobby-logo" aria-label="SNICKZ">
-        <strong aria-hidden="true">SNICK<span>Z</span></strong><span className="release-lobby-emblem" aria-hidden="true" />
-      </div>
-      <div className="release-header-actions">
-        <button type="button" className="release-balance-chip" aria-label={account ? `المحفظة، ${money(account.wallet.balance_micros)} تجريبي` : "المحفظة"} onClick={() => onOpen("/wallet")}>
-          <Wallet aria-hidden="true" /><bdi>{account ? money(account.wallet.balance_micros) : "—"}</bdi><span><Plus aria-hidden="true" /></span>
-        </button>
-        <button type="button" className="release-icon-button" aria-label="إعدادات الإشعارات" onClick={() => onOpen("/settings")}><Bell /></button>
-        <button type="button" className="release-icon-button" aria-label="الدعوات والإحالات" onClick={() => onOpen("/referrals")}><Mail /></button>
-        <button type="button" className="release-icon-button" aria-label="الإعدادات" onClick={() => onOpen("/settings")}><Settings /></button>
-      </div>
-    </header>
-    <nav className="release-lobby-nav" aria-label="أقسام اللعبة">
-      <button type="button" aria-current="page" onClick={() => onOpen("/")}><House />الرئيسية</button>
-      <button type="button" onClick={focusTiers}><Gamepad2 />الألعاب</button>
-      <button type="button" onClick={() => onOpen("/profile")}><Trophy />إحصاءاتي</button>
-      <button type="button" onClick={() => onOpen("/snake")}><Palette />التصميم</button>
-      <button type="button" onClick={() => onOpen("/roulette")}><Gift />المكافآت</button>
-      <button type="button" onClick={() => onOpen("/referrals")}><Users />الأصدقاء</button>
-      <button type="button" onClick={() => onOpen("/leaderboard")}><ChartNoAxesColumnIncreasing />المتصدرون</button>
-    </nav>
+    <LobbyHeader account={account} onOpen={onOpen} />
+    <LobbyNavigation view="lobby" onOpen={onOpen} onGames={focusTiers} />
     <div className="release-tier-heading">
       <span className="release-tier-crown" aria-hidden="true" /><h1>اختر فئة الجولة</h1><p>جولات تجريبية</p>
     </div>
@@ -250,90 +284,6 @@ function Auth({ register, next, gated, referral, onOpen }: { register: boolean; 
   </Panel>;
 }
 
-type ProfileData = Account & { stats: { rounds_played: number; kills: number; earnings_micros: number } };
-
-function PlayerProfile({ account, onOpen }: { account: Account; onOpen: (href: string) => void }) {
-  const [profile, setProfile] = useState<ProfileData | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    releaseRequest<ProfileData>("/api/profile", { signal: controller.signal }).then(setProfile).catch(error => {
-      if (!controller.signal.aborted) setError(requestMessage(error));
-    });
-    return () => controller.abort();
-  }, []);
-  return <Panel title="ملفي الشخصي" icon={<UserRound />} onHome={() => onOpen("/")} action={<button className="release-icon-button" aria-label="الإعدادات" onClick={() => onOpen("/settings")}><Settings /></button>}>
-    <div className="release-profile-body">
-      <div className="release-profile-id">
-        <div className="release-profile-medallion" aria-hidden="true"><Crown /></div>
-        <div className="release-profile-copy"><h2 dir="auto">{account.display_name}</h2><code dir="ltr">{account.snk_id}</code><p dir="auto">{account.email || account.phone}</p></div>
-      </div>
-      <div className="release-stat-strip">
-        <div><Skull /><span>الإقصاءات</span><b>{profile?.stats.kills ?? "—"}</b></div>
-        <div><Trophy /><span>أرباح الجولات التجريبية</span><b dir="ltr">{profile ? money(profile.stats.earnings_micros) : "—"}</b></div>
-        <div><Star /><span>الجولات</span><b>{profile?.stats.rounds_played ?? "—"}</b></div>
-      </div>
-      {error && <p role="alert" className="release-inline-notice">{error}</p>}
-      <div className="release-achievements"><h3>إنجازاتي</h3><span><Crown /><Shield /><Star /><Gem /><Trophy /></span><small>قريباً</small></div>
-      <button className="release-text-button" onClick={() => onOpen("/snake")}>تصميم الثعبان</button>
-      {account.role === "admin" && <button className="release-text-button" onClick={() => onOpen("/admin")}>لوحة الإدارة</button>}
-    </div>
-  </Panel>;
-}
-
-function Preferences({ onOpen }: { onOpen: (path: string) => void }) {
-  const [preferences, setPreferences] = useState(readAudioPreferences);
-  const [vibration, setVibration] = useState(isCrashVibrationEnabled);
-  const [error, setError] = useState("");
-  const [pending, setPending] = useState(false);
-  const toggle = (key: keyof typeof preferences) => {
-    const next = { ...preferences, [key]: !preferences[key] };
-    setPreferences(next);
-    saveAudioPreferences(next);
-  };
-  const logout = async () => {
-    setPending(true);
-    setError("");
-    try {
-      await releaseRequest("/api/auth/logout", { method: "POST" });
-      window.location.replace("/");
-    } catch (error) {
-      setError(requestMessage(error));
-      setPending(false);
-    }
-  };
-  return <Panel title="الإعدادات" icon={<Settings />} onHome={() => onOpen("/")}>
-    <div className="release-settings-body">
-      {([{ key: "sound", title: "المؤثرات الصوتية", icon: <Volume2 /> }, { key: "music", title: "الموسيقى الخلفية", icon: <Music2 /> }, { key: "notifications", title: "إشعارات اللعبة", icon: <Bell /> }] as const).map(item =>
-        <button key={item.key} className="release-toggle-row" role="switch" aria-checked={preferences[item.key]} onClick={() => toggle(item.key)}>{item.icon}<span>{item.title}</span><i /></button>
-      )}
-      <button className="release-toggle-row" role="switch" aria-checked={vibration} onClick={() => { saveCrashVibration(!vibration); setVibration(!vibration); }}><Vibrate /><span>الاهتزاز عند الاصطدام</span><i /></button>
-      <div className="release-toggle-row"><Globe /><span>اللغة</span><b>العربية</b></div>
-      {error && <p role="alert" className="release-inline-notice">{error}</p>}
-      <button className="release-text-button" type="button" disabled={pending} onClick={() => void logout()}>تسجيل الخروج</button>
-    </div>
-  </Panel>;
-}
-
-function Leaderboard({ onHome }: { onHome: () => void }) {
-  const [rows, setRows] = useState<{ snk_id: string; display_name: string; kills: number; earnings_micros: number }[] | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    const controller = new AbortController();
-    releaseRequest<{ rows: NonNullable<typeof rows> }>("/api/leaderboard", { signal: controller.signal }).then(data => setRows(data.rows)).catch(error => {
-      if (!controller.signal.aborted) setError(requestMessage(error));
-    });
-    return () => controller.abort();
-  }, []);
-  return <Panel title="المتصدرون" icon={<Trophy />} onHome={onHome}>
-    <div className="release-ranking">
-      {error ? <p role="alert">{error}</p> : !rows ? <Status>جارٍ تحميل النتائج…</Status> : !rows.length ? <p>تظهر النتائج بعد انتهاء الجولات.</p> :
-        <ol>{rows.map((row, i) => <li key={row.snk_id}><span>{i + 1}</span><PlayerAvatar name={row.display_name} /><strong>{row.display_name}</strong><span>{row.kills} إقصاء</span><b dir="ltr">{money(row.earnings_micros)}</b></li>)}</ol>}
-      <p>{demoNotice}</p>
-    </div>
-  </Panel>;
-}
-
 export function ReleaseApp({ view }: { view: View }) {
   const router = useRouter();
   const [account, setAccount] = useState<Account | null | undefined>(undefined);
@@ -342,6 +292,9 @@ export function ReleaseApp({ view }: { view: View }) {
   const query = search === null ? null : new URLSearchParams(search);
   const [intro, setIntro] = useState(view === "lobby");
   const [attempt, setAttempt] = useState(0);
+  const [rotateArena, setRotateArena] = useState(true);
+  const goldPage = isGoldPage(view);
+  const updateWallet = useCallback((wallet: WalletData) => setAccount(current => current ? { ...current, wallet } : current), []);
   const finishIntro = useCallback(() => setIntro(false), []);
   const authPage = view === "login" || view === "register";
   useEffect(() => {
@@ -360,6 +313,7 @@ export function ReleaseApp({ view }: { view: View }) {
     });
     return () => controller.abort();
   }, [view, authPage, attempt, router]);
+  useEffect(() => { if (view === "game") setRotateArena(readArenaPreferences().autoRotate); }, [view]);
   useEffect(() => {
     if (view !== "lobby" && !authPage) return;
     setArenaMusic(intro ? "loading" : "menu");
@@ -382,15 +336,19 @@ export function ReleaseApp({ view }: { view: View }) {
   else if (authPage && query) page = <Auth key={view} register={view === "register"} next={safeNext(query.get("next"))} gated={query.get("required") === "1"} referral={query.get("ref")} onOpen={open} />;
   else if (view === "lobby" && account !== undefined) page = <Lobby account={account} onOpen={open} />;
   else if (!account || !query) page = <Status>جارٍ تحميل الحساب…</Status>;
-  else if (view === "profile") page = <PlayerProfile account={account} onOpen={open} />;
-  else if (view === "settings") page = <Preferences onOpen={open} />;
+  else if (goldPage) page = <GoldPageShell view={view} account={account} onOpen={open}>
+    {view === "profile" && <ReleasePlayerProfile account={account} onOpen={open} />}
+    {view === "settings" && <ReleaseSettings />}
+    {view === "referrals" && <><div className="rel-page-panel rel-referrals-brand" aria-hidden="true">SNICKZ</div><ReleaseReferrals account={account} /></>}
+    {view === "roulette" && <ReleaseRoulette account={account} onWalletUpdate={updateWallet} />}
+    {view === "leaderboard" && <ReleaseWinners account={account} />}
+  </GoldPageShell>;
   else if (view === "wallet") page = <ReleaseWallet account={account} onHome={goHome} />;
   else if (view === "admin") page = account.role === "admin" ? <ReleaseAdmin account={account} onHome={goHome} /> : <Panel title="لوحة الإدارة" icon={<Shield />} onHome={goHome}><Status>هذه الصفحة متاحة للإدارة فقط.</Status></Panel>;
-  else if (view === "leaderboard") page = <Leaderboard onHome={goHome} />;
   else if (isExtraView(view)) page = <Panel title={extraTitles[view]} icon={<Gift />} onHome={goHome}><ReleaseExtra view={view} account={account} /></Panel>;
   else if (view === "game") page = validTier ? <Arena tier={tier} onHome={goHome} /> : <Panel title="الساحة" icon={<Trophy />} onHome={goHome}><Status>الفئة المطلوبة غير متاحة.</Status></Panel>;
   else page = <Status>جارٍ تجهيز الصفحة…</Status>;
-  return <main className="release" data-release-view={view} onPointerDown={() => void unlockArenaAudio()}>
+  return <main className="release" data-release-view={view} data-gold-page={goldPage} data-auto-rotate={rotateArena} onPointerDown={() => void unlockArenaAudio()}>
     <div className="release-stage">{page}</div>
   </main>;
 }

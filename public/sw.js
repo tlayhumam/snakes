@@ -1,5 +1,5 @@
-const CACHE_NAME = "snakes-shell-v17";
-const SHELL = ["/", "/manifest.webmanifest", "/favicon.svg", "/icons/icon-192.png", "/icons/icon-512.png", "/sukkara-studio.webp", "/snickz-loading.webp", "/snickz-lobby-gold.webp", "/snickz-lobby-emblems.webp", "/snickz-stadium.webp", "/snickz-arena-head.webp", "/snickz-power-icons.webp", "/snickz-profile-emblem.webp"];
+const CACHE_NAME = "snakes-shell-v18";
+const SHELL = ["/", "/manifest.webmanifest", "/favicon.svg", "/icons/icon-192.png", "/icons/icon-512.png", "/sukkara-studio.webp", "/snickz-loading.webp", "/snickz-lobby-gold.webp", "/snickz-lobby-emblems.webp", "/snickz-stadium.webp", "/snickz-arena-head.webp", "/snickz-power-icons.webp", "/snickz-profile-emblem.webp", "/snickz-cobra-scene.webp", "/snickz-profile-scene.webp", "/snickz-winners-scene.webp", "/snickz-roulette-scene.webp"];
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));

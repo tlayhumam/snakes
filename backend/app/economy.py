@@ -267,11 +267,22 @@ async def award_bot_kill(db: AsyncSession, user_id: str, round_id: str, tier_cen
     return bounty
 
 
+ROULETTE_REWARDS = (
+    ("cash", 1, 1),
+    ("ticket_1", 1, 1),
+    ("cash", 5, 5),
+    ("ticket_10", 1, 10),
+    ("voucher", 1, 25),
+    ("ticket_100", 1, 100),
+)
+
+
 async def spin_roulette(db: AsyncSession, user: User) -> RouletteReward:
     wallet = await locked_wallet(db, user.id)
     if wallet.spins < 1: raise HTTPException(409, "لا توجد لفات متاحة")
-    rewards = [("cash", 1, 1), ("ticket_1", 1, 1), ("cash", 5, 5), ("ticket_10", 1, 10), ("voucher", 1, 25), ("ticket_100", 1, 100)]
-    weights = [1 / cost for _, _, cost in rewards]; kind, value, cost = random.choices(rewards, weights=weights, k=1)[0]; wallet.spins -= 1
+    weights = [1 / cost for _, _, cost in ROULETTE_REWARDS]
+    kind, value, cost = random.choices(ROULETTE_REWARDS, weights=weights, k=1)[0]
+    wallet.spins -= 1
     row = RouletteReward(user_id=user.id, reward_type=kind, reward_value=value, cost_micros=cost * MICROS_PER_CENT); db.add(row); await db.flush()
     if kind == "cash": wallet.balance_micros += value * MICROS_PER_CENT
     elif kind == "ticket_1": wallet.tickets_1 += value
