@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import Link from "next/link";
 import { Activity, ArrowDownToLine, ArrowUpFromLine, Banknote, CalendarDays, Coins, RefreshCw, SlidersHorizontal, Users, Wallet } from "lucide-react";
 import { money, releaseRequest, requestMessage } from "@/lib/release-api";
 
@@ -215,7 +214,7 @@ function OverviewReport({ data }: { data: OverviewData }) {
           { label: "الخصومات اليدوية التجريبية", value: amount(totals.manual_debits_micros) },
           { label: "صافي التمويل التجريبي", value: amount(totals.demo_deposits_micros + totals.manual_credits_micros - totals.approved_withdrawals_micros - totals.manual_debits_micros), bold: true },
         ]} />
-        <Link className="adm-card-link" href="/admin/transactions">عرض المعاملات</Link>
+        <a className="adm-card-link" href="/admin/transactions">عرض المعاملات</a>
       </section>
     </div>
     <section className="adm-card adm-activity-summary" aria-labelledby="admin-activity-title">
@@ -229,7 +228,7 @@ function OverviewReport({ data }: { data: OverviewData }) {
         { label: "مرات الدخول إلى الجولات خلال الفترة", value: number.format(totals.entries_count) },
         { label: "رسوم الدخول المدفوعة خلال الفترة", value: amount(totals.paid_entries_micros) },
       ]} />
-      <Link className="adm-card-link" href="/admin/users">عرض المستخدمين</Link>
+      <a className="adm-card-link" href="/admin/users">عرض المستخدمين</a>
     </section>
   </div>;
 }

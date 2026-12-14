@@ -1,7 +1,8 @@
 "use client";
 
+/* eslint-disable @next/next/no-html-link-for-pages -- The live renderer requires full-document navigation from admin pages. */
+
 import { useEffect, useState, type ReactNode } from "react";
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Activity, ArrowUpRight, House, LayoutDashboard, ListChecks, LockKeyhole, ShieldCheck, Users } from "lucide-react";
 import { releaseRequest, RequestError, requestMessage, type Account } from "@/lib/release-api";
@@ -40,30 +41,32 @@ export function AdminPortal({ children }: { children: ReactNode }) {
       </> : account === undefined ? <p role="status">جارٍ التحقق من الحساب…</p>
         : account === null ? <>
           <p>سجّل الدخول باستخدام حساب الإدارة.</p>
-          <Link className="adm-button adm-primary" href={"/login?" + new URLSearchParams({ next: pathname })}>تسجيل الدخول</Link>
+          <a className="adm-button adm-primary" href={"/login?" + new URLSearchParams({ next: pathname })}>تسجيل الدخول</a>
         </> : <>
           <p>هذه الصفحة متاحة لحسابات الإدارة.</p>
-          <Link className="adm-button" href="/">العودة إلى اللعبة</Link>
+          <a className="adm-button" href="/">العودة إلى اللعبة</a>
         </>}
     </section>
   </main>;
 
   return <div className="adm-shell" dir="rtl">
     <aside className="adm-rail">
-      <Link href="/admin" className="adm-brand" aria-label="سنيكز، نظرة عامة">
+      <a href="/admin" className="adm-brand" aria-label="سنيكز، نظرة عامة">
         <span><Activity aria-hidden="true" /></span>
         <div><strong dir="ltr">SNICKZ</strong><small>لوحة الإدارة</small></div>
-      </Link>
+      </a>
       <nav className="adm-nav" aria-label="أقسام الإدارة">
-        {sections.map(({ href, label, icon: Icon }) => <Link key={href} href={href} aria-current={pathname === href ? "page" : undefined}>
+        {sections.map(({ href, label, icon: Icon }) => <a key={href} href={href} aria-current={pathname === href ? "page" : undefined}>
           <Icon aria-hidden="true" /><span>{label}</span>
-        </Link>)}
+        </a>)}
       </nav>
-      <Link className="adm-return" href="/"><House aria-hidden="true" /><span>العودة إلى اللعبة</span><ArrowUpRight aria-hidden="true" /></Link>
+      <a className="adm-return" href="/"><House aria-hidden="true" /><span>العودة إلى اللعبة</span><ArrowUpRight aria-hidden="true" /></a>
     </aside>
     <div className="adm-main">
       <header className="adm-top">
-        <div className="adm-environment"><span aria-hidden="true" />بيانات تجريبية</div>
+        <div className="adm-environment" title="سجلات الإدارة من الموقع مباشرة. رصيد اللعب والسحب تجريبيان.">
+          <span aria-hidden="true" />رصيد اللعب تجريبي
+        </div>
         <div className="adm-identity" title={account.email ?? account.display_name}><ShieldCheck aria-hidden="true" /><bdi>{account.display_name}</bdi></div>
       </header>
       <main className="adm-content">{children}</main>
