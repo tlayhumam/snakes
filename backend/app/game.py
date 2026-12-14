@@ -24,8 +24,9 @@ from .economy import (
 from .models import AppSetting, Participant, Round, SnakeProfile, Tier, User, Wallet
 from .transactions import run_transaction
 
-ARENA_WIDTH = 1680
-ARENA_HEIGHT = 960
+# Double the previous map area while keeping the 7:4 landscape shape.
+ARENA_WIDTH = 2380
+ARENA_HEIGHT = 1360
 CELL = 48
 BASE_SPEED = 140
 BOOST_SPEED = 215
@@ -111,6 +112,7 @@ class GameRoom:
         self.queued: dict[str, QueuedPlayer] = {}
         self.snakes: dict[str, SnakeState] = {}
         self.websockets: dict[str, WebSocket] = {}
+        self._snapshot_sends: dict[WebSocket, asyncio.Task[None]] = {}
         self.queue_task: asyncio.Task | None = None
         self.game_task: asyncio.Task | None = None
         self.disconnect_tasks: dict[str, asyncio.Task] = {}
@@ -241,6 +243,7 @@ class GameRoom:
                 rejected = {player.id: "تعذّر بدء الجولة. حاول مجدداً." for player in entrants}
 
             balances = {}
+            snake_designs = {}
             for participant, profile, balance_micros in accepted:
                 snake = self._new_snake(participant.id, participant.display_name, participant.user_id, False)
                 snake.bounty_micros = participant.bounty_micros
@@ -248,6 +251,8 @@ class GameRoom:
                     snake.color = profile.primary_color
                     snake.accent = profile.secondary_color
                     snake.pattern = profile.pattern
+                    if profile.design is not None:
+                        snake_designs[snake.id] = profile.design
                 self.snakes[snake.id] = snake
                 balances[snake.id] = balance_micros
             rejected_sockets = [
@@ -277,12 +282,13 @@ class GameRoom:
             "body_collision_grace_seconds": BODY_COLLISION_GRACE_SECONDS,
             "cashout_duration_seconds": CASHOUT_SECONDS,
             "power_prices_micros": ARENA_POWER_PRICES_MICROS,
+            "snake_designs": snake_designs,
         }
         await asyncio.gather(*(
             self._send(websocket, {**start_event, "participant_id": pid, "balance_micros": balances[pid]})
             for pid, websocket in tuple(self.websockets.items()) if pid in balances
         ))
-        await self.broadcast(self.snapshot(0))
+        self._queue_snapshot(0)
         self.started_at = time.monotonic()
         self.game_task = asyncio.create_task(self._game_loop())
 
@@ -460,7 +466,7 @@ class GameRoom:
                     break
                 tick += 1
                 if tick % 2 == 0:
-                    await self.broadcast(self.snapshot(elapsed))
+                    self._queue_snapshot(elapsed)
                 await asyncio.sleep(max(0, step - (time.monotonic() - before)))
             await self.finish()
         except Exception:
@@ -469,6 +475,12 @@ class GameRoom:
             await self.broadcast({
                 "type": "error", "code": "round_failed", "message": "تعذّرت متابعة الجولة",
             })
+        finally:
+            sends = tuple(self._snapshot_sends.values())
+            self._snapshot_sends.clear()
+            for send in sends:
+                send.cancel()
+            await asyncio.gather(*sends, return_exceptions=True)
 
     async def _simulate(self, dt: float, *, allow_body_collisions: bool = True) -> None:
         self._sync_hourly_coins()
@@ -643,14 +655,29 @@ class GameRoom:
                        "speed": snake.speed_active_until > now, "camera": snake.camera_active},
         }
 
-    @staticmethod
-    async def _send(websocket: WebSocket, event: dict | str) -> None:
+    async def _send(self, websocket: WebSocket, event: dict | str) -> None:
+        if isinstance(event, dict) and (pending := self._snapshot_sends.get(websocket)) and not pending.done():
+            # A snapshot already on its way must precede an elimination or final result.
+            await asyncio.gather(pending, return_exceptions=True)
         try:
             send = websocket.send_text(event) if isinstance(event, str) else websocket.send_json(event)
             await asyncio.wait_for(send, timeout=.35)
         except (RuntimeError, OSError, TimeoutError, WebSocketDisconnect):
             # A slow or closed connection should not stall the rest of the room.
             pass
+
+    def _queue_snapshot(self, elapsed: float) -> None:
+        # Send only the newest frame to sockets able to take it. Keep at most one
+        # frame in flight per connection without making the simulator wait for it.
+        ready = [
+            websocket for websocket in self.websockets.values()
+            if (pending := self._snapshot_sends.get(websocket)) is None or pending.done()
+        ]
+        if not ready:
+            return
+        encoded = json.dumps(self.snapshot(elapsed), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        for websocket in ready:
+            self._snapshot_sends[websocket] = asyncio.create_task(self._send(websocket, encoded))
 
     async def _reject_entry(self, websocket: WebSocket, message: str) -> None:
         await self._send(websocket, {"type": "error", "code": "entry_rejected", "message": message})
@@ -660,13 +687,6 @@ class GameRoom:
             pass
 
     async def broadcast(self, event: dict, *, include_participant: bool = False) -> None:
-        if not self.websockets:
-            return
-        if event["type"] == "snapshot":
-            # Encode the shared snapshot once, instead of once per socket.
-            encoded = json.dumps(event, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-            await asyncio.gather(*(self._send(websocket, encoded) for websocket in tuple(self.websockets.values())))
-            return
         await asyncio.gather(*(
             self._send(websocket, {**event, "participant_id": pid} if include_participant else event)
             for pid, websocket in tuple(self.websockets.items())
@@ -676,7 +696,9 @@ class GameRoom:
         if await self.cancel(participant_id, notify=False):
             return
         async with self._lock:
-            self.websockets.pop(participant_id, None)
+            websocket = self.websockets.pop(participant_id, None)
+            if websocket and (pending := self._snapshot_sends.pop(websocket, None)):
+                pending.cancel()
             snake = self.snakes.get(participant_id)
             if self.state != "running" or not snake or not snake.alive or participant_id in self.disconnect_tasks:
                 return

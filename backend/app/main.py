@@ -352,11 +352,14 @@ async def referrals(user: User = Depends(current_user), db: AsyncSession = Depen
     return {"code": user.referral_code, "total": len(referred), "active": sum(1 for item in referred if item.referral_activated_at), "commission_micros": commission, "commission": display_money(commission)}
 
 
-def snake_payload(profile: SnakeProfile | None) -> dict:
+def snake_payload(profile: SnakeProfile | None, *, include_design: bool = False) -> dict:
     snake = SnakeInput() if profile is None else SnakeInput(
-        primary=profile.primary_color, secondary=profile.secondary_color, pattern=profile.pattern
+        primary=profile.primary_color,
+        secondary=profile.secondary_color,
+        pattern=profile.pattern,
+        design=profile.design if include_design else None,
     )
-    return snake.model_dump()
+    return snake.model_dump(exclude_none=True)
 
 
 def round_time_seconds(db: AsyncSession):
@@ -401,7 +404,7 @@ async def read_profile(response: Response, user: User = Depends(current_user), d
     preferences = SettingsInput() if profile is None else SettingsInput.model_validate(profile, from_attributes=True)
     return {
         **user_payload(user, wallet),
-        "snake": snake_payload(profile),
+        "snake": snake_payload(profile, include_design=True),
         "settings": preferences.model_dump(),
         "stats": {
             "rounds_played": rounds_played,
@@ -427,8 +430,14 @@ async def read_profile(response: Response, user: User = Depends(current_user), d
 @app.patch("/api/profile/snake")
 async def save_snake(payload: SnakeInput, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
     profile = await db.get(SnakeProfile, user.id) or SnakeProfile(user_id=user.id)
-    profile.primary_color = payload.primary; profile.secondary_color = payload.secondary; profile.pattern = payload.pattern; db.add(profile); await db.commit()
-    return {"saved": True, **payload.model_dump()}
+    profile.primary_color = payload.primary
+    profile.secondary_color = payload.secondary
+    profile.pattern = payload.pattern
+    if "design" in payload.model_fields_set:
+        profile.design = payload.design.model_dump() if payload.design is not None else None
+    db.add(profile)
+    await db.commit()
+    return {"saved": True, **snake_payload(profile, include_design=True)}
 
 
 @app.patch("/api/settings")

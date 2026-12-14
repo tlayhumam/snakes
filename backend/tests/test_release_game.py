@@ -69,8 +69,10 @@ async def test_waiting_room_shares_human_count_and_cancels_without_reserving(mon
 
 @pytest.mark.parametrize("capacity", (2, 30))
 async def test_round_uses_stable_player_id_and_authoritative_results(monkeypatch, capacity):
+    design = {"kind": "flag", "country": "TR"}
+
     async def start_reservation(callback):
-        profile = SimpleNamespace(primary_color="#c01065", secondary_color="#c0f0a0", pattern="stars")
+        profile = SimpleNamespace(primary_color="#c01065", secondary_color="#c0f0a0", pattern="stars", design=design)
         return [
             (SimpleNamespace(id="p1", user_id="u1", display_name="لاعب", bounty_micros=250_000), profile, 1_000_000),
         ], {}, 60
@@ -88,11 +90,16 @@ async def test_round_uses_stable_player_id_and_authoritative_results(monkeypatch
     room.queue_changed.set()
     start = await socket.wait_for_event("match.start", human_players=1, participant_id="p1")
     assert start["players"] == capacity
+    assert (start["arena_width"], start["arena_height"]) == (2380, 1360)
     assert start["duration"] == 60
     assert start["body_collision_grace_seconds"] == 5
     assert start["cashout_duration_seconds"] == 5
     assert start["power_prices_micros"] == {"magnet": 250_000, "speed": 50_000, "camera": 500_000}
     assert start["balance_micros"] == 1_000_000
+    assert start["snake_designs"] == {"p1": design}
+    initial_snapshot = await socket.wait_for_event("snapshot")
+    assert "snake_designs" not in initial_snapshot
+    assert all("design" not in snake for snake in initial_snapshot["snakes"])
     await asyncio.wait_for(room.queue_task, 1)
     assert room.snakes["p1"].bounty_micros == 250_000
     assert (room.snakes["p1"].color, room.snakes["p1"].accent, room.snakes["p1"].pattern) == ("#c01065", "#c0f0a0", "stars")
@@ -143,6 +150,41 @@ async def test_two_human_players_start_without_waiting_or_adding_bots(monkeypatc
     await asyncio.wait_for(room.queue_task, 1)
     assert set(room.snakes) == {"p1", "p2"}
     assert not any(snake.is_bot for snake in room.snakes.values())
+
+
+async def test_snapshot_backpressure_stays_local_and_preserves_event_order():
+    class SlowSocket(Socket):
+        def __init__(self):
+            super().__init__()
+            self.started = asyncio.Event()
+            self.ready = asyncio.Event()
+
+        async def send_text(self, message):
+            self.started.set()
+            await self.ready.wait()
+            await super().send_text(message)
+
+    room = GameRoom("round", 1)
+    slow, fast = SlowSocket(), Socket()
+    room.websockets = {"slow": slow, "fast": fast}
+
+    room._queue_snapshot(0)
+    first_slow = room._snapshot_sends[slow]
+    await asyncio.wait_for(slow.started.wait(), 1)
+    await room._snapshot_sends[fast]
+    room._queue_snapshot(1)
+    await room._snapshot_sends[fast]
+
+    assert room._snapshot_sends[slow] is first_slow
+    assert len(fast.messages) == 2
+    assert not slow.messages
+
+    announcement = asyncio.create_task(room.broadcast({"type": "round_complete"}))
+    await fast.wait_for_event("round_complete")
+    assert not slow.messages
+    slow.ready.set()
+    await asyncio.wait_for(announcement, 1)
+    assert [message["type"] for message in slow.messages] == ["snapshot", "round_complete"]
 
 
 @pytest.fixture

@@ -1,8 +1,8 @@
 import re
-from typing import Literal
+from typing import Annotated, Literal
 from unicodedata import decimal
 
-from pydantic import BaseModel, EmailStr, Field, TypeAdapter, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, TypeAdapter, field_validator, model_validator
 
 
 email_identifier = TypeAdapter(EmailStr)
@@ -81,10 +81,36 @@ class WithdrawalInput(BaseModel):
     method: Literal["shamcash", "coinpayments", "agent"]
 
 
+class SnakeFlag(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["flag"]
+    country: Literal["SY", "IQ", "PS", "JO", "LB", "SA", "AE", "EG", "TR", "DZ", "MA", "TN"]
+
+
+DRAWING_HEX_LENGTH = 24 * 12 * 6
+
+
+class SnakeDrawing(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["drawing"]
+    pixels: str = Field(min_length=DRAWING_HEX_LENGTH, max_length=DRAWING_HEX_LENGTH, pattern=r"^[0-9a-fA-F]+$")
+
+    @field_validator("pixels")
+    @classmethod
+    def normalize_pixels(cls, value: str) -> str:
+        return value.lower()
+
+
+SnakeDesign = Annotated[SnakeFlag | SnakeDrawing, Field(discriminator="kind")]
+
+
 class SnakeInput(BaseModel):
     primary: str = "#ffc238"
     secondary: str = "#fff4d1"
     pattern: Literal["dots", "bands", "stars"] = "dots"
+    design: SnakeDesign | None = None
 
     @field_validator("primary", "secondary")
     @classmethod

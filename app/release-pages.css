@@ -120,10 +120,58 @@
 }
 .rel-designer-editor h1 svg { width: .9em; height: .9em; }
 .rel-designer-editor form {
-  display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto;
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 1.25cqh; min-height: 0; padding: 1.5cqh 2.1cqw;
 }
-.rel-designer-editor h2 { margin: 0; color: #f5cb6b; font-size: clamp(10px, 2.6cqh, 19px); }
+.rel-designer-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .55cqw; }
+.rel-designer-tabs button, .rel-designer-flag-draw, .rel-designer-tools > button {
+  display: flex; align-items: center; justify-content: center; gap: .33em; min-width: 0;
+  min-height: max(24px, 4.7cqh); padding: .15em .4em;
+  border: 1px solid #aa7e36; border-radius: .6cqw; color: #ffe5a7;
+  background: linear-gradient(160deg, #34260d, #110d07 72%);
+  font-size: clamp(8px, 2.15cqh, 16px); font-weight: 850; white-space: nowrap;
+}
+.rel-designer-tabs svg, .rel-designer-flag-draw svg, .rel-designer-tools > button svg { width: 1em; height: 1em; flex: none; }
+.release-lobby .rel-designer-tabs button[aria-pressed="true"] { color: #271404; background: linear-gradient(#ffe383, #e9aa31); border-color: #ffe497; box-shadow: 0 0 .65cqw #ffa81867; }
+.rel-designer-colors, .rel-designer-flag-controls { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 1.1cqh; min-height: 0; }
+.rel-designer-flags { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr)); gap: .52cqw; min-height: 0; }
+.rel-designer-flags button {
+  display: grid; grid-template-rows: minmax(0, 1fr) auto; align-items: center; justify-items: center;
+  gap: .2cqh; min-width: 0; min-height: 0; padding: .5cqh .26cqw;
+  border: 1px solid #9a7138; border-radius: .6cqw; color: #fff1c4;
+  background: radial-gradient(ellipse at 50% 34%, #583b17, #171008 78%);
+  font-weight: 800; line-height: 1.13;
+}
+.rel-designer-flags canvas { width: min(91%, 11cqh); height: min(100%, 5.5cqh); image-rendering: pixelated; box-shadow: 0 .18em .55em #0008; }
+.rel-designer-flags span { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: clamp(8px, 1.85cqh, 14px); }
+.release-lobby .rel-designer-flags button[aria-pressed="true"] { border-color: #ffe788; box-shadow: inset 0 0 .8cqw #ed951497, 0 0 .5cqw #ffd27042; color: #fff4bd; }
+.rel-designer-flag-draw { justify-self: center; padding-inline: 1.1em; }
+.rel-designer-drawing { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: .6cqh; min-height: 0; }
+.rel-designer-board {
+  position: relative; justify-self: stretch; min-height: 0; direction: ltr; isolation: isolate;
+  border: 1px solid #ffcf69; box-shadow: 0 0 .65cqw #ffc3535e;
+}
+.rel-designer-board canvas {
+  display: block; width: 100%; height: 100%; min-height: 0;
+  image-rendering: pixelated; touch-action: none; user-select: none; cursor: crosshair;
+}
+.rel-designer-board::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, #1114 1px, transparent 1px) left / 4.166667% 100%,
+    linear-gradient(#1114 1px, transparent 1px) top / 100% 8.333333%;
+}
+.rel-designer-board-cursor { display: none; position: absolute; border: 2px solid #ffe480; outline: 1px solid #1e1505; pointer-events: none; }
+.rel-designer-board:has(canvas:focus-visible) .rel-designer-board-cursor { display: block; }
+.rel-designer-drawing p { margin: 0; color: #eed3a0; text-align: center; font-size: clamp(8px, 1.8cqh, 13px); line-height: 1.15; }
+.rel-designer-tools { display: flex; align-items: stretch; gap: .5cqw; min-width: 0; }
+.rel-designer-palette { display: flex; flex: 1; align-items: center; gap: .35cqw; min-width: 0; }
+.rel-designer-palette button, .rel-designer-palette input {
+  display: block; flex: 1 1 0; width: min(3.1cqw, 5cqh); height: max(18px, 4.8cqh); min-height: 0; min-width: 0;
+  padding: 0; border: 1px solid #bd955d; border-radius: .44cqw;
+}
+.rel-designer-palette button[aria-pressed="true"] { outline: 2px solid #ffdc7f; outline-offset: -2px; box-shadow: 0 0 .65cqw #ffa81890; }
+.rel-designer-palette input { padding: .15em; background: #231508; cursor: pointer; }
+.rel-designer-tools > button { flex: 0 0 max(24px, 4.75cqh); font-size: clamp(10px, 2.6cqh, 18px); }
 .rel-designer-skins { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: .75cqw; min-height: 0; }
 .rel-designer-skins button {
   position: relative; min-width: 0; min-height: 0; padding: 0; overflow: hidden;

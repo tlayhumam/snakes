@@ -5,18 +5,20 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 
 import {
   arenaFloorColor, createArenaCoin, createSnakeArt,
-  drawArenaBoostTrail, drawArenaPickup, drawArenaSnake, paintArenaFloor,
+  drawArenaBoostTrail, drawArenaMinimap, drawArenaPickup, drawArenaSnake, paintArenaFloor,
 } from "@/lib/arena-art";
 import { readArenaPreferences } from "@/lib/arena-preferences";
 import { vibrateOnCrash } from "@/lib/crash-vibration";
 import { arenaSound, readAudioPreferences, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
 import { dollars, money, releaseSocket } from "@/lib/release-api";
+import type { SnakeDesign } from "@/lib/snake-design";
 
 type Point = [number, number];
 type Power = "speed" | "magnet" | "camera";
 type PowerPrices = Record<Power, number>;
 type Pattern = "bands" | "dots" | "stars";
 type Phase = "connecting" | "queue" | "running" | "complete" | "cashout-result" | "error";
+type SteeringGesture = { id: number; center: Point; radius: number; turned: boolean };
 type ArenaSnake = {
   id: string;
   name: string;
@@ -38,6 +40,7 @@ type ArenaSnake = {
 type Pickup = { id: string; kind: "star" | "snk_coin"; x: number; y: number };
 type Snapshot = {
   type: "snapshot";
+  server_time?: number;
   snakes: ArenaSnake[];
   pickups: Pickup[];
   opening_grace_remaining_seconds?: number;
@@ -64,20 +67,20 @@ type CashoutOutcome =
   | { type: "cashout.failed"; request_id: string; reason: string };
 type Queue = { type: "queue.status"; participant_id: string; players: number; capacity: number; starts_in: number };
 type ArenaEvent = Queue | Snapshot | RoundResult | CashoutOutcome
-  | { type: "match.start"; participant_id: string; arena_width: number; arena_height: number; players: number; human_players: number; power_prices_micros?: PowerPrices; balance_micros?: number; body_collision_grace_seconds?: number }
+  | { type: "match.start"; participant_id: string; arena_width: number; arena_height: number; players: number; human_players: number; power_prices_micros?: PowerPrices; balance_micros?: number; body_collision_grace_seconds?: number; snake_designs?: Record<string, SnakeDesign> }
   | { type: "elimination"; victim_id: string; victim_name: string; killer_id: string | null; killer_name: string | null; reason: string }
   | { type: "power.activated"; code: Power; request_id: string; consumed: boolean; price_micros: number; balance_micros: number | null }
   | { type: "cashout.started"; request_id: string; duration_seconds: number; remaining_seconds: number }
   | { type: "error"; code: string; message: string; power?: Power; request_id?: string }
   | { type: "queue.cancelled" };
 type RenderState = {
-  before: Snapshot | null;
-  latest: Snapshot | null;
-  receivedAt: number;
+  frames: Array<{ snapshot: Snapshot; at: number; receivedAt: number }>;
+  streamOffset: number;
   playerId: string;
+  designs: Record<string, SnakeDesign>;
   width: number;
   height: number;
-  effects: Array<Pickup & { removeAt: number }>;
+  effects: Array<Pickup & { startsAt: number }>;
 };
 
 const arenaKeys: Record<string, Point> = {
@@ -90,9 +93,25 @@ const powers = [
 ] as const;
 const inactivePowers: Record<Power, boolean> = { magnet: false, speed: false, camera: false };
 const notificationTime = 3_000;
+const playbackDelay = 135;
 
 function frameState(): RenderState {
-  return { before: null, latest: null, receivedAt: 0, playerId: "", width: 1680, height: 960, effects: [] };
+  return { frames: [], streamOffset: 0, playerId: "", designs: {}, width: 0, height: 0, effects: [] };
+}
+
+function receiveSnapshot(scene: RenderState, snapshot: Snapshot, receivedAt: number) {
+  const previous = scene.frames.at(-1);
+  const serverInterval = (snapshot.server_time ?? 0) - (previous?.snapshot.server_time ?? 0);
+  // Keep the server cadence even when two WebSocket messages arrive close together.
+  const interval = serverInterval > 0 && serverInterval <= 2
+    ? serverInterval * 1000 : Math.max(1, receivedAt - (previous?.receivedAt ?? receivedAt));
+  const at = previous ? previous.at + interval : receivedAt;
+  const drift = receivedAt - at - scene.streamOffset;
+  // Follow faster arrivals quickly and filter out short-lived delays.
+  scene.streamOffset += drift * (drift < 0 ? .35 : .035);
+  scene.frames.push({ snapshot, at, receivedAt });
+  if (scene.frames.length > 7) scene.frames.shift();
+  return at;
 }
 
 function interpolate(old: number, current: number, amount: number) {
@@ -214,9 +233,10 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
   const [balance, setBalance] = useState<number | null>(null);
   const [active, setActive] = useState(inactivePowers);
   const [pending, setPending] = useState<Power[]>([]);
-  const [knob, setKnob] = useState<Point>([0, 0]);
   const hostRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const minimapRef = useRef<HTMLCanvasElement>(null);
+  const knobRef = useRef<HTMLDivElement>(null);
   const cashoutBadgeRef = useRef<HTMLDivElement>(null);
   const cashoutRequestRef = useRef<string | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
@@ -224,7 +244,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
   const sceneRef = useRef<RenderState>(frameState());
   const pendingRef = useRef(new Map<Power, string>());
   const angleRef = useRef<number | null>(null);
-  const steeringPointer = useRef<number | null>(null);
+  const steeringPointer = useRef<SteeringGesture | null>(null);
   const keyboardBoost = useRef<string | null>(null);
   const heldArrows = useRef(new Set<string>());
   const nativeFullscreen = useRef(false);
@@ -251,19 +271,11 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
     let failure = false;
     sceneRef.current = frameState();
     pendingRef.current.clear();
-    setPending([]);
-    setPrices(null);
-    setBalance(null);
-    setActive(inactivePowers);
-    setCashoutValue(null);
-    setCashoutAvailable(false);
-    setCashoutPending(false);
-    setCashoutRemaining(null);
-    setCashoutOutcome(null);
-    setOpeningGrace(0);
     cashoutRequestRef.current = null;
     keyboardBoost.current = null;
     angleRef.current = null;
+    steeringPointer.current = null;
+    heldArrows.current.clear();
     setArenaMusic("loading");
     const socket = releaseSocket(tier);
     socketRef.current = socket;
@@ -299,6 +311,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
           scene.playerId = payload.participant_id;
           scene.width = payload.arena_width;
           scene.height = payload.arena_height;
+          scene.designs = payload.snake_designs ?? {};
           setPrices(payload.power_prices_micros ?? null);
           setBalance(payload.balance_micros ?? null);
           setOpeningGrace(payload.body_collision_grace_seconds ?? 0);
@@ -309,16 +322,16 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
         case "snapshot": {
           const now = performance.now();
           const player = payload.snakes.find(snake => snake.id === scene.playerId);
-          if (scene.latest && player?.alive) {
+          const previous = scene.frames.at(-1)?.snapshot;
+          const startsAt = receiveSnapshot(scene, payload, now);
+          if (previous?.pickups.length && player?.alive) {
             const remainingPickups = new Set(payload.pickups.map(pickup => pickup.id));
-            const collected = scene.latest.pickups.filter(pickup => (
-              !remainingPickups.has(pickup.id) && Math.hypot(pickup.x - player.x, pickup.y - player.y) < 38
-            ));
-            scene.effects.push(...collected.map(pickup => ({ ...pickup, removeAt: now + 240 })));
+            for (const pickup of previous.pickups) {
+              if (!remainingPickups.has(pickup.id) && Math.hypot(pickup.x - player.x, pickup.y - player.y) < 38) {
+                scene.effects.push({ ...pickup, startsAt });
+              }
+            }
           }
-          scene.before = scene.latest;
-          scene.latest = payload;
-          scene.receivedAt = now;
           setOpeningGrace(payload.opening_grace_remaining_seconds ?? 0);
           setCashoutAvailable(payload.cashout_available === true);
           if (player) {
@@ -419,15 +432,16 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
     const canvas = canvasRef.current;
     const context = canvas?.getContext("2d", { alpha: false });
     if (!canvas || !context || phase !== "running") return;
+    const map = minimapRef.current;
+    const mapContext = map?.getContext("2d");
     const coin = createArenaCoin();
     const star = pickupSprite("#ffc844");
     const art = new Map<string, ReturnType<typeof createSnakeArt>>();
     const face = new Image();
     const ground = document.createElement("canvas");
     const groundPadding = 144;
+    const groundScale = .72;
     const groundContext = ground.getContext("2d", { alpha: false });
-    const light = document.createElement("canvas");
-    const lightContext = light.getContext("2d");
     let groundReady = false;
     let faceReady = false;
     face.onload = () => { faceReady = true; art.clear(); };
@@ -435,43 +449,48 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
 
     const bakeGround = (arenaWidth: number, arenaHeight: number) => {
       if (!groundContext) return;
-      ground.width = arenaWidth + 2 * groundPadding;
-      ground.height = arenaHeight + 2 * groundPadding;
-      groundContext.translate(groundPadding, groundPadding);
+      const paddedWidth = arenaWidth + 2 * groundPadding;
+      const paddedHeight = arenaHeight + 2 * groundPadding;
+      ground.width = Math.ceil(paddedWidth * groundScale);
+      ground.height = Math.ceil(paddedHeight * groundScale);
+      groundContext.setTransform(groundScale, 0, 0, groundScale, groundPadding * groundScale, groundPadding * groundScale);
       paintArenaFloor(groundContext, arenaWidth, arenaHeight, groundPadding);
-      // The camera leaves room around the player at an edge. Keep that view textured and mark the non-playable area.
-      groundContext.fillStyle = "#02050ca0";
-      groundContext.fillRect(-groundPadding, -groundPadding, ground.width, groundPadding);
-      groundContext.fillRect(-groundPadding, arenaHeight, ground.width, groundPadding);
+      groundContext.fillStyle = "#50101bc0";
+      groundContext.fillRect(-groundPadding, -groundPadding, paddedWidth, groundPadding);
+      groundContext.fillRect(-groundPadding, arenaHeight, paddedWidth, groundPadding);
       groundContext.fillRect(-groundPadding, 0, groundPadding, arenaHeight);
       groundContext.fillRect(arenaWidth, 0, groundPadding, arenaHeight);
-      groundContext.strokeStyle = "#f4a74733";
-      groundContext.lineWidth = 9;
-      groundContext.strokeRect(4, 4, arenaWidth - 8, arenaHeight - 8);
-      groundContext.strokeStyle = "#eca945ba";
-      groundContext.lineWidth = 1.5;
-      groundContext.strokeRect(8, 8, arenaWidth - 16, arenaHeight - 16);
+      groundContext.strokeStyle = "#ff556548";
+      groundContext.lineWidth = 13;
+      groundContext.strokeRect(1, 1, arenaWidth - 2, arenaHeight - 2);
+      groundContext.strokeStyle = "#ff8576";
+      groundContext.lineWidth = 2.5;
+      groundContext.strokeRect(1, 1, arenaWidth - 2, arenaHeight - 2);
       groundReady = true;
     };
 
-    let frame = 0;
     let animation = 0;
     let lastFrameAt = 0;
+    let nextMapAt = 0;
+    let playAt = 0;
     let nextInputAt = 0;
     let lastAngle: number | null = null;
     let sequence = 0;
     let camera: Point | null = null;
+    let zoom = 0;
     let width = 0, height = 0, dpr = 1;
     let snapshot: Snapshot | null = null;
+    let previousSnapshot: Snapshot | null = null;
     let snakes: VisibleSnake[] = [];
     let player: ArenaSnake | undefined;
     let anchor: VisibleSnake | undefined;
     let controlsRight = 0;
     let safeTop = 0, safeRight = 0, safeBottom = 0;
+    let hudLeft = 0, hudBottom = 0;
     let badgeWidth = 0, badgeHeight = 0;
     const controls = canvas.parentElement?.querySelector<HTMLElement>(".rel-arena-top");
     const dock = canvas.parentElement?.querySelector<HTMLElement>(".rel-arena-dock");
-    const wallet = canvas.parentElement?.querySelector<HTMLElement>(".rel-arena-wallet");
+    const rightHud = canvas.parentElement?.querySelector<HTMLElement>(".rel-arena-right-hud");
     const cashoutBadge = cashoutBadgeRef.current;
 
     const resize = () => {
@@ -479,34 +498,30 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
       if (!nextWidth || !nextHeight) return;
       controlsRight = Math.max(controls ? controls.offsetLeft + controls.offsetWidth : 0, dock ? dock.offsetLeft + dock.offsetWidth : 0);
       safeTop = controls?.offsetTop ?? 6;
-      safeRight = wallet ? nextWidth - wallet.offsetLeft - wallet.offsetWidth : 6;
+      hudLeft = rightHud?.offsetLeft ?? nextWidth;
+      hudBottom = rightHud ? rightHud.offsetTop + rightHud.offsetHeight + 6 : safeTop;
+      safeRight = rightHud ? nextWidth - hudLeft - rightHud.offsetWidth : 6;
       safeBottom = dock ? nextHeight - dock.offsetTop - dock.offsetHeight : 6;
       badgeWidth = cashoutBadge?.offsetWidth ?? 0;
       badgeHeight = cashoutBadge?.offsetHeight ?? 0;
-      const scale = Math.min(window.devicePixelRatio || 1, 2.25, Math.sqrt(1_450_000 / (nextWidth * nextHeight)));
+      if (map) {
+        const mapSize = Math.round(map.clientWidth * Math.min(window.devicePixelRatio || 1, 2));
+        if (mapSize > 0 && map.width !== mapSize) map.width = map.height = mapSize;
+      }
+      const scale = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(1_000_000 / (nextWidth * nextHeight)));
       if (width === nextWidth && height === nextHeight && dpr === scale) return;
       width = nextWidth;
       height = nextHeight;
       dpr = scale;
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
-      if (!lightContext) return;
-      // Bake the vignette at low resolution once per view size.
-      light.width = Math.ceil(width / 3);
-      light.height = Math.ceil(height / 3);
-      const w = light.width, h = light.height;
-      const shade = lightContext.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, Math.hypot(w, h) / 2);
-      shade.addColorStop(0, "#01040800");
-      shade.addColorStop(.55, "#01040800");
-      shade.addColorStop(1, "#01040870");
-      lightContext.fillStyle = shade;
-      lightContext.fillRect(0, 0, w, h);
     };
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
     if (controls) observer.observe(controls);
     if (dock) observer.observe(dock);
     if (cashoutBadge) observer.observe(cashoutBadge);
+    if (rightHud) observer.observe(rightHud);
     resize();
 
     const render = (now: number) => {
@@ -518,21 +533,30 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
         nextInputAt = now + 35;
       }
       const scene = sceneRef.current;
-      const state = scene.latest;
-      if (!state) return;
-      if (snapshot !== state) {
+      const { frames } = scene;
+      if (!frames.length || !scene.width || !scene.height) return;
+      playAt = Math.max(playAt, now - scene.streamOffset - playbackDelay);
+      const next = frames.findIndex(frame => frame.at >= playAt);
+      const index = next === -1 ? frames.length - 1 : next;
+      const current = frames[index];
+      const prior = frames[index - 1];
+      const state = current.snapshot;
+      const before = prior?.snapshot ?? null;
+      if (snapshot !== state || previousSnapshot !== before) {
         snapshot = state;
-        snakes = prepareSnakes(state, scene.before, scene.playerId);
+        previousSnapshot = before;
+        snakes = prepareSnakes(state, before, scene.playerId);
         player = state.snakes.find(snake => snake.id === scene.playerId);
         anchor = snakes.find(snake => snake.current.id === scene.playerId) ?? snakes[0];
         if (cashoutBadge) cashoutBadge.style.visibility = player?.alive && player.cashout_value_micros != null ? "visible" : "hidden";
       }
-      const amount = Math.min(1, (now - scene.receivedAt) / 100);
+      const amount = prior ? Math.max(0, Math.min(1, (playAt - prior.at) / (current.at - prior.at))) : 1;
       const focusX = anchor ? interpolate(anchor.previous?.x ?? anchor.current.x, anchor.current.x, amount) : player?.x ?? scene.width / 2;
       const focusY = anchor ? interpolate(anchor.previous?.y ?? anchor.current.y, anchor.current.y, amount) : player?.y ?? scene.height / 2;
       const wideView = player?.powers.camera;
-      const targetViewHeight = wideView ? 740 : 590;
-      const zoom = Math.max(wideView ? .45 : .5, Math.min(1.48, height / targetViewHeight));
+      const targetZoom = Math.max(wideView ? .34 : .42, Math.min(1.48, height / (wideView ? 885 : 680)));
+      const dt = Math.min(100, now - (lastFrameAt || now));
+      zoom = zoom ? interpolate(zoom, targetZoom, 1 - Math.exp(-dt / 145)) : targetZoom;
       const viewW = width / zoom, viewH = height / zoom;
       const sideMargin = player?.alive ? Math.min(108, viewW * .14) : 0;
       const verticalMargin = player?.alive ? Math.min(32, viewH * .075) : 0;
@@ -541,7 +565,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
       const targetY = viewH < scene.height
         ? Math.max(-verticalMargin, Math.min(scene.height - viewH + verticalMargin, focusY - viewH / 2)) : (scene.height - viewH) / 2;
       camera ??= [targetX, targetY];
-      const ease = 1 - Math.exp(-Math.min(100, now - (lastFrameAt || now)) / 95);
+      const ease = 1 - Math.exp(-dt / 72);
       lastFrameAt = now;
       camera[0] = interpolate(camera[0], targetX, ease);
       camera[1] = interpolate(camera[1], targetY, ease);
@@ -549,35 +573,33 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
       const right = left + viewW, bottom = top + viewH;
       const worldScale = zoom * dpr;
       const cameraX = -left * worldScale, cameraY = -top * worldScale;
-      if (!groundReady || ground.width !== scene.width + 2 * groundPadding || ground.height !== scene.height + 2 * groundPadding) {
-        bakeGround(scene.width, scene.height);
-      }
+      if (!groundReady) bakeGround(scene.width, scene.height);
 
-      context.setTransform(dpr, 0, 0, dpr, 0, 0);
-      context.fillStyle = arenaFloorColor;
-      context.fillRect(0, 0, width, height);
+      if (!groundReady || left < -groundPadding || top < -groundPadding ||
+          right > scene.width + groundPadding || bottom > scene.height + groundPadding) {
+        context.setTransform(dpr, 0, 0, dpr, 0, 0);
+        context.fillStyle = arenaFloorColor;
+        context.fillRect(0, 0, width, height);
+      }
       context.setTransform(worldScale, 0, 0, worldScale, cameraX, cameraY);
       if (groundReady) {
         const x = Math.max(-groundPadding, Math.floor(left)), y = Math.max(-groundPadding, Math.floor(top));
         const w = Math.min(scene.width + groundPadding, Math.ceil(right)) - x;
         const h = Math.min(scene.height + groundPadding, Math.ceil(bottom)) - y;
-        if (w > 0 && h > 0) context.drawImage(ground, x + groundPadding, y + groundPadding, w, h, x, y, w, h);
-      }
-      if (lightContext) {
-        context.setTransform(dpr, 0, 0, dpr, 0, 0);
-        context.drawImage(light, 0, 0, width, height);
-        context.setTransform(worldScale, 0, 0, worldScale, cameraX, cameraY);
+        if (w > 0 && h > 0) context.drawImage(ground, (x + groundPadding) * groundScale, (y + groundPadding) * groundScale,
+          w * groundScale, h * groundScale, x, y, w, h);
       }
 
-      for (const pickup of preferences.showPickups ? state.pickups : []) {
+      const pickupFrame = amount < 1 ? before ?? state : state;
+      for (const pickup of preferences.showPickups ? pickupFrame.pickups : []) {
         if (pickup.x < left - 19 || pickup.x > right + 19 || pickup.y < top - 19 || pickup.y > bottom + 19) continue;
         const sprite = pickup.kind === "snk_coin" ? coin : star;
         context.drawImage(sprite, pickup.x - 19, pickup.y - 19, 38, 38);
       }
       if (scene.effects.length) {
-        scene.effects = scene.effects.filter(effect => effect.removeAt > now);
+        scene.effects = scene.effects.filter(effect => playAt < effect.startsAt + 240);
         if (preferences.showPickups) {
-          for (const effect of scene.effects) drawArenaPickup(context, effect.x, effect.y, "#c4ff97", 1 - (effect.removeAt - now) / 240);
+          for (const effect of scene.effects) drawArenaPickup(context, effect.x, effect.y, "#c4ff97", (playAt - effect.startsAt) / 240);
         }
       }
 
@@ -591,16 +613,18 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
           points[i][1] = interpolate(previous?.[1] ?? y, y, amount);
         }
         const isPlayer = snake.id === scene.playerId;
-        const artKey = [snake.color, snake.accent, snake.pattern].join("/");
+        const design = scene.designs[snake.id];
+        const artKey = design ? snake.id : [snake.color, snake.accent, snake.pattern].join("/");
         let artVariant = art.get(artKey);
         if (!artVariant) {
-          artVariant = createSnakeArt(snake.color, snake.accent, snake.pattern, faceReady ? face : undefined);
+          artVariant = createSnakeArt(snake.color, snake.accent, snake.pattern, faceReady ? face : undefined, design);
           art.set(artKey, artVariant);
         }
-        if (snake.powers.speed) drawArenaBoostTrail(context, points, frame, snake.size);
+        const size = interpolate(old?.size ?? snake.size, snake.size, amount);
+        if (snake.powers.speed) drawArenaBoostTrail(context, points, now / 16.67, size);
         const priorAngle = old?.angle ?? snake.angle;
         const turn = Math.atan2(Math.sin(snake.angle - priorAngle), Math.cos(snake.angle - priorAngle));
-        drawArenaSnake(context, points, artVariant, snake.size, isPlayer, priorAngle + turn * amount);
+        drawArenaSnake(context, points, artVariant, size, isPlayer, priorAngle + turn * amount);
 
         const [headX, headY] = points[points.length - 1];
         const headScreenX = (headX - left) * zoom;
@@ -609,8 +633,9 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
           const maxX = width - safeRight - badgeWidth;
           const tagX = Math.min(maxX, Math.max(Math.min(controlsRight + 6, maxX), headScreenX - badgeWidth / 2));
           const above = badgeEdge - badgeHeight;
-          const tagY = Math.max(safeTop, Math.min(height - safeBottom - badgeHeight,
-            above >= safeTop ? above : (headY - top + snake.size * 1.7) * zoom));
+          const tagTop = tagX + badgeWidth > hudLeft ? hudBottom : safeTop;
+          const tagY = Math.max(tagTop, Math.min(height - safeBottom - badgeHeight,
+            above >= tagTop ? above : (headY - top + snake.size * 1.7) * zoom));
           cashoutBadge.style.transform = `translate3d(${Math.round(tagX)}px, ${Math.round(tagY)}px, 0)`;
         } else if (snake.cashout_value_micros != null && headScreenX >= 0 && headScreenX <= width && badgeEdge >= -15 && badgeEdge <= height + 10) {
           context.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -619,7 +644,10 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
           context.setTransform(worldScale, 0, 0, worldScale, cameraX, cameraY);
         }
       }
-      frame++;
+      if (mapContext && map && now >= nextMapAt) {
+        drawArenaMinimap(mapContext, map.width, scene.width, scene.height, snakes, scene.playerId, amount, left, top, viewW, viewH);
+        nextMapAt = now + 30;
+      }
     };
     animation = requestAnimationFrame(render);
     return () => {
@@ -640,7 +668,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
     heldArrows.current.clear();
     keyboardBoost.current = null;
     steeringPointer.current = null;
-    setKnob([0, 0]);
+    knobRef.current?.style.removeProperty("transform");
     setCashoutPending(true);
   };
 
@@ -729,23 +757,23 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
   };
 
   const steer = (event: React.PointerEvent<HTMLDivElement>) => {
-    const stick = event.currentTarget;
-    const bounds = stick.getBoundingClientRect();
-    const screenX = event.clientX - bounds.left - bounds.width / 2;
-    const screenY = event.clientY - bounds.top - bounds.height / 2;
-    const turned = getComputedStyle(stick).getPropertyValue("--release-turn").trim() === "90deg";
-    const [x, y] = turned ? [screenY, -screenX] : [screenX, screenY];
+    const gesture = steeringPointer.current;
+    if (!gesture || gesture.id !== event.pointerId) return;
+    const screenX = event.clientX - gesture.center[0];
+    const screenY = event.clientY - gesture.center[1];
+    const [x, y] = gesture.turned ? [screenY, -screenX] : [screenX, screenY];
     const magnitude = Math.hypot(x, y);
-    const radius = stick.clientWidth * .28;
-    const scale = Math.min(1, radius / Math.max(1, magnitude));
-    setKnob([x * scale, y * scale]);
+    const scale = Math.min(1, gesture.radius / Math.max(1, magnitude));
+    if (knobRef.current) {
+      knobRef.current.style.transform = `translate3d(calc(-50% + ${x * scale}px), calc(-50% + ${y * scale}px), 0)`;
+    }
     if (magnitude > 5) angleRef.current = Math.atan2(y, x);
   };
 
   const stopSteering = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (steeringPointer.current !== event.pointerId) return;
+    if (steeringPointer.current?.id !== event.pointerId) return;
     steeringPointer.current = null;
-    setKnob([0, 0]);
+    knobRef.current?.style.removeProperty("transform");
   };
 
   const cancel = () => {
@@ -764,6 +792,16 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
     setCancelling(false);
     setDead(false);
     setNotice(null);
+    setPending([]);
+    setPrices(null);
+    setBalance(null);
+    setActive(inactivePowers);
+    setCashoutValue(null);
+    setCashoutAvailable(false);
+    setCashoutPending(false);
+    setCashoutRemaining(null);
+    setCashoutOutcome(null);
+    setOpeningGrace(0);
     setPhase("connecting");
     setAttempt(value => value + 1);
   };
@@ -813,21 +851,31 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
         </div>
         <button type="button" onClick={onHome} aria-label="مغادرة الجولة"><House /></button>
       </div>
-      {balance !== null && <div className="rel-arena-wallet" aria-label="رصيد المحفظة التجريبي" dir="rtl">
-        <Coins aria-hidden="true" /><bdi>{money(balance)}</bdi><span>تجريبي</span>
-      </div>}
+      <div className="rel-arena-right-hud" dir="ltr">
+        {balance !== null && <div className="rel-arena-wallet" aria-label="رصيد المحفظة التجريبي" dir="rtl">
+          <Coins aria-hidden="true" /><bdi>{money(balance)}</bdi><span>تجريبي</span>
+        </div>}
+        <canvas ref={minimapRef} className="rel-arena-mini" role="img" aria-label="خريطة الساحة · موقعك بالنقطة البيضاء" />
+      </div>
       <div className="rel-arena-dock" dir="ltr">
         <div className="rel-arena-stick" aria-label="عصا التوجيه" role="group" aria-disabled={controlsLocked}
           onPointerDown={event => {
             if (controlsLocked || cashoutRequestRef.current || steeringPointer.current !== null) return;
             event.preventDefault();
-            steeringPointer.current = event.pointerId;
+            const stick = event.currentTarget;
+            const bounds = stick.getBoundingClientRect();
+            steeringPointer.current = {
+              id: event.pointerId,
+              center: [bounds.left + bounds.width / 2, bounds.top + bounds.height / 2],
+              turned: getComputedStyle(stick).getPropertyValue("--release-turn").trim() === "90deg",
+              radius: stick.clientWidth * .28,
+            };
             event.currentTarget.setPointerCapture(event.pointerId);
             steer(event);
           }}
-          onPointerMove={event => { if (!controlsLocked && !cashoutRequestRef.current && steeringPointer.current === event.pointerId) steer(event); }}
+          onPointerMove={event => { if (!controlsLocked && !cashoutRequestRef.current) steer(event); }}
           onPointerUp={stopSteering} onPointerCancel={stopSteering} onLostPointerCapture={stopSteering}>
-          <div className="rel-arena-knob" style={{ transform: `translate(calc(-50% + ${knob[0]}px), calc(-50% + ${knob[1]}px))` }} />
+          <div className="rel-arena-knob" ref={knobRef} />
         </div>
       </div>
       {notice && <div key={notice.at} className="rel-arena-banner" data-elimination={notice.elimination} role="status">

@@ -15,7 +15,7 @@ from app.database import Base
 from app.domain import MICROS_PER_DOLLAR
 from app.main import app, register
 from app.models import LedgerEntry, Participant, Round, SnakeProfile, User, Wallet
-from app.schemas import LoginInput, RegisterInput, SnakeInput
+from app.schemas import DRAWING_HEX_LENGTH, LoginInput, RegisterInput, SnakeInput
 
 
 def test_registration_normalizes_international_phone_and_display_name():
@@ -152,8 +152,45 @@ async def test_profile_history_and_leaderboard_use_recorded_round_results():
             (1, rival.snk_id, 45_000), (2, player.snk_id, 9_000),
         ]
         assert ranking[0]["snake"] == {"primary": "#21ad72", "secondary": "#ffffff", "pattern": "bands"}
-        assert ranking[1]["snake"] == SnakeInput().model_dump()
+        assert ranking[1]["snake"] == SnakeInput().model_dump(exclude_none=True)
         assert [row["round_score_micros"] for row in ranking] == [0, 2_100]
+
+
+async def test_profile_saves_flags_and_drawings_and_legacy_patch_preserves_them():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine, expire_on_commit=False) as database:
+        db = AsyncMock(spec=AsyncSession, wraps=database)
+        player = User(id="player", display_name="Player", password_hash="hash", referral_code="PLAYER")
+        database.add_all([player, Wallet(user_id=player.id)])
+        database.commit()
+
+        flag = {"kind": "flag", "country": "SY"}
+        await main.save_snake(SnakeInput(design=flag), player, db)
+        profile = await main.read_profile(Response(), player, db)
+        assert profile["snake"]["design"] == flag
+
+        pixels = "AB123F" * (DRAWING_HEX_LENGTH // 6)
+        drawing = {"kind": "drawing", "pixels": pixels}
+        await main.save_snake(SnakeInput(design=drawing), player, db)
+        result = await main.save_snake(SnakeInput(primary="#cc2200"), player, db)
+        assert result["design"] == {"kind": "drawing", "pixels": pixels.lower()}
+        assert result["primary"] == "#cc2200"
+
+        await main.save_snake(SnakeInput(design=None), player, db)
+        profile = await main.read_profile(Response(), player, db)
+        assert "design" not in profile["snake"]
+
+
+@pytest.mark.parametrize("design", [
+    {"kind": "flag", "country": "ZZ"},
+    {"kind": "drawing", "pixels": "ffffff"},
+    {"kind": "drawing", "pixels": "z" * DRAWING_HEX_LENGTH},
+    {"kind": "drawing", "pixels": "f" * (DRAWING_HEX_LENGTH + 1)},
+])
+def test_snake_design_rejects_unsupported_flags_and_invalid_drawings(design):
+    with pytest.raises(ValidationError):
+        SnakeInput(design=design)
 
 
 async def test_roulette_catalog_matches_weighted_spin_and_returns_authoritative_wallet(monkeypatch):

@@ -79,6 +79,7 @@ class SnakeProfile(Base):
     primary_color: Mapped[str] = mapped_column(String(12), default="#ffc238")
     secondary_color: Mapped[str] = mapped_column(String(12), default="#fff4d1")
     pattern: Mapped[str] = mapped_column(String(20), default="dots")
+    design: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     sensitivity: Mapped[int] = mapped_column(Integer, default=62)
     sound: Mapped[bool] = mapped_column(Boolean, default=True)
     music: Mapped[bool] = mapped_column(Boolean, default=False)

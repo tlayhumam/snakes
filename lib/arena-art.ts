@@ -1,3 +1,5 @@
+import { designColumns, designRows, paintDesignPixels, snakeDesignPixels, type SnakeDesign } from "./snake-design";
+
 type Point = readonly [number, number];
 type Pattern = "bands" | "dots" | "stars";
 
@@ -91,12 +93,13 @@ function tintSnakeHead(face: HTMLImageElement, primary: string) {
   return sprite;
 }
 
-export function createSnakeArt(primary: string, accent: string, pattern: Pattern, face?: HTMLImageElement): SnakeArt {
+export function createSnakeArt(primary: string, accent: string, pattern: Pattern, face?: HTMLImageElement, design?: SnakeDesign | null): SnakeArt {
   const gleam = blendColor(primary, "#ffffff", .67);
   const light = blendColor(primary, "#ffffff", .26);
   const dark = blendColor(primary, "#101123", .73);
   const edge = blendColor(primary, "#101123", .40);
   const detail = blendColor(primary, accent, .34);
+  const designPixels = design && snakeDesignPixels(design);
   const body = paintSprite(64, ctx => {
     const shade = ctx.createLinearGradient(0, 4, 0, 61);
     shade.addColorStop(0, edge);
@@ -123,6 +126,25 @@ export function createSnakeArt(primary: string, accent: string, pattern: Pattern
     ctx.stroke();
     ctx.save();
     ctx.clip();
+    if (designPixels) {
+      const tile = document.createElement("canvas");
+      tile.width = designColumns;
+      tile.height = designRows;
+      const tileContext = tile.getContext("2d");
+      if (tileContext) {
+        paintDesignPixels(tileContext, designPixels);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(tile, 2, 4, 60, 56);
+        ctx.imageSmoothingEnabled = true;
+        const relief = ctx.createLinearGradient(0, 4, 0, 60);
+        relief.addColorStop(0, "#02051451");
+        relief.addColorStop(.26, "#fff5db48");
+        relief.addColorStop(.49, "#ffffff00");
+        relief.addColorStop(1, "#02051480");
+        ctx.fillStyle = relief;
+        ctx.fillRect(2, 4, 60, 56);
+      }
+    }
     const bevel = ctx.createLinearGradient(2, 0, 62, 0);
     bevel.addColorStop(0, "#07040296");
     bevel.addColorStop(.19, "#00000000");
@@ -132,13 +154,14 @@ export function createSnakeArt(primary: string, accent: string, pattern: Pattern
     ctx.fillRect(2, 4, 60, 56);
     ctx.restore();
 
-    ctx.strokeStyle = gleam;
+    ctx.strokeStyle = designPixels ? "#fff6dc55" : gleam;
     ctx.lineCap = "round";
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.moveTo(20, 11);
     ctx.quadraticCurveTo(32, 7, 45, 10);
     ctx.stroke();
+    if (designPixels) return;
     ctx.fillStyle = detail;
     if (pattern === "bands") {
       ctx.strokeStyle = detail;
@@ -409,16 +432,16 @@ export function drawArenaBoostTrail(
 export const arenaFloorColor = "#050a11";
 
 const stoneShades = [
-  ["#122030", "#0c1725", "#09121e"],
-  ["#111d2c", "#0b1622", "#08111b"],
-  ["#142233", "#0d1928", "#09121d"],
-  ["#101b2a", "#0a1421", "#080f1a"],
+  ["#172838", "#101e2b", "#0c1723"],
+  ["#162930", "#0e2029", "#0b1821"],
+  ["#202a3a", "#151e2f", "#0d1723"],
+  ["#142531", "#0d1b28", "#0c1622"],
 ] as const;
 
 function paintArenaStone(ctx: CanvasRenderingContext2D, x: number, y: number, sample: () => number) {
-  const radiusX = 41 + sample() * 9;
-  const radiusY = 36 + sample() * 10;
-  const rotation = (sample() - .5) * .68;
+  const radiusX = 30 + sample() * 6;
+  const radiusY = 27 + sample() * 6;
+  const rotation = (sample() - .5) * .31;
   const corners: Point[] = Array.from({ length: 6 }, (_, index) => {
     const angle = index * Math.PI / 3 + rotation;
     const shape = .87 + sample() * .23;
@@ -443,29 +466,9 @@ function paintArenaStone(ctx: CanvasRenderingContext2D, x: number, y: number, sa
   light.addColorStop(1, shade[2]);
   ctx.fillStyle = light;
   ctx.fill(stone);
-  ctx.strokeStyle = "#14223942";
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = "#4c6a792b";
+  ctx.lineWidth = 1.4;
   ctx.stroke(stone);
-}
-
-function createArenaGlint(color: string) {
-  return paintSprite(64, ctx => {
-    const glow = ctx.createRadialGradient(32, 32, 2, 32, 32, 31);
-    glow.addColorStop(0, color + "fa");
-    glow.addColorStop(.23, color + "ae");
-    glow.addColorStop(.54, color + "26");
-    glow.addColorStop(1, color + "00");
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, 64, 64);
-    ctx.fillStyle = blendColor(color, "#ffffff", .24);
-    ctx.beginPath();
-    ctx.arc(32, 32, 7, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#fff7ee";
-    ctx.beginPath();
-    ctx.arc(30, 30, 2.7, 0, Math.PI * 2);
-    ctx.fill();
-  });
 }
 
 export function paintArenaFloor(ctx: CanvasRenderingContext2D, width: number, height: number, padding: number) {
@@ -477,25 +480,71 @@ export function paintArenaFloor(ctx: CanvasRenderingContext2D, width: number, he
   ctx.save();
   ctx.fillStyle = arenaFloorColor;
   ctx.fillRect(-padding, -padding, width + padding * 2, height + padding * 2);
-  for (let row = -Math.ceil(padding / 83); row * 83 <= height + padding + 50; row++) {
-    for (let column = -Math.ceil(padding / 103); column * 103 <= width + padding + 50; column++) {
-      const x = column * 103 + (row & 1) * 51.5 + (sample() - .5) * 18;
-      const y = row * 83 + (sample() - .5) * 18;
+  for (let row = -Math.ceil(padding / 55); row * 55 <= height + padding + 36; row++) {
+    for (let column = -Math.ceil(padding / 68); column * 68 <= width + padding + 36; column++) {
+      const x = column * 68 + (row & 1) * 34 + (sample() - .5) * 9;
+      const y = row * 55 + (sample() - .5) * 9;
       paintArenaStone(ctx, x, y, sample);
     }
   }
 
-  const ember = createArenaGlint("#ff3049");
-  const ice = createArenaGlint("#4bc8ed");
-  for (let index = 0; index < 36; index++) {
-    const x = 25 + sample() * (width - 50);
-    const y = 25 + sample() * (height - 50);
-    const size = 17 + sample() * 13;
-    const cool = index % 8 === 0;
-    ctx.globalAlpha = cool ? .57 : .88;
-    ctx.drawImage(cool ? ice : ember, x - size / 2, y - size / 2, size, size);
+  for (let index = 0; index < 7; index++) {
+    const x = sample() * width, y = sample() * height;
+    const radius = 175 + sample() * 220;
+    const tint = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    tint.addColorStop(0, index % 2 ? "#33737220" : "#593b801e");
+    tint.addColorStop(1, "#0b172300");
+    ctx.fillStyle = tint;
+    ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
   }
   ctx.restore();
+}
+
+type MinimapSnake = {
+  current: { id: string; color: string; x: number; y: number };
+  previous?: { x: number; y: number };
+};
+
+export function drawArenaMinimap(
+  ctx: CanvasRenderingContext2D, size: number, arenaWidth: number, arenaHeight: number,
+  snakes: readonly MinimapSnake[], playerId: string, amount: number,
+  viewX: number, viewY: number, viewWidth: number, viewHeight: number,
+) {
+  const scale = 84 / Math.hypot(arenaWidth, arenaHeight);
+  const w = arenaWidth * scale, h = arenaHeight * scale;
+  const x = (100 - w) / 2, y = (100 - h) / 2;
+  ctx.setTransform(size / 100, 0, 0, size / 100, 0, 0);
+  ctx.clearRect(0, 0, 100, 100);
+  ctx.strokeStyle = "#a7bdcb42";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(50, 50, 46, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = "#132331";
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = "#b0c5d07d";
+  ctx.strokeRect(x, y, w, h);
+
+  const left = Math.max(0, viewX), top = Math.max(0, viewY);
+  const visibleWidth = Math.max(0, Math.min(arenaWidth, viewX + viewWidth) - left);
+  const visibleHeight = Math.max(0, Math.min(arenaHeight, viewY + viewHeight) - top);
+  ctx.fillStyle = "#b3cde21f";
+  ctx.strokeStyle = "#c5e0f479";
+  ctx.fillRect(x + left * scale, y + top * scale, visibleWidth * scale, visibleHeight * scale);
+  ctx.strokeRect(x + left * scale, y + top * scale, visibleWidth * scale, visibleHeight * scale);
+
+  for (const { current, previous } of snakes) {
+    const isPlayer = current.id === playerId;
+    const headX = previous ? previous.x + (current.x - previous.x) * amount : current.x;
+    const headY = previous ? previous.y + (current.y - previous.y) * amount : current.y;
+    ctx.fillStyle = isPlayer ? "#fff" : current.color;
+    ctx.strokeStyle = isPlayer ? "#ffd46a" : "#0a1119";
+    ctx.lineWidth = isPlayer ? 1.45 : .8;
+    ctx.beginPath();
+    ctx.arc(x + headX * scale, y + headY * scale, isPlayer ? 3.5 : 2.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
 }
 
 export function createArenaCoin() {
