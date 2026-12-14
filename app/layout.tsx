@@ -14,7 +14,7 @@ import "./release-reference.css";
 
 export const metadata: Metadata = {
   title: "SNICKZ — سنيكس",
-  description: "لعبة سنيكس العربية التنافسية — نموذج تجريبي برصيد افتراضي.",
+  description: "لعبة سنيكس العربية التنافسية — العب واجمع النجوم وتنافس في الحلبة.",
   applicationName: "SNICKZ",
   manifest: "/manifest.webmanifest",
   appleWebApp: {

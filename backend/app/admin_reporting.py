@@ -8,6 +8,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .database import get_db
+from .economy import wallet_mode
 from .models import AuditEvent, Deposit, LedgerEntry, Participant, Round, User, Wallet, Withdrawal
 from .security import admin_user
 
@@ -15,7 +16,7 @@ from .security import admin_user
 router = APIRouter(prefix="/api/admin")
 Period = Literal["week", "month", "all"]
 
-PLATFORM_PROMOTIONS = ("demo_ticket_bounty_funding", "demo_treasury_bot_bounty", "referral_commission_cost")
+PLATFORM_PROMOTIONS = ("ticket_bounty_funding", "demo_ticket_bounty_funding", "demo_treasury_bot_bounty", "referral_commission_cost")
 WALLET_PROMOTIONS = ("registration_bonus", "roulette_reward")
 PLAYER_PAYOUTS = ("round_winner_payout", "round_cashout", "kill_reward", "bot_kill_reward", "survivor_refund")
 SHOP_PURCHASES = ("store_purchase", "arena_power_purchase")
@@ -62,6 +63,7 @@ def ledger_metrics() -> dict:
         "entry_share_micros": sum_if(platform & (kind == "platform_entry_share"), amount),
         "game_fund_micros": sum_if(platform & kind.in_(["round_fund", "unclaimed_bounty"]), amount),
         "shop_revenue_micros": shop_revenue,
+        "withdrawal_fees_micros": sum_if(platform & (kind == "withdrawal_fee"), amount),
         "promo_cost_micros": sum_if(platform & kind.in_(PLATFORM_PROMOTIONS) & (amount < 0), -amount) + promo_credits,
         "player_payouts_micros": sum_if(wallet & kind.in_(PLAYER_PAYOUTS) & (amount > 0), amount),
         "manual_credits_micros": sum_if(manual & (amount > 0), amount),
@@ -86,14 +88,14 @@ async def settlement_metrics(
     return {f"{prefix}_count": int(count), f"{prefix}_micros": int(amount)}
 
 
-async def report_trend(db: AsyncSession, start: datetime, end: datetime) -> list[dict]:
+async def report_trend(db: AsyncSession, start: datetime, end: datetime, mode: str) -> list[dict]:
     date = func.date(LedgerEntry.created_at)
     metrics = ledger_metrics()
     statement = select(
         date.label("date"),
         metrics["revenue_micros"].label("revenue_micros"),
         metrics["player_payouts_micros"].label("player_payouts_micros"),
-    ).where(within(LedgerEntry.created_at, start, end)).group_by(date)
+    ).where(within(LedgerEntry.created_at, start, end), LedgerEntry.mode == mode).group_by(date)
     rows = (await db.execute(statement)).mappings().all()
     grouped = {str(row["date"]): row for row in rows}
     trend = []
@@ -111,7 +113,8 @@ async def report_trend(db: AsyncSession, start: datetime, end: datetime) -> list
 
 
 async def overview(db: AsyncSession, period: Period, now: datetime) -> dict:
-    """Report UTC activity and current liabilities with demo and hosted funds separate."""
+    """Report UTC activity for the active mode and current wallet liabilities."""
+    mode = wallet_mode()
     end = now.astimezone(timezone.utc)
     start = period_start(period, end)
     capital = await aggregate(db, {
@@ -120,8 +123,9 @@ async def overview(db: AsyncSession, period: Period, now: datetime) -> dict:
         "hosted_deposit_micros": func.coalesce(func.sum(Wallet.hosted_deposit_micros), 0),
     })
     capital["demo_wallet_micros"] = capital["available_micros"] + capital["locked_micros"]
+    capital["wallet_micros"] = capital["demo_wallet_micros"]
 
-    totals = await aggregate(db, ledger_metrics(), within(LedgerEntry.created_at, start, end))
+    totals = await aggregate(db, ledger_metrics(), within(LedgerEntry.created_at, start, end), LedgerEntry.mode == mode)
     totals.update(await aggregate(db, {
         "demo_deposits_count": func.count(Deposit.id),
         "demo_deposits_micros": func.coalesce(func.sum(Deposit.amount_micros), 0),
@@ -131,7 +135,8 @@ async def overview(db: AsyncSession, period: Period, now: datetime) -> dict:
         Deposit.mode == "live", Deposit.status == "completed",
     ))
     totals.update(await settlement_metrics(
-        db, Withdrawal, "withdrawal.approved", "approved_withdrawals", start, end, Withdrawal.status == "approved",
+        db, Withdrawal, "withdrawal.approved", "approved_withdrawals", start, end,
+        Withdrawal.status == "approved", Withdrawal.mode == mode,
     ))
 
     pending = Withdrawal.status == "pending"
@@ -139,7 +144,7 @@ async def overview(db: AsyncSession, period: Period, now: datetime) -> dict:
         "withdrawal_requests_count": count_if(within(Withdrawal.created_at, start, end)),
         "pending_withdrawals_count": count_if(pending),
         "pending_withdrawals_micros": sum_if(pending, Withdrawal.amount_micros),
-    }, Withdrawal.created_at < end)
+    }, Withdrawal.created_at < end, Withdrawal.mode == mode)
     totals["withdrawal_requests_count"] = withdrawals.pop("withdrawal_requests_count")
 
     users = await aggregate(db, {
@@ -152,7 +157,7 @@ async def overview(db: AsyncSession, period: Period, now: datetime) -> dict:
         "rounds_count": count_if(within(Round.started_at, start, end)),
         "completed_rounds_count": count_if((Round.state == "complete") & within(Round.ended_at, start, end)),
         "active_rounds_count": count_if(Round.state == "running"),
-    }, Round.started_at < end)
+    }, Round.started_at < end, Round.mode == mode)
     active_rounds_count = rounds.pop("active_rounds_count")
     totals.update(rounds)
 
@@ -160,20 +165,21 @@ async def overview(db: AsyncSession, period: Period, now: datetime) -> dict:
     entries = select(
         func.count(Participant.id), count_if(paid), sum_if(paid, Participant.platform_micros + Participant.bounty_micros),
     ).join(Round, Round.id == Participant.round_id).where(
-        Participant.is_bot.is_(False), within(Round.started_at, start, end),
+        Participant.is_bot.is_(False), within(Round.started_at, start, end), Round.mode == mode,
     )
     entry_count, paid_count, paid_volume = (await db.execute(entries)).one()
     totals.update(entries_count=int(entry_count), paid_entries_count=int(paid_count), paid_entries_micros=int(paid_volume))
 
     trend_start = start or end.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=29)
     return {
+        "mode": mode,
         "period": period,
         "period_start": start,
         "period_end": end,
         "capital": capital,
         "totals": totals,
         "active": {**users, **withdrawals, "rounds_count": active_rounds_count},
-        "trend": await report_trend(db, trend_start, end),
+        "trend": await report_trend(db, trend_start, end, mode),
     }
 
 

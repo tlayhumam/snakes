@@ -8,6 +8,7 @@ from sqlalchemy import case, func, literal, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .database import get_db
+from .economy import wallet_mode
 from .models import Deposit, LedgerEntry, Participant, Round, User, Wallet, Withdrawal
 from .security import admin_user
 
@@ -32,6 +33,7 @@ def activity_selection(
             Deposit.status, Deposit.mode, Deposit.method, Deposit.amount_micros,
             literal(0).label("fee_micros"), Deposit.created_at, literal(None).label("reason"),
             literal(None).label("round_id"),
+            literal(None).label("destination"), literal(None).label("payout_reference"),
         )
         if status is not None:
             deposits = deposits.where(Deposit.status == status)
@@ -41,47 +43,54 @@ def activity_selection(
             deposits = deposits.where(Deposit.user_id == user_id)
         sources.append(deposits)
 
-    if source in (None, "withdrawal") and mode != "live":
+    if source in (None, "withdrawal"):
         withdrawals = select(
             Withdrawal.id, Withdrawal.user_id, literal("withdrawal").label("source"),
-            literal("withdrawal").label("kind"), Withdrawal.status, literal("demo").label("mode"),
+            literal("withdrawal").label("kind"), Withdrawal.status, Withdrawal.mode,
             Withdrawal.method, (-Withdrawal.amount_micros).label("amount_micros"),
             Withdrawal.fee_micros, Withdrawal.created_at, literal(None).label("reason"),
             literal(None).label("round_id"),
+            Withdrawal.destination, Withdrawal.payout_reference,
         )
         if status is not None:
             withdrawals = withdrawals.where(Withdrawal.status == status)
         if user_id is not None:
             withdrawals = withdrawals.where(Withdrawal.user_id == user_id)
+        if mode is not None:
+            withdrawals = withdrawals.where(Withdrawal.mode == mode)
         sources.append(withdrawals)
 
-    if source in (None, "ledger") and status in (None, "completed") and mode != "live":
+    if source in (None, "ledger") and status in (None, "completed"):
         # Source records carry the current deposit or withdrawal status. Suppress only their
         # exact ledger mirrors so a historical orphan remains visible in the history.
-        has_demo_deposit = select(Deposit.id).where(
+        has_deposit = select(Deposit.id).where(
             Deposit.id == func.substr(LedgerEntry.idempotency_key, len("deposit:") + 1),
             Deposit.user_id == LedgerEntry.user_id,
-            Deposit.mode == "demo",
+            Deposit.mode == LedgerEntry.mode,
         ).exists()
         has_withdrawal = select(Withdrawal.id).where(
             Withdrawal.id == func.substr(LedgerEntry.idempotency_key, len("withdrawal:") + 1),
             Withdrawal.user_id == LedgerEntry.user_id,
+            Withdrawal.mode == LedgerEntry.mode,
         ).exists()
         ledger = select(
             LedgerEntry.id, LedgerEntry.user_id, literal("ledger").label("source"),
-            LedgerEntry.kind, literal("completed").label("status"), literal("demo").label("mode"),
+            LedgerEntry.kind, literal("completed").label("status"), LedgerEntry.mode,
             literal(None).label("method"), LedgerEntry.amount_micros,
             literal(0).label("fee_micros"), LedgerEntry.created_at,
             case((
                 LedgerEntry.kind == "admin_wallet_adjustment", LedgerEntry.details["reason"].as_string(),
             )).label("reason"),
             LedgerEntry.round_id,
+            literal(None).label("destination"), literal(None).label("payout_reference"),
         ).where(
-            ~((LedgerEntry.kind == "demo_deposit") & LedgerEntry.idempotency_key.startswith("deposit:") & has_demo_deposit),
+            ~(LedgerEntry.kind.in_(["demo_deposit", "coinpayments_deposit"]) & LedgerEntry.idempotency_key.startswith("deposit:") & has_deposit),
             ~((LedgerEntry.kind == "withdrawal_hold") & LedgerEntry.idempotency_key.startswith("withdrawal:") & has_withdrawal),
         )
         if user_id is not None:
             ledger = ledger.where(LedgerEntry.user_id == user_id)
+        if mode is not None:
+            ledger = ledger.where(LedgerEntry.mode == mode)
         sources.append(ledger)
 
     if not sources:
@@ -144,6 +153,7 @@ def amount_total(condition, amount, label: str):
 
 
 async def user_lifetime_stats(db: AsyncSession, user_id: str) -> dict:
+    mode = wallet_mode()
     deposit_totals = (await db.execute(select(
         amount_total(Deposit.mode == "demo", Deposit.amount_micros, "demo_deposits_micros"),
         amount_total(Deposit.mode == "live", Deposit.amount_micros, "hosted_deposits_micros"),
@@ -151,7 +161,7 @@ async def user_lifetime_stats(db: AsyncSession, user_id: str) -> dict:
     withdrawal_totals = (await db.execute(select(
         amount_total(Withdrawal.status == "approved", Withdrawal.amount_micros, "approved_withdrawals_micros"),
         amount_total(Withdrawal.status == "pending", Withdrawal.amount_micros, "pending_withdrawals_micros"),
-    ).where(Withdrawal.user_id == user_id))).mappings().one()
+    ).where(Withdrawal.user_id == user_id, Withdrawal.mode == mode))).mappings().one()
     ledger_totals = (await db.execute(select(
         amount_total(
             (LedgerEntry.kind == "admin_wallet_adjustment") & (LedgerEntry.amount_micros > 0),
@@ -162,7 +172,7 @@ async def user_lifetime_stats(db: AsyncSession, user_id: str) -> dict:
             -LedgerEntry.amount_micros, "manual_debits_micros",
         ),
         amount_total(LedgerEntry.kind.in_(GAME_PAYOUT_KINDS), LedgerEntry.amount_micros, "player_payouts_micros"),
-    ).where(LedgerEntry.user_id == user_id))).mappings().one()
+    ).where(LedgerEntry.user_id == user_id, LedgerEntry.mode == mode))).mappings().one()
     game_totals = (await db.execute(select(
         func.count(Participant.id).label("rounds_played"),
         func.coalesce(func.sum(Participant.kills), 0).label("kills"),
@@ -170,7 +180,7 @@ async def user_lifetime_stats(db: AsyncSession, user_id: str) -> dict:
             (Round.state == "complete") & (Participant.state == "survived"), Participant.id,
         ))).label("rounds_won"),
     ).join(Round, Round.id == Participant.round_id).where(
-        Participant.user_id == user_id, Round.started_at.is_not(None),
+        Participant.user_id == user_id, Round.started_at.is_not(None), Round.mode == mode,
     ))).mappings().one()
     referral_totals = (await db.execute(select(
         func.count(User.id).label("referred_accounts"), func.count(User.referral_activated_at).label("active_referrals"),

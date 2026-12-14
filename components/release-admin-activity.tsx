@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowDownToLine, ArrowUpFromLine, ChevronLeft, ChevronRight, RefreshCw, Search, UserRound, X } from "lucide-react";
+import { useAdminMode } from "./release-admin";
 import { amountInCents, money, operationKey, releaseRequest, requestMessage, type Operation } from "@/lib/release-api";
 
 type AdminProps = { onWalletChange?: () => void };
@@ -34,6 +35,8 @@ type Activity = {
   created_at: string;
   reason: string | null;
   round_id: string | null;
+  destination?: string | null;
+  payout_reference?: string | null;
 };
 type ActivityPage = { transactions: Activity[]; total: number };
 type UserDetails = {
@@ -67,7 +70,8 @@ const statusNames: Record<string, string> = {
   needs_review: "يحتاج مراجعة",
 };
 const activityNames: Record<string, string> = {
-  admin_wallet_adjustment: "تعديل يدوي", round_entry: "دخول جولة",
+  admin_wallet_adjustment: "تعديل يدوي", round_entry: "دخول جولة", coinpayments_deposit: "إيداع CoinPayments",
+  withdrawal_refund: "إعادة رصيد السحب",
   platform_entry_share: "حصة اللعبة من الدخول", round_fund: "صندوق اللعبة",
   unclaimed_bounty: "قيمة غير محصّلة", demo_ticket_bounty_funding: "تمويل التذاكر التجريبية",
   round_cashout: "سحب أرباح الجولة", round_winner_payout: "جائزة الفائز",
@@ -177,6 +181,7 @@ function WalletAdjustment({ row, onClose, onSaved, prepareOperation }: {
   onSaved: (balance: number) => void;
   prepareOperation: (fingerprint: string) => string;
 }) {
+  const live = useAdminMode() === "live";
   const [direction, setDirection] = useState<Direction>("credit");
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
@@ -211,7 +216,7 @@ function WalletAdjustment({ row, onClose, onSaved, prepareOperation }: {
     }
   };
 
-  return <Modal title="تعديل الرصيد التجريبي" onClose={onClose} busy={pending}>
+  return <Modal title={live ? "تعديل رصيد المحفظة" : "تعديل الرصيد التجريبي"} onClose={onClose} busy={pending}>
     <div className="adm-activity-modal-account">
       <Person row={row} />
       <div><span>الرصيد المتاح</span><strong><bdi>{money(row.balance_micros)}</bdi></strong></div>
@@ -229,7 +234,7 @@ function WalletAdjustment({ row, onClose, onSaved, prepareOperation }: {
       {error && <p className="adm-activity-error" role="alert">{error}</p>}
       <footer>
         <button type="button" className="adm-activity-button" onClick={onClose} disabled={pending}>إلغاء</button>
-        <button type="submit" className="adm-activity-button" data-variant={direction === "credit" ? "gold" : "danger"} disabled={pending}>{pending ? "جارٍ التسجيل…" : direction === "credit" ? "تأكيد الإيداع التجريبي" : "تأكيد الخصم التجريبي"}</button>
+        <button type="submit" className="adm-activity-button" data-variant={direction === "credit" ? "gold" : "danger"} disabled={pending}>{pending ? "جارٍ التسجيل…" : direction === "credit" ? live ? "تأكيد الإيداع اليدوي" : "تأكيد الإيداع التجريبي" : live ? "تأكيد الخصم اليدوي" : "تأكيد الخصم التجريبي"}</button>
       </footer>
     </form>
   </Modal>;
@@ -240,6 +245,7 @@ function Detail({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function UserProfile({ id, onClose }: { id: string; onClose: () => void }) {
+  const live = useAdminMode() === "live";
   const { data, error, refresh } = useResource<UserDetails>(`/api/admin/users/${encodeURIComponent(id)}`);
   const { user, wallet, stats } = data ?? {};
 
@@ -254,16 +260,16 @@ function UserProfile({ id, onClose }: { id: string; onClose: () => void }) {
       </dl>
       <h3>المحفظة</h3>
       <dl className="adm-activity-details">
-        <Detail label="الرصيد التجريبي المتاح"><bdi>{money(wallet.balance_micros)}</bdi></Detail>
-        <Detail label="الرصيد التجريبي المحجوز"><bdi>{money(wallet.locked_micros)}</bdi></Detail>
-        <Detail label="رصيد الإيداعات الفعلية"><bdi>{money(wallet.hosted_deposit_micros)}</bdi></Detail>
-        <Detail label="إجمالي الإيداعات التجريبية"><bdi>{money(stats.demo_deposits_micros)}</bdi></Detail>
+        <Detail label={live ? "الرصيد المتاح" : "الرصيد التجريبي المتاح"}><bdi>{money(wallet.balance_micros)}</bdi></Detail>
+        <Detail label={live ? "الرصيد المحجوز" : "الرصيد التجريبي المحجوز"}><bdi>{money(wallet.locked_micros)}</bdi></Detail>
+        {wallet.hosted_deposit_micros > 0 && <Detail label="إيداعات سابقة بانتظار التسوية"><bdi>{money(wallet.hosted_deposit_micros)}</bdi></Detail>}
+        {!live && <Detail label="إجمالي الإيداعات التجريبية"><bdi>{money(stats.demo_deposits_micros)}</bdi></Detail>}
         <Detail label="إجمالي الإيداعات الفعلية"><bdi>{money(stats.hosted_deposits_micros)}</bdi></Detail>
-        <Detail label="السحب التجريبي المعتمد"><bdi>{money(stats.approved_withdrawals_micros)}</bdi></Detail>
-        <Detail label="السحب التجريبي المعلّق"><bdi>{money(stats.pending_withdrawals_micros)}</bdi></Detail>
+        <Detail label={live ? "السحب المعتمد" : "السحب التجريبي المعتمد"}><bdi>{money(stats.approved_withdrawals_micros)}</bdi></Detail>
+        <Detail label={live ? "السحب المعلّق" : "السحب التجريبي المعلّق"}><bdi>{money(stats.pending_withdrawals_micros)}</bdi></Detail>
         <Detail label="الإيداعات اليدوية"><bdi>{money(stats.manual_credits_micros)}</bdi></Detail>
         <Detail label="الخصومات اليدوية"><bdi>{money(stats.manual_debits_micros)}</bdi></Detail>
-        <Detail label="أرباح الجولات التجريبية"><bdi>{money(stats.player_payouts_micros)}</bdi></Detail>
+        <Detail label={live ? "أرباح الجولات" : "أرباح الجولات التجريبية"}><bdi>{money(stats.player_payouts_micros)}</bdi></Detail>
       </dl>
       <h3>نشاط اللعب والمكافآت</h3>
       <dl className="adm-activity-details">
@@ -291,6 +297,7 @@ function UserProfile({ id, onClose }: { id: string; onClose: () => void }) {
 }
 
 export function AdminUsers({ onWalletChange }: AdminProps) {
+  const live = useAdminMode() === "live";
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);
@@ -312,7 +319,7 @@ export function AdminUsers({ onWalletChange }: AdminProps) {
       {!data ? <ResourceStatus error={error} onRetry={refresh} /> : <>
         {data.users.length ? <div className="adm-activity-table-scroll"><table className="adm-activity-table">
           <caption className="sr-only">حسابات المستخدمين</caption>
-          <thead><tr><th scope="col">المستخدم</th><th scope="col" className="adm-activity-secondary">بيانات الاتصال</th><th scope="col">الرصيد التجريبي</th><th scope="col" className="adm-activity-secondary">تاريخ التسجيل</th><th scope="col">الإجراءات</th></tr></thead>
+          <thead><tr><th scope="col">المستخدم</th><th scope="col" className="adm-activity-secondary">بيانات الاتصال</th><th scope="col">{live ? "الرصيد" : "الرصيد التجريبي"}</th><th scope="col" className="adm-activity-secondary">تاريخ التسجيل</th><th scope="col">الإجراءات</th></tr></thead>
           <tbody>{data.users.map(row => <tr key={row.id}>
             <td><Person row={row} />{row.role === "admin" && <span className="adm-activity-role">مدير</span>}</td>
             <td className="adm-activity-contact adm-activity-secondary"><bdi>{row.email ?? row.phone ?? "—"}</bdi>{row.email && row.phone && <bdi>{row.phone}</bdi>}</td>
@@ -352,17 +359,22 @@ function ActivityStatus({ row }: { row: Activity }) {
 function TransactionDetails({ row, onClose, onDecision }: { row: Activity; onClose: () => void; onDecision: (decision: WithdrawalDecision) => void }) {
   const [decision, setDecision] = useState<WithdrawalDecision | null>(null);
   const [busy, setBusy] = useState(false);
+  const [payoutReference, setPayoutReference] = useState("");
   const [error, setError] = useState("");
   const pending = useRef(false);
-  const canDecide = row.source === "withdrawal" && row.mode === "demo" && row.status === "pending";
+  const canDecide = row.source === "withdrawal" && row.status === "pending";
 
   const submit = async () => {
     if (!canDecide || !decision || pending.current) return;
+    if (row.mode === "live" && decision === "approved" && payoutReference.trim().length < 3) {
+      setError("أدخل مرجع التحويل الذي تم تنفيذه إلى اللاعب.");
+      return;
+    }
     pending.current = true;
     setBusy(true);
     setError("");
     try {
-      await releaseRequest(`/api/admin/withdrawals/${encodeURIComponent(row.id)}`, { method: "PATCH", body: JSON.stringify({ decision }) });
+      await releaseRequest(`/api/admin/withdrawals/${encodeURIComponent(row.id)}`, { method: "PATCH", body: JSON.stringify({ decision, ...(row.mode === "live" && decision === "approved" ? { payout_reference: payoutReference.trim() } : {}) }) });
       onDecision(decision);
     } catch (failure) {
       setError(requestMessage(failure));
@@ -381,19 +393,27 @@ function TransactionDetails({ row, onClose, onDecision }: { row: Activity; onClo
       <Detail label="البيئة">{row.mode === "demo" ? "تجريبية" : "فعلية"}</Detail>
       <Detail label="التاريخ"><time dateTime={row.created_at}>{formatTime(row.created_at)}</time></Detail>
       {row.method && <Detail label="وسيلة الدفع">{methodNames[row.method] ?? row.method}</Detail>}
-      {!!row.fee_micros && <Detail label="الرسوم"><bdi>{money(row.fee_micros)}</bdi></Detail>}
+      {!!row.fee_micros && <>
+        <Detail label="الرسوم"><bdi>{money(row.fee_micros)}</bdi></Detail>
+        <Detail label="صافي التحويل"><bdi>{money(Math.abs(row.amount_micros) - row.fee_micros)}</bdi></Detail>
+      </>}
       {row.round_id && <Detail label="الجولة"><bdi>{row.round_id}</bdi></Detail>}
       {row.reason && <Detail label="السبب"><span dir="auto">{row.reason}</span></Detail>}
+      {row.destination && <Detail label="عنوان التحويل والعملة والشبكة"><bdi>{row.destination}</bdi></Detail>}
+      {row.payout_reference && <Detail label="مرجع التحويل المنفذ"><bdi>{row.payout_reference}</bdi></Detail>}
     </dl>
     {canDecide && <div className="adm-activity-decision" aria-busy={busy}>
       {decision ? <>
-        <strong>{decision === "approved" ? "تأكيد اعتماد السحب التجريبي" : "تأكيد رفض الطلب وإعادة المبلغ إلى رصيد اللاعب"}</strong>
+        <strong>{decision === "approved" ? row.mode === "live" ? "تأكيد تنفيذ التحويل اليدوي إلى اللاعب" : "تأكيد اعتماد السحب التجريبي" : "تأكيد رفض الطلب وإعادة المبلغ إلى رصيد اللاعب"}</strong>
+        {row.mode === "live" && decision === "approved" && <label className="adm-activity-payout-reference">مرجع التحويل
+          <input value={payoutReference} onChange={event => setPayoutReference(event.target.value)} dir="ltr" minLength={3} maxLength={250} required disabled={busy} placeholder="TXID" />
+        </label>}
         <footer>
           <button type="button" className="adm-activity-button" onClick={() => { setDecision(null); setError(""); }} disabled={busy}>رجوع</button>
           <button type="button" className="adm-activity-button" data-variant={decision === "approved" ? "gold" : "danger"} onClick={() => void submit()} disabled={busy}>{busy ? "جارٍ الحفظ…" : "تأكيد القرار"}</button>
         </footer>
       </> : <footer>
-        <button type="button" className="adm-activity-button" data-variant="gold" onClick={() => setDecision("approved")}>اعتماد السحب التجريبي</button>
+        <button type="button" className="adm-activity-button" data-variant="gold" onClick={() => setDecision("approved")}>{row.mode === "live" ? "تسجيل تحويل تم تنفيذه يدوياً" : "اعتماد السحب التجريبي"}</button>
         <button type="button" className="adm-activity-button" data-variant="danger" onClick={() => setDecision("rejected")}>رفض الطلب</button>
       </footer>}
       {error && <p className="adm-activity-error" role="alert">{error}</p>}
@@ -456,7 +476,7 @@ export function AdminTransactions({ onWalletChange }: AdminProps) {
     </section>
     {selected && <TransactionDetails row={selected} onClose={() => setSelected(null)} onDecision={decision => {
       setSelected(null);
-      setNotice(decision === "approved" ? "تم اعتماد طلب السحب التجريبي." : "تم رفض الطلب وإعادة المبلغ إلى رصيد اللاعب.");
+      setNotice(decision === "approved" ? selected.mode === "live" ? "تم تسجيل التحويل المنفذ واعتماد السحب." : "تم اعتماد طلب السحب التجريبي." : "تم رفض الطلب وإعادة المبلغ إلى رصيد اللاعب.");
       refresh();
       onWalletChange?.();
     }} />}

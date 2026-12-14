@@ -20,21 +20,39 @@ Rounds seat up to 30 human players. Matchmaking waits for at least five players 
 
 Players bank collected stars by surviving the five-second cash-out or becoming the last survivor before the round expires. At round closure, the game fund receives the portion of the bounty pool that was never banked.
 
-## Hosted CoinPayments deposits
+## CoinPayments deposits
 
-The provider integration is off by default. It targets the modern CoinPayments hosted invoice API and uses server-side integration credentials. The player's existing demo balance is independent of the hosted deposit balance. Completed hosted deposits cannot fund gameplay, be withdrawn through the prototype, or be changed through the demo wallet adjustment endpoint.
+The production wallet accepts confirmed CoinPayments deposits and uses that balance for game entries, purchases, and withdrawal requests. All monetary values use integer millionths of a dollar. The dashboard identifies each transaction as live or demo.
 
-Before enabling, complete merchant onboarding and confirm that the provider allows the business and jurisdictions served. Confirm the use case and account requirements with CoinPayments, and verify an end-to-end invoice and webhook with test credentials before allowing real payments. The [provider onboarding guide](https://docs.coinpayments.net/api/getting-started/) covers account verification. The [user agreement](https://www.coinpayments.net/user-agreement-cp) covers restrictions on gaming payments.
+### Legacy checkout
 
-Configure the backend using the following server-only variables:
+CoinPayments Legacy uses the [advanced payment button](https://legacy.coinpayments.net/merchant-tools-buttons) and authenticated [IPN callbacks](https://legacy.coinpayments.net/merchant-tools-ipn). Configure these server-only variables:
 
-- `COINPAYMENTS_API_ORIGIN` is the [assigned API origin](https://docs.coinpayments.net/instances/), one of `https://a-api.coinpayments.net`, `https://b-api.coinpayments.net`, or `https://c-api.coinpayments.net`.
-- `COINPAYMENTS_CLIENT_ID` and `COINPAYMENTS_CLIENT_SECRET` come from an [API integration](https://docs.coinpayments.net/api/auth/) with permission to create invoices.
-- `COINPAYMENTS_USD_CURRENCY_ID` is the [provider currency ID](https://docs.coinpayments.net/api/currencies/) for USD on that instance. Set the merchant's native currency to USD and leave underpayment acceptance disabled.
-- `COINPAYMENTS_WEBHOOK_URL` is the exact public HTTPS endpoint ending in `/api/deposits/coinpayments/webhook`. The server subscribes to completion, cancellation, and timeout on each [hosted invoice](https://docs.coinpayments.net/api/invoices/routes/postMerchantInvoicesV2/).
-- Set `FRONTEND_ORIGIN` to the canonical HTTPS frontend URL and `SESSION_COOKIE_SECURE=true`.
-- `LIVE_PAYMENTS_ENABLED=false` keeps all provider routes unavailable by default. With live mode enabled, the prototype blocks simulated deposits and withdrawals. ShamCash and agent transfers still have no live integration.
+- `COINPAYMENTS_MERCHANT_ID` is the 32-character merchant identifier from the Legacy account settings.
+- `COINPAYMENTS_IPN_SECRET` must match the IPN Secret configured in the Legacy merchant settings.
+- `FRONTEND_ORIGIN` is the canonical HTTPS origin, such as `https://snakesgo.com`.
+- `SESSION_COOKIE_SECURE=true` enables secure browser sessions.
+- `LIVE_PAYMENTS_ENABLED=true` selects the live wallet and disables simulated deposits.
 
-The checkout redirect never credits the wallet. A [signed callback](https://docs.coinpayments.net/api/webhooks/authenticating-requests/) must report a [completed invoice](https://docs.coinpayments.net/api/invoices/statuses/), the original exact amount and currency, and a completed payment covering the USD subtotal. Verify the [native-currency fields](https://docs.coinpayments.net/api/webhooks/clients/payload/) with the merchant's test webhook before activation. A signed completion whose amount or paid evidence cannot be reconciled moves to `needs_review` without a credit. The deposit and audit event are committed together before the webhook responds, and a repeat callback cannot credit it again.
+The callback URL is derived from the frontend origin and ends in `/api/deposits/coinpayments/ipn`. Each deposit request reserves its own reference and returns an authenticated checkout URL. That page posts the server-stored amount to CoinPayments. The browser receives the public merchant ID, deposit reference, and order token. The IPN Secret remains on the server.
 
-A provider timeout can leave a deposit in `creating` or `needs_review`. Look up the deposit ID as the purchase order number in the provider dashboard before directing a player to start a new deposit. Retrying the same idempotency key cannot create a second invoice.
+An authenticated IPN must match the merchant, order token, original USD amount, subtotal, unit amount, and quantity. A completed payment has provider status `2` or at least `100`. When the provider includes the received crypto amount, it must cover the expected crypto amount. The first valid completion credits the spending wallet, records the deposit ledger entry, and activates the funding/referral milestone in one transaction. Duplicate notifications and transaction references cannot credit the wallet twice. A reported reversal enters administrative review.
+
+A successful checkout redirect returns the player to the wallet. Wallet credit follows the authenticated completion callback. Test the actual callback and exact amount in the merchant account during deployment.
+
+### Modern hosted invoices
+
+The newer CoinPayments API remains available through the existing hosted invoice integration. It uses server-only integration credentials:
+
+- `COINPAYMENTS_API_ORIGIN` is the assigned API origin, such as `https://a-api.coinpayments.net`.
+- `COINPAYMENTS_CLIENT_ID` and `COINPAYMENTS_CLIENT_SECRET` identify the API integration.
+- `COINPAYMENTS_USD_CURRENCY_ID` identifies USD on the selected instance.
+- `COINPAYMENTS_WEBHOOK_URL` is the exact public HTTPS endpoint ending in `/api/deposits/coinpayments/webhook`.
+
+The same secure-session and live-mode settings apply. Complete Legacy credentials select Legacy checkout for new deposits. The modern webhook validates the signed invoice reference, original amount, currency, and completed payment before crediting the spending wallet. See the [provider authentication guide](https://docs.coinpayments.net/api/auth/).
+
+### Withdrawals and manual funding
+
+Players submit a withdrawal destination and amount. The server reserves the amount in the wallet and applies the configured minimum and fee. An administrator records the external payout reference to approve a live withdrawal. Rejection returns the reserved amount. Administrators can also record a manual credit or debit with a mandatory reason. Every adjustment has an idempotency key and an audit record.
+
+ShamCash and agent options retain their existing demo behavior until corresponding live integrations are configured.

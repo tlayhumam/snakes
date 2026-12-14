@@ -10,7 +10,7 @@ import {
 import { readArenaPreferences } from "@/lib/arena-preferences";
 import { vibrateOnCrash } from "@/lib/crash-vibration";
 import { arenaSound, readAudioPreferences, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
-import { dollars, money, releaseSocket } from "@/lib/release-api";
+import { dollars, money, releaseSocket, type BalanceMode } from "@/lib/release-api";
 import type { SnakeDesign } from "@/lib/snake-design";
 
 type Point = [number, number];
@@ -177,7 +177,7 @@ function scoreText(micros: number) {
   return "SNK " + (micros / 1_000_000).toFixed(3);
 }
 
-function demoDollars(micros: number) {
+function roundDollars(micros: number) {
   return "$" + (micros / 1_000_000).toFixed(micros % 10_000 ? 3 : 2);
 }
 
@@ -222,7 +222,8 @@ function pickupSprite(color: string) {
   return image;
 }
 
-export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => void }) {
+export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mode?: BalanceMode; onHome: () => void }) {
+  const live = mode === "live";
   const [preferences] = useState(readArenaPreferences);
   const [phase, setPhase] = useState<Phase>("connecting");
   const [attempt, setAttempt] = useState(0);
@@ -847,11 +848,11 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
     {phase === "running" && <>
       <canvas ref={canvasRef} className="rel-arena-canvas" aria-label="ميدان اللعب" />
       <div className="rel-snake-cashout" ref={cashoutBadgeRef} dir="ltr">
-        <div className="rel-snake-money" aria-label="قيمة السحب التجريبية">
+        <div className="rel-snake-money" aria-label={live ? "قيمة السحب" : "قيمة السحب التجريبية"}>
           <span>أنت</span><bdi>{cashoutValue === null ? "—" : money(cashoutValue)}</bdi>
         </div>
         <button type="button" dir="rtl" disabled={controlsLocked || !cashoutAvailable || !cashoutValue}
-          aria-label="سحب قيمة الثعبان إلى المحفظة التجريبية" aria-busy={cashoutPending || cashoutRemaining !== null}
+          aria-label={live ? "سحب قيمة الثعبان إلى المحفظة" : "سحب قيمة الثعبان إلى المحفظة التجريبية"} aria-busy={cashoutPending || cashoutRemaining !== null}
           onPointerDown={event => event.currentTarget.setPointerCapture(event.pointerId)} onClick={startCashout}>
           {cashoutRemaining !== null && cashoutRemaining > 0 ? `سحب · ${cashoutRemaining} ث` : cashoutPending || cashoutRemaining !== null ? "جارٍ السحب…" : "سحب"}
         </button>
@@ -872,7 +873,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
             const stoppingCamera = code === "camera" && active.camera;
             const purchasing = pending.includes(code);
             return <button type="button" key={code} data-power={code}
-              aria-label={stoppingCamera ? "إيقاف الرؤية الواسعة" : `${label}${price ? ` · ${price} من الرصيد التجريبي` : ""}`}
+              aria-label={stoppingCamera ? "إيقاف الرؤية الواسعة" : `${label}${price ? ` · ${price} من ${live ? "المحفظة" : "الرصيد التجريبي"}` : ""}`}
               aria-pressed={active[code]} aria-busy={purchasing}
               disabled={controlsLocked || !prices || purchasing || (active[code] && !stoppingCamera)}
               onClick={() => stoppingCamera ? transmit({ type: "power.release", code }) : tryPower(code)}>
@@ -889,8 +890,8 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
         <button type="button" onClick={onHome} aria-label="مغادرة الجولة"><House /></button>
       </div>
       <div className="rel-arena-right-hud" dir="ltr">
-        {balance !== null && <div className="rel-arena-wallet" aria-label="رصيد المحفظة التجريبي" dir="rtl">
-          <Coins aria-hidden="true" /><bdi>{money(balance)}</bdi><span>تجريبي</span>
+        {balance !== null && <div className="rel-arena-wallet" aria-label={live ? "رصيد المحفظة" : "رصيد المحفظة التجريبي"} dir="rtl">
+          <Coins aria-hidden="true" /><bdi>{money(balance)}</bdi><span>{live ? "المحفظة" : "تجريبي"}</span>
         </div>}
         <canvas ref={minimapRef} className="rel-arena-mini" role="img" aria-label="خريطة الساحة · موقعك بالنقطة البيضاء" />
       </div>
@@ -926,7 +927,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
         <dl className="rel-arena-queue-metrics" dir="ltr">
           <div><dt>{waitingForPlayers ? "لاعب لبدء الجولة" : "لاعب في الانتظار"}</dt><dd><bdi>{queueCapacity ? queuePlayers + "/" + (waitingForPlayers ? queueMinimum : queueCapacity) : "—"}</bdi></dd></div>
           <div className="rel-arena-queue-clock"><dt>{!queue ? "جارٍ الاتصال…" : waitingForPlayers ? "بانتظار اكتمال العدد" : "بدء الجولة خلال"}</dt><dd><bdi>{startsIn === null ? "—:—:—" : queueTime(startsIn)}</bdi></dd></div>
-          <div><dt>قيمة الدخول التجريبية</dt><dd><bdi>{dollars(tier)}</bdi></dd></div>
+          <div><dt>{live ? "قيمة الدخول" : "قيمة الدخول التجريبية"}</dt><dd><bdi>{dollars(tier)}</bdi></dd></div>
         </dl>
       </header>
       <div className="rel-arena-stadium" aria-hidden="true" />
@@ -956,7 +957,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
       <div className="rel-cashout-result-icon" aria-hidden="true">{cashoutOutcome.type === "cashout.complete" ? <Coins /> : <Skull />}</div>
       <h1 id="cashout-result-title">{cashoutOutcome.type === "cashout.complete" ? "تم السحب بنجاح" : "انتهت محاولة السحب"}</h1>
       {cashoutOutcome.type === "cashout.complete"
-        ? <p>أُضيف <bdi>{money(cashoutOutcome.payout_micros)}</bdi> إلى محفظتك التجريبية. الرصيد <bdi>{money(cashoutOutcome.balance_micros)}</bdi>.</p>
+        ? <p>أُضيف <bdi>{money(cashoutOutcome.payout_micros)}</bdi> إلى {live ? "محفظتك" : "محفظتك التجريبية"}. الرصيد <bdi>{money(cashoutOutcome.balance_micros)}</bdi>.</p>
         : <p>{cashoutOutcome.reason === "wall" ? "اصطدمت بحافة الساحة أثناء السحب." : cashoutOutcome.reason === "disconnect" ? "انقطع الاتصال أثناء السحب." : cashoutOutcome.reason === "time_limit" ? "انتهى وقت الجولة أثناء السحب." : "أُقصيت أثناء السحب."} قيمة السحب <bdi>{money(0)}</bdi>.</p>}
       <div className="rel-arena-actions"><button type="button" onClick={onHome}>العودة إلى الرئيسية</button></div>
     </section>}
@@ -969,12 +970,12 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
             <span className="rel-arena-medal" aria-label={`المركز ${player.rank}`}>{player.rank}</span>
             <strong><bdi>{player.name}</bdi>{player.is_bot && !player.name.startsWith("آلي ") && <small>آلي</small>}</strong>
             <bdi>{scoreText(player.round_score_micros)}</bdi>
-            <span className="rel-arena-podium-reward"><bdi>{demoDollars(player.earnings_micros)}</bdi> تجريبي</span>
+            <span className="rel-arena-podium-reward"><bdi>{roundDollars(player.earnings_micros)}</bdi>{!live && " تجريبي"}</span>
           </div>
         </li>)}
       </ol>
       {result.player && <dl className="rel-arena-stats">
-        <div><dt><Coins aria-hidden="true" /> أرباحك التجريبية</dt><dd><bdi>{demoDollars(result.player.earnings_micros)}</bdi></dd>
+        <div><dt><Coins aria-hidden="true" /> {live ? "أرباحك" : "أرباحك التجريبية"}</dt><dd><bdi>{roundDollars(result.player.earnings_micros)}</bdi></dd>
           {result.end_reason === "time_limit" && <small>القيمة غير المسحوبة لصندوق اللعبة</small>}</div>
         <div><dt><Trophy aria-hidden="true" /> ترتيبك</dt><dd>#{result.player.rank}</dd><small>نقاط الجولة <bdi>{scoreText(result.player.round_score_micros)}</bdi></small></div>
         <div><dt><ChartNoAxesColumn aria-hidden="true" /> حجم الثعبان</dt><dd>{result.player.segments} جزءاً</dd></div>

@@ -82,7 +82,7 @@ async def test_dates_and_funds_are_reconciled_without_combining_with_hosted_fund
     assert weekly["period_end"] == NOW
     assert weekly["capital"] == monthly["capital"] == lifetime["capital"] == {
         "available_micros": 37_505, "locked_micros": 22_011,
-        "demo_wallet_micros": 59_516, "hosted_deposit_micros": 140_020_000,
+        "demo_wallet_micros": 59_516, "wallet_micros": 59_516, "hosted_deposit_micros": 140_020_000,
     }
     assert weekly["active"] == {
         "users_count": 2, "rounds_count": 1,
@@ -90,6 +90,7 @@ async def test_dates_and_funds_are_reconciled_without_combining_with_hosted_fund
     }
     assert weekly["totals"] == {
         "revenue_micros": 42_500, "entry_share_micros": 5_000, "game_fund_micros": 2_500, "shop_revenue_micros": 50_000,
+        "withdrawal_fees_micros": 0,
         "promo_cost_micros": 15_000, "player_payouts_micros": 1_071, "manual_credits_micros": 50_010_000,
         "manual_debits_micros": 12_080_000, "demo_deposits_count": 1, "demo_deposits_micros": 90_010_000,
         "hosted_deposits_count": 1, "hosted_deposits_micros": 140_020_000,

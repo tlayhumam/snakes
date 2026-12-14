@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     coinpayments_client_secret: SecretStr | None = None
     coinpayments_usd_currency_id: str | None = None
     coinpayments_webhook_url: str | None = None
+    coinpayments_merchant_id: str | None = None
+    coinpayments_ipn_secret: SecretStr | None = None
 
 
 def configured_min_round_players(value: object) -> int:

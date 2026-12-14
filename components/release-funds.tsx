@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowDownToLine, ArrowUpFromLine, Coins, History, Home, List, Wallet, WalletCards } from "lucide-react";
-import { amountInCents, dollars, operationKey, money, releaseRequest, requestMessage, type Account, type Operation, type WalletData } from "@/lib/release-api";
+import { amountInCents, balanceNotice, dollars, operationKey, money, releaseRequest, requestMessage, type Account, type Operation, type WalletData } from "@/lib/release-api";
 
 type ScreenProps = { account: Account; onHome: () => void };
 type PaymentMethod = "coinpayments" | "shamcash" | "agent";
@@ -17,6 +17,11 @@ type DepositRow = {
   checkout_url?: string | null;
 };
 type DepositData = {
+  mode?: "demo" | "live";
+  min_withdrawal_cents?: number;
+  withdrawal_fee_bps?: number;
+  withdrawals_available?: boolean;
+  withdrawal_methods?: Record<PaymentMethod, { available: boolean; mode: "demo" | "live" }>;
   deposits: DepositRow[];
   methods: Record<PaymentMethod, { available: boolean; mode: "demo" | "live" }>;
   min_deposit_cents: number;
@@ -24,6 +29,7 @@ type DepositData = {
 };
 type LedgerRow = { id: string; kind: string; amount_micros: number; created_at: string };
 type WalletHistory = { wallet: WalletData; entries: LedgerRow[] };
+type WithdrawalRow = { id: string; amount_micros: number; status: string; mode: "demo" | "live"; method: PaymentMethod; destination: string | null; payout_reference: string | null; fee_micros?: number; payout_micros?: number; created_at: string };
 type Message = { text: string; tone?: "success" | "error" };
 
 const paymentMethods: PaymentMethod[] = ["coinpayments", "shamcash", "agent"];
@@ -38,7 +44,8 @@ const ledgerNames: Record<string, string> = {
   referral_commission: "عمولة إحالة", survivor_refund: "استرداد دخول الجولة",
   round_score_banked: "نقاط الجولة", roulette_reward: "مكافأة الروليت", store_purchase: "شراء من المتجر",
   arena_power_purchase: "شراء ميزة في الجولة", round_cashout: "سحب أرباح الجولة", admin_wallet_adjustment: "تعديل إداري للرصيد",
-  round_winner_payout: "مكافأة الفوز بالجولة",
+  round_winner_payout: "مكافأة الفوز بالجولة", coinpayments_deposit: "إيداع CoinPayments",
+  withdrawal_refund: "إعادة طلب السحب",
 };
 
 const dateTime = new Intl.DateTimeFormat("ar", { dateStyle: "medium", timeStyle: "short" });
@@ -89,6 +96,7 @@ function DepositList({ rows }: { rows: DepositRow[] }) {
 export function ReleaseWallet({ account, onHome }: ScreenProps) {
   const [history, setHistory] = useState<WalletHistory | null>(null);
   const [deposits, setDeposits] = useState<DepositData | null>(null);
+  const [withdrawals, setWithdrawals] = useState<WithdrawalRow[]>([]);
   const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
@@ -96,22 +104,27 @@ export function ReleaseWallet({ account, onHome }: ScreenProps) {
   const [method, setMethod] = useState<PaymentMethod>("coinpayments");
   const [depositAmount, setDepositAmount] = useState("");
   const [withdrawAmount, setWithdrawAmount] = useState("");
+  const [destination, setDestination] = useState("");
   const [activity, setActivity] = useState<"deposit" | "withdraw" | null>(null);
   const [message, setMessage] = useState<Message | null>(null);
   const [checkout, setCheckout] = useState<string | null>(null);
   const depositOperation = useRef<Operation | null>(null);
+  const withdrawalOperation = useRef<Operation | null>(null);
+  const withdrawalPending = useRef(false);
 
   useEffect(() => {
     const request = new AbortController();
     void Promise.allSettled([
       releaseRequest<WalletHistory>("/api/wallet", { signal: request.signal }),
       releaseRequest<DepositData>("/api/deposits", { signal: request.signal }),
-    ]).then(([walletResult, depositResult]) => {
+      releaseRequest<{ withdrawals: WithdrawalRow[] }>("/api/withdrawals", { signal: request.signal }),
+    ]).then(([walletResult, depositResult, withdrawalResult]) => {
       if (request.signal.aborted) return;
       if (walletResult.status === "fulfilled") setHistory(walletResult.value);
       else setHistory(null);
       if (depositResult.status === "fulfilled") setDeposits(depositResult.value);
       else setDeposits(null);
+      if (withdrawalResult.status === "fulfilled") setWithdrawals(withdrawalResult.value.withdrawals);
       const error = walletResult.status === "rejected" ? walletResult.reason : depositResult.status === "rejected" ? depositResult.reason : null;
       setLoadError(error ? requestMessage(error) : "");
       setLoading(false);
@@ -121,10 +134,15 @@ export function ReleaseWallet({ account, onHome }: ScreenProps) {
 
   const refresh = () => { setLoading(true); setReload(current => current + 1); };
   const minimum = deposits?.min_deposit_cents ?? 1000;
-  const availableMethods = paymentMethods.filter(item => deposits?.methods[item].available);
+  const live = (deposits?.mode ?? account.mode ?? deposits?.methods.coinpayments.mode) === "live";
+  const demo = !live;
+  const withdrawalMinimum = deposits?.min_withdrawal_cents ?? 500;
+  const feeBps = deposits?.withdrawal_fee_bps ?? 0;
+  const withdrawalGross = amountInCents(withdrawAmount) * 10_000;
+  const withdrawalFee = Math.floor(withdrawalGross * feeBps / 10_000);
+  const methods = panel === "withdraw" ? deposits?.withdrawal_methods ?? deposits?.methods : deposits?.methods;
+  const availableMethods = paymentMethods.filter(item => methods?.[item].available);
   const selectedMethod = availableMethods.includes(method) ? method : availableMethods[0];
-  const live = deposits?.methods.coinpayments.mode === "live";
-  const demo = deposits?.methods.coinpayments.mode === "demo";
   const balance = history?.wallet.balance_micros ?? account.wallet.balance_micros;
 
   const startDeposit = async (event: FormEvent<HTMLFormElement>) => {
@@ -168,20 +186,33 @@ export function ReleaseWallet({ account, onHome }: ScreenProps) {
   const startWithdrawal = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const cents = amountInCents(withdrawAmount);
-    if (!demo || activity || loading || !selectedMethod) return;
-    if (cents < 500) {
-      setMessage({ text: "أدخل مبلغاً يبدأ من $5.00.", tone: "error" });
+    if (withdrawalPending.current || activity || loading || !selectedMethod) return;
+    if (cents < withdrawalMinimum) {
+      setMessage({ text: `أدخل مبلغاً يبدأ من ${dollars(withdrawalMinimum)}.`, tone: "error" });
       return;
     }
+    const payoutDestination = destination.trim();
+    if (live && payoutDestination.length < 10) {
+      setMessage({ text: "أدخل عنوان محفظتك واسم العملة وشبكتها.", tone: "error" });
+      return;
+    }
+    withdrawalPending.current = true;
     setActivity("withdraw");
     setMessage(null);
     try {
-      await releaseRequest("/api/withdrawals", { method: "POST", body: JSON.stringify({ amount_cents: cents, method: selectedMethod }) });
-      setMessage({ text: "أُرسل طلب السحب التجريبي للمراجعة.", tone: "success" });
+      withdrawalOperation.current = operationKey(withdrawalOperation.current, JSON.stringify([account.id, cents, selectedMethod, payoutDestination]));
+      await releaseRequest("/api/withdrawals", { method: "POST", body: JSON.stringify({
+        amount_cents: cents, method: selectedMethod, idempotency_key: withdrawalOperation.current.key,
+        ...(live ? { destination: payoutDestination } : {}),
+      }) });
+      withdrawalOperation.current = null;
+      setMessage({ text: live ? "أُرسل طلب السحب للمراجعة والتنفيذ اليدوي. يمكنك متابعة حالته من السجل." : "أُرسل طلب السحب التجريبي للمراجعة.", tone: "success" });
       setWithdrawAmount("");
+      setDestination("");
     } catch (error) {
       setMessage({ text: requestMessage(error), tone: "error" });
     } finally {
+      withdrawalPending.current = false;
       setActivity(null);
       refresh();
     }
@@ -216,14 +247,14 @@ export function ReleaseWallet({ account, onHome }: ScreenProps) {
           <button type="button" className={`funds-action green ${panel === "withdraw" ? "selected" : ""}`} aria-pressed={panel === "withdraw"} onClick={() => openPanel("withdraw")}><Wallet aria-hidden="true" /> سحب الرصيد</button>
         </div>
         <div className="funds-wallet-foot">
-          <p className="funds-wallet-disclaimer">رصيد تجريبي — بلا قيمة نقدية</p>
+          <p className="funds-wallet-disclaimer">{balanceNotice(live ? "live" : "demo")}</p>
           <button type="button" className="funds-action dark" aria-pressed={panel === "deposit"} onClick={() => openPanel("deposit")}><ArrowDownToLine /> الإيداع</button>
           <p className="funds-wallet-score">نقاط الجولات <bdi>{((history?.wallet ?? account.wallet).permanent_score_micros / 1_000_000).toFixed(3)} SNK</bdi></p>
         </div>
-        {(live || (deposits?.hosted_deposit_micros ?? 0) > 0) && <section className="funds-card">
+        {(deposits?.hosted_deposit_micros ?? 0) > 0 && <section className="funds-card">
           <h2><WalletCards /> إيداعات CoinPayments</h2>
           <bdi>{money(deposits?.hosted_deposit_micros ?? 0)}</bdi>
-          <p className="funds-message">رصيد منفصل عن رصيد اللعب. يتحدّث بعد تأكيد الدفع.</p>
+          <p className="funds-message">إيداعات سابقة بانتظار تسوية الإدارة.</p>
         </section>}
         {panel === "overview" && loadError && <div className="funds-stack"><Notice message={{ text: loadError, tone: "error" }} /><button type="button" className="funds-action dark" onClick={refresh} disabled={loading}>إعادة التحميل</button></div>}
       </div>
@@ -243,18 +274,31 @@ export function ReleaseWallet({ account, onHome }: ScreenProps) {
         {panel === "withdraw" && <section className="funds-card">
           <h2><ArrowUpFromLine /> السحب</h2>
           {loading && <p className="funds-message" role="status">جارٍ تحميل الطرق…</p>}
-          {live && <p className="funds-message">السحب الحقيقي غير متاح حالياً.</p>}
-          {demo && <form className="funds-form" onSubmit={startWithdrawal}>
+          <form className="funds-form" onSubmit={startWithdrawal}>
             {methodPicker}
             <AmountInput value={withdrawAmount} onChange={setWithdrawAmount} disabled={!!activity}>المبلغ بالدولار</AmountInput>
-            <p className="funds-message">الحد الأدنى <bdi>$5.00</bdi>. طلب تجريبي يخضع للمراجعة.</p>
-            <button type="submit" className="funds-action green" disabled={loading || !selectedMethod || !!activity}>{activity === "withdraw" ? "جارٍ الإرسال…" : "إرسال طلب سحب تجريبي"}</button>
-          </form>}
+            {live && withdrawalFee > 0 && <p className="funds-message">رسوم السحب <bdi>{money(withdrawalFee)}</bdi> · صافي التحويل <bdi>{money(withdrawalGross - withdrawalFee)}</bdi></p>}
+            {live && <label className="funds-field">عنوان المحفظة والعملة والشبكة
+              <textarea value={destination} onChange={event => setDestination(event.target.value)} dir="ltr" minLength={10} maxLength={250} required rows={3} disabled={!!activity} placeholder="USDT · TRC20 · T…" />
+            </label>}
+            <p className="funds-message">الحد الأدنى <bdi>{dollars(withdrawalMinimum)}</bdi>. {live ? "تراجع الإدارة الطلب وتنفذ التحويل يدوياً إلى العنوان المحدد." : "طلب تجريبي يخضع للمراجعة."}</p>
+            <button type="submit" className="funds-action green" disabled={loading || !selectedMethod || !!activity}>{activity === "withdraw" ? "جارٍ الإرسال…" : live ? "إرسال طلب السحب" : "إرسال طلب سحب تجريبي"}</button>
+          </form>
         </section>}
         <Notice message={message} />
         {panel === "history" && <>
+          {withdrawals.length > 0 && <section className="funds-card">
+            <h2><ArrowUpFromLine /> طلبات السحب</h2>
+            <ul className="funds-list">{withdrawals.map(row => <li className="funds-record" key={row.id}>
+              <div><strong>{row.status === "approved" ? "تم السحب" : row.status === "rejected" ? "مرفوض وأُعيد الرصيد" : "قيد المراجعة"}</strong>
+                <small><time dateTime={row.created_at}>{timestamp(row.created_at)}</time></small>
+                {!!row.fee_micros && <small>الرسوم <bdi>{money(row.fee_micros)}</bdi> · الصافي <bdi>{money(row.payout_micros ?? row.amount_micros - row.fee_micros)}</bdi></small>}
+                {row.payout_reference && <small>مرجع التحويل <bdi>{row.payout_reference}</bdi></small>}
+              </div><bdi>{money(row.amount_micros)}</bdi>
+            </li>)}</ul>
+          </section>}
           <section className="funds-card">
-            <h2><History /> سجل الرصيد التجريبي</h2>
+            <h2><History /> {live ? "سجل المحفظة" : "سجل الرصيد التجريبي"}</h2>
             {history ? <LedgerList rows={history.entries} /> : loading && <p className="funds-message" role="status">جارٍ التحميل…</p>}
           </section>
           <section className="funds-card">

@@ -68,7 +68,7 @@
 .funds-inline-form { display: flex; gap: 7px; align-items: end; min-width: 0; }
 .funds-inline-form .funds-field { flex: 1; min-width: 0; }
 .funds-field { display: grid; gap: 5px; font-size: .86rem; font-weight: 800; }
-.funds-field input, .funds-field select {
+.funds-field input, .funds-field select, .funds-field textarea {
   width: 100%;
   min-width: 0;
   min-height: 41px;

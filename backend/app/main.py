@@ -4,6 +4,7 @@ import asyncio
 import logging
 import time
 from collections import defaultdict, deque
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -22,7 +23,7 @@ from .config import configured_min_round_players, get_settings
 from .database import SessionLocal, get_db
 from .domain import MICROS_PER_CENT, display_money
 from .economy import (
-    ARENA_POWER_PRICES_MICROS, ROULETTE_REWARDS, STORE_ITEMS, create_withdrawal, demo_deposit,
+    ARENA_POWER_PRICES_MICROS, ROULETTE_REWARDS, STORE_ITEMS, add_ledger, create_withdrawal, demo_deposit,
     locked_wallet, make_referral_code, purchase_store_item, spin_roulette,
 )
 from .game import hub
@@ -41,11 +42,20 @@ from .security import (
     COOKIE_NAME, admin_user, clear_session, create_session, current_user,
     hash_password, verify_password, websocket_user,
 )
+from .round_recovery import recover_interrupted_rounds
 from .transactions import run_transaction
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
-app = FastAPI(title="Snakes API", version="0.1.0", docs_url="/api/docs")
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    await recover_interrupted_rounds()
+    yield
+
+
+app = FastAPI(title="Snakes API", version="0.1.0", docs_url="/api/docs", lifespan=lifespan)
 app.include_router(payment_router)
 app.include_router(admin_activity_router)
 app.include_router(admin_reporting_router)
@@ -59,7 +69,8 @@ auth_attempts: dict[str, deque[float]] = defaultdict(deque)
 
 @app.middleware("http")
 async def browser_security(request: Request, call_next):
-    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+    signed_callbacks = {"/api/deposits/coinpayments/ipn", "/api/deposits/coinpayments/webhook"}
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.url.path not in signed_callbacks:
         origin = request.headers.get("origin")
         if origin and origin != settings.frontend_origin:
             return JSONResponse({"detail": "origin not allowed"}, status_code=403)
@@ -73,7 +84,13 @@ async def browser_security(request: Request, call_next):
 
 @app.get("/health")
 async def health() -> dict:
-    return {"status": "ok", "mode": "demo", "worker_model": "single"}
+    return {"status": "ok", "mode": "live" if settings.live_payments_enabled else "demo", "worker_model": "single"}
+
+
+@app.get("/api/status")
+async def public_status(response: Response) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    return {"mode": "live" if settings.live_payments_enabled else "demo"}
 
 
 @app.exception_handler(RequestValidationError)
@@ -161,6 +178,7 @@ def identity_payload(user: User) -> dict:
         "role": user.role,
         "has_funded": user.has_funded,
         "referral_code": user.referral_code,
+        "mode": "live" if settings.live_payments_enabled else "demo",
     }
 
 
@@ -200,7 +218,8 @@ async def lobby(user: User = Depends(current_user), db: AsyncSession = Depends(g
         "tiers": [{"cents": t.cents, "label": t.label_ar, "enabled": t.enabled, "eligible": t.cents == 1 or user.has_funded} for t in tier_rows],
         "round_capacity": settings.round_capacity,
         "min_round_players": min(settings.round_capacity, configured_min_round_players(core.value if core else None)),
-        "demo_notice": "رصيد تجريبي — بلا قيمة نقدية",
+        "mode": "live" if settings.live_payments_enabled else "demo",
+        "demo_notice": None if settings.live_payments_enabled else "رصيد تجريبي — بلا قيمة نقدية",
     }
 
 
@@ -257,13 +276,36 @@ async def deposit(payload: DepositInput, user: User = Depends(current_user)) -> 
 
 @app.post("/api/withdrawals", status_code=201)
 async def withdraw(payload: WithdrawalInput, user: User = Depends(current_user)) -> dict:
-    if settings.live_payments_enabled:
-        raise HTTPException(503, "السحب غير متاح في هذا الوضع")
     async def work(db: AsyncSession):
         fresh = await db.get(User, user.id)
-        return await create_withdrawal(db, fresh, payload.amount_cents, payload.method)
+        return await create_withdrawal(
+            db, fresh, payload.amount_cents, payload.method,
+            destination=payload.destination,
+            request_key=str(payload.idempotency_key) if payload.idempotency_key else None,
+        )
     row = await run_transaction(work)
-    return {"id": row.id, "status": row.status, "amount": display_money(row.amount_micros)}
+    return {
+        "id": row.id, "status": row.status, "amount": display_money(row.amount_micros),
+        "mode": row.mode, "fee_micros": row.fee_micros,
+        "payout_micros": row.amount_micros - row.fee_micros,
+    }
+
+
+@app.get("/api/withdrawals")
+async def withdrawal_history(
+    response: Response, user: User = Depends(current_user), db: AsyncSession = Depends(get_db),
+) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    rows = (await db.scalars(
+        select(Withdrawal).where(Withdrawal.user_id == user.id)
+        .order_by(Withdrawal.created_at.desc(), Withdrawal.id.desc()).limit(50)
+    )).all()
+    return {"withdrawals": [{
+        "id": row.id, "amount_micros": row.amount_micros, "status": row.status,
+        "fee_micros": row.fee_micros, "payout_micros": row.amount_micros - row.fee_micros,
+        "mode": row.mode, "method": row.method, "destination": row.destination,
+        "payout_reference": row.payout_reference, "created_at": row.created_at,
+    } for row in rows]}
 
 
 @app.get("/api/roulette")
@@ -403,8 +445,8 @@ async def read_profile(response: Response, user: User = Depends(current_user), d
             Participant.state, Participant.kills, Participant.round_score_micros, Participant.earnings_micros,
         )
         .where(
-            completed, Round.ended_at.is_not(None),
-            Participant.state.in_(["survived", "eliminated", "cashed_out", "timed_out"]),
+            Round.state.in_(["complete", "voided"]), Round.ended_at.is_not(None),
+            Participant.state.in_(["survived", "eliminated", "cashed_out", "timed_out", "voided"]),
         )
         .order_by(Round.ended_at.desc(), Round.id)
         .limit(20)
@@ -503,14 +545,39 @@ async def update_matchmaking_config(
 
 
 @app.patch("/api/admin/withdrawals/{withdrawal_id}")
-async def decide_withdrawal(withdrawal_id: str, payload: WithdrawalDecision, admin: User = Depends(admin_user), db: AsyncSession = Depends(get_db)) -> dict:
-    row = (await db.execute(select(Withdrawal).where(Withdrawal.id == withdrawal_id).with_for_update())).scalar_one_or_none()
-    if not row: raise HTTPException(404, "الطلب غير موجود")
-    if row.status != "pending": raise HTTPException(409, "تمت معالجة الطلب")
-    wallet = await locked_wallet(db, row.user_id); wallet.locked_micros -= row.amount_micros
-    if payload.decision == "rejected": wallet.balance_micros += row.amount_micros
-    row.status = payload.decision; db.add(AuditEvent(actor_user_id=admin.id, action=f"withdrawal.{payload.decision}", target_type="withdrawal", target_id=row.id, details={"amount_micros": row.amount_micros})); await db.commit()
-    return {"id": row.id, "status": row.status}
+async def decide_withdrawal(withdrawal_id: str, payload: WithdrawalDecision, admin: User = Depends(admin_user)) -> dict:
+    async def work(db: AsyncSession) -> dict:
+        row = await db.get(Withdrawal, withdrawal_id, with_for_update=True)
+        if not row:
+            raise HTTPException(404, "الطلب غير موجود")
+        reference = payload.payout_reference if payload.decision == "approved" else None
+        if row.mode == "live" and payload.decision == "approved" and not reference:
+            raise HTTPException(422, "أكمل التحويل اليدوي وأدخل مرجع الدفع لاعتماد السحب")
+        if row.status != "pending":
+            if row.status == payload.decision and row.payout_reference == reference:
+                return {"id": row.id, "status": row.status}
+            raise HTTPException(409, "تمت معالجة الطلب")
+        wallet = await locked_wallet(db, row.user_id)
+        if wallet.locked_micros < row.amount_micros:
+            raise HTTPException(409, "تعذّرت مطابقة الرصيد المحجوز")
+        wallet.locked_micros -= row.amount_micros
+        if payload.decision == "rejected":
+            wallet.balance_micros += row.amount_micros
+        elif row.fee_micros:
+            add_ledger(
+                db, user_id=None, kind="withdrawal_fee", amount_micros=row.fee_micros,
+                key=f"withdrawal-fee:{row.id}", mode=row.mode,
+                details={"withdrawal_id": row.id},
+            )
+        row.status = payload.decision
+        row.payout_reference = reference
+        db.add(AuditEvent(
+            actor_user_id=admin.id, action=f"withdrawal.{payload.decision}",
+            target_type="withdrawal", target_id=row.id,
+            details={"amount_micros": row.amount_micros, "mode": row.mode, "payout_reference": reference},
+        ))
+        return {"id": row.id, "status": row.status}
+    return await run_transaction(work)
 
 
 def arena_request_id(value: object) -> str | None:
@@ -529,7 +596,7 @@ async def game_socket(websocket: WebSocket, tier_cents: int) -> None:
         await websocket.close(code=4403)
         return
     await websocket.accept()
-    if websocket.query_params.get("mode") == "live":
+    if websocket.query_params.get("mode") == "live" and not settings.live_payments_enabled:
         await websocket.send_json({"type": "error", "code": "live_unavailable", "message": "الجولات النقدية غير متاحة"})
         await websocket.close(code=4403)
         return

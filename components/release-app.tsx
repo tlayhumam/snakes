@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import NextImage from "next/image";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Bell, ChartNoAxesColumnIncreasing, ChevronsLeft, ClipboardList, Crown, Gamepad2, Gift, House, Mail, Menu, MessageSquareMore, Palette, Plus, Settings, Star, Trophy, UserRound, Users, Wallet, Wrench } from "lucide-react";
-import { dollars, money, releaseRequest, releaseTiers, RequestError, requestMessage, type Account, type WalletData } from "@/lib/release-api";
+import { balanceNotice, dollars, money, releaseRequest, releaseTiers, RequestError, requestMessage, type Account, type WalletData } from "@/lib/release-api";
 import { arenaSound, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
 import { ReleaseSnakeDesigner } from "./release-extras";
 import { ReleaseChallengeSetup } from "./release-challenge-setup";
@@ -21,7 +21,6 @@ const ReleaseRoulette = dynamic(() => import("./release-roulette").then(module =
 const ReleaseChallenges = dynamic(() => import("./release-challenges").then(module => module.ReleaseChallenges));
 const extras = new Set(["/leaderboard", "/referrals", "/roulette", "/snake", "/vs-plus"]);
 const validDestinations = new Set(["/", "/profile", "/settings", "/wallet", "/game", "/admin", "/admin/users", "/admin/transactions", ...extras]);
-const demoNotice = "رصيد تجريبي — بلا قيمة نقدية";
 type GoldPage = "profile" | "settings" | "leaderboard" | "referrals" | "roulette" | "vs-plus" | "snake";
 type View = GoldPage | "lobby" | "wallet" | "game" | "register" | "login";
 
@@ -130,7 +129,7 @@ function LobbyHeader({ account, onOpen, menu, onSettings }: { account: Account |
         <strong>SNICK<span>Z</span></strong><span className="release-lobby-emblem" aria-hidden="true" />
       </div>
       <div className="release-header-actions">
-        <button type="button" className="release-balance-chip" aria-label={account ? `المحفظة، ${money(account.wallet.balance_micros)} تجريبي` : "المحفظة"} onClick={() => onOpen("/wallet")}>
+        <button type="button" className="release-balance-chip" aria-label={account ? `المحفظة، ${money(account.wallet.balance_micros)}${account.mode === "live" ? "" : " تجريبي"}` : "المحفظة"} onClick={() => onOpen("/wallet")}>
           <Wallet aria-hidden="true" /><bdi>{account ? money(account.wallet.balance_micros) : "—"}</bdi><span><Plus aria-hidden="true" /></span>
         </button>
         <button type="button" className="release-icon-button" aria-label="إعدادات الإشعارات" onClick={() => onOpen("/settings")}><Bell /></button>
@@ -214,7 +213,7 @@ function Lobby({ account, onOpen }: { account: Account | null; onOpen: (href: st
       const item = status?.find(tier => tier.cents === selection);
       if (failed || !status) { setNotice("تعذّر تحميل الفئات. حاول تحديث الصفحة."); return; }
       if (!item?.enabled) { setNotice("هذه الفئة غير متاحة حالياً."); return; }
-      if (!item.eligible) { setNotice("تحتاج إلى شحن الرصيد التجريبي لفتح هذه الفئة."); return; }
+      if (!item.eligible) { setNotice("أودع $10 أولاً لفتح هذه الفئة."); return; }
     }
     onOpen("/game?tier=" + (selection / 100).toFixed(2));
   };
@@ -226,7 +225,7 @@ function Lobby({ account, onOpen }: { account: Account | null; onOpen: (href: st
     <LobbyHeader account={account} onOpen={onOpen} />
     <LobbyNavigation view="lobby" onOpen={onOpen} onGames={focusTiers} />
     <div className="release-tier-heading">
-      <span className="release-tier-crown" aria-hidden="true" /><h1>اختر فئة الجولة</h1><p>جولات تجريبية</p>
+      <span className="release-tier-crown" aria-hidden="true" /><h1>اختر فئة الجولة</h1><p>{account?.mode === "live" ? "جولات مدفوعة" : account ? "جولات تجريبية" : "اختر جولتك وابدأ اللعب"}</p>
     </div>
     <div ref={tiersRef} className="release-tiers" dir="ltr" role="group" aria-label="فئات الجولات">
       {releaseTiers.map(tier => <button type="button" key={tier.cents} aria-pressed={selection === tier.cents} data-featured={tier.cents === 50} className="release-tier" onClick={() => choose(tier.cents)}>
@@ -248,7 +247,7 @@ function Lobby({ account, onOpen }: { account: Account | null; onOpen: (href: st
     </div>
     <div className="release-lobby-entry">
       <button type="button" className="release-gold-button release-play" onClick={play}>دخول الجولة <ChevronsLeft aria-hidden="true" /></button>
-      <p className="release-lobby-note" role="status">{notice || demoNotice}</p>
+      <p className="release-lobby-note" role="status">{notice || (account ? balanceNotice(account.mode) : "٥٠ تذكرة مجانية لجولات $0.01 عند التسجيل")}</p>
     </div>
     <LobbyDock onOpen={onOpen} />
   </section>;
@@ -365,7 +364,7 @@ export function ReleaseApp({ view }: { view: View }) {
     {view === "vs-plus" && <CelebrityChallenges account={account} onOpen={open} />}
   </GoldPageShell>;
   else if (view === "wallet") page = <ReleaseWallet account={account} onHome={goHome} />;
-  else if (view === "game") page = validTier ? <Arena key={tier} tier={tier} onHome={goHome} /> : <Panel title="الساحة" icon={<Trophy />} onHome={goHome}><Status>الفئة المطلوبة غير متاحة.</Status></Panel>;
+  else if (view === "game") page = validTier ? <Arena key={tier} tier={tier} mode={account.mode} onHome={goHome} /> : <Panel title="الساحة" icon={<Trophy />} onHome={goHome}><Status>الفئة المطلوبة غير متاحة.</Status></Panel>;
   else page = <Status>جارٍ تجهيز الصفحة…</Status>;
   return <main className="release" data-release-view={view} data-gold-page={goldPage} data-auto-rotate={rotateArena} onPointerDown={() => void unlockArenaAudio()}>
     <div className="release-stage">{page}</div>

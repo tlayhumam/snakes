@@ -58,7 +58,14 @@ export function requestMessage(error: unknown) {
   return error instanceof RequestError ? error.message : "تعذّر الاتصال بالخادم. حاول مجدداً.";
 }
 
+export type BalanceMode = "demo" | "live";
+
+export function balanceNotice(mode: BalanceMode = "demo") {
+  return mode === "live" ? "رصيد المحفظة بالدولار" : "رصيد تجريبي — بلا قيمة نقدية";
+}
+
 export type Account = {
+  mode?: BalanceMode;
   id: string;
   snk_id: string;
   role: string;

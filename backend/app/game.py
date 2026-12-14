@@ -22,6 +22,7 @@ from .economy import (
 )
 from .models import AppSetting, Participant, Round, SnakeProfile, Tier, User, Wallet
 from .transactions import run_transaction
+from .round_recovery import void_interrupted_round
 
 # Double the previous map area while keeping the 7:4 landscape shape.
 ARENA_WIDTH = 2380
@@ -103,6 +104,7 @@ class Pickup:
 class GameRoom:
     def __init__(self, round_id: str, tier_cents: int, minimum: int | None = None):
         self.round_id = round_id
+        self.mode = "live" if get_settings().live_payments_enabled else "demo"
         self.tier_cents = tier_cents
         self.state = "waiting"
         self.capacity = get_settings().round_capacity
@@ -208,7 +210,7 @@ class GameRoom:
             await self.broadcast({
                 "type": "queue.status", "round_id": self.round_id,
                 "players": len(self.queued), "minimum": self.minimum, "capacity": self.capacity,
-                "starts_in": None if remaining is None else math.ceil(remaining), "mode": "demo",
+                "starts_in": None if remaining is None else math.ceil(remaining), "mode": self.mode,
             }, include_participant=True)
             if remaining == 0 or len(self.queued) >= self.capacity:
                 await self._start()
@@ -280,7 +282,7 @@ class GameRoom:
             return
         start_event = {
             "type": "match.start", "round_id": self.round_id, "duration": self.duration,
-            "players": human_players, "human_players": human_players, "mode": "demo",
+            "players": human_players, "human_players": human_players, "mode": self.mode,
             "arena_width": ARENA_WIDTH, "arena_height": ARENA_HEIGHT,
             "body_collision_grace_seconds": BODY_COLLISION_GRACE_SECONDS,
             "cashout_duration_seconds": CASHOUT_SECONDS,
@@ -304,7 +306,7 @@ class GameRoom:
         duration = self.duration
         if isinstance(configured_duration, int) and 60 <= configured_duration <= 1800:
             duration = configured_duration
-        row = Round(id=self.round_id, tier_cents=self.tier_cents, duration_seconds=duration)
+        row = Round(id=self.round_id, tier_cents=self.tier_cents, duration_seconds=duration, mode=self.mode)
         db.add(row)
         await db.flush()
         accepted = []
@@ -476,6 +478,10 @@ class GameRoom:
         except Exception:
             logger.exception("Could not run or settle round %s", self.round_id)
             self.state = "failed"
+            try:
+                await run_transaction(lambda db: void_interrupted_round(db, self.round_id))
+            except Exception:
+                logger.exception("Could not reconcile interrupted round %s", self.round_id)
             await self.broadcast({
                 "type": "error", "code": "round_failed", "message": "تعذّرت متابعة الجولة",
             })
@@ -618,7 +624,7 @@ class GameRoom:
         remaining = max(0, self.duration - int(elapsed))
         return {
             "type": "snapshot",
-            "round_id": self.round_id,
+            "round_id": self.round_id, "mode": self.mode,
             "server_time": time.time(),
             "remaining": remaining, "remaining_seconds": remaining,
             "opening_grace_remaining_seconds": max(0, math.ceil(BODY_COLLISION_GRACE_SECONDS - elapsed)),
@@ -766,7 +772,7 @@ class GameRoom:
         outcome = {"end_reason": end_reason, "winner_id": winner_id}
         await asyncio.gather(*(
             self._send(websocket, {
-                "type": "round_complete", "round_id": self.round_id, "mode": "demo",
+                "type": "round_complete", "round_id": self.round_id, "mode": self.mode,
                 "top_three": rankings[:3], "player": by_player.get(pid), **outcome,
             })
             for pid, websocket in tuple(self.websockets.items())

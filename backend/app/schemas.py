@@ -1,6 +1,7 @@
 import re
 from typing import Annotated, Literal
 from unicodedata import decimal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, TypeAdapter, field_validator, model_validator
 
@@ -77,8 +78,17 @@ class DepositInput(BaseModel):
 
 
 class WithdrawalInput(BaseModel):
-    amount_cents: int = Field(ge=500, le=1_000_000)
+    amount_cents: int = Field(strict=True, ge=500, le=1_000_000)
     method: Literal["shamcash", "coinpayments", "agent"]
+    destination: str | None = Field(default=None, min_length=3, max_length=250)
+    idempotency_key: UUID | None = None
+
+    @field_validator("destination")
+    @classmethod
+    def normalize_destination(cls, value: str | None) -> str | None:
+        if value is not None and (len(value.strip()) < 3 or any(ord(char) < 32 for char in value)):
+            raise ValueError("أدخل بيانات وجهة السحب بشكل صحيح")
+        return value.strip() if value is not None else None
 
 
 class SnakeFlag(BaseModel):
@@ -148,6 +158,14 @@ class AdminConfigInput(BaseModel):
 
 class WithdrawalDecision(BaseModel):
     decision: Literal["approved", "rejected"]
+    payout_reference: str | None = Field(default=None, min_length=3, max_length=250)
+
+    @field_validator("payout_reference")
+    @classmethod
+    def normalize_payout_reference(cls, value: str | None) -> str | None:
+        if value is not None and (len(value.strip()) < 3 or any(ord(char) < 32 for char in value)):
+            raise ValueError("أدخل مرجع التحويل بشكل صحيح")
+        return value.strip() if value is not None else None
 
 
 class ShopPurchaseInput(BaseModel):

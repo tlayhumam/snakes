@@ -2,14 +2,16 @@ import random
 import string
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .config import get_settings
 from .domain import EntrySplit, MICROS_PER_CENT
 from .models import (
-    AuditEvent, Deposit, Kill, LedgerEntry, Participant, ReferralReward,
+    AppSetting, AuditEvent, Deposit, Kill, LedgerEntry, Participant, ReferralReward,
     RouletteReward, ShopPurchase, Tier, User, Wallet, Withdrawal,
 )
 
@@ -25,8 +27,34 @@ async def locked_wallet(db: AsyncSession, user_id: str) -> Wallet:
     return wallet
 
 
-def add_ledger(db: AsyncSession, *, user_id: str | None, kind: str, amount_micros: int, key: str, round_id: str | None = None, details: dict | None = None) -> None:
-    db.add(LedgerEntry(user_id=user_id, kind=kind, amount_micros=amount_micros, idempotency_key=key, round_id=round_id, details=details))
+def wallet_mode() -> str:
+    return "live" if get_settings().live_payments_enabled else "demo"
+
+
+def add_ledger(db: AsyncSession, *, user_id: str | None, kind: str, amount_micros: int, key: str, round_id: str | None = None, details: dict | None = None, mode: str | None = None) -> None:
+    db.add(LedgerEntry(user_id=user_id, kind=kind, mode=mode or wallet_mode(), amount_micros=amount_micros, idempotency_key=key, round_id=round_id, details=details))
+
+
+async def activate_funded_account(db: AsyncSession, user: User, amount_micros: int) -> bool:
+    """Activate access and the referral milestone once after a confirmed funding credit."""
+    if amount_micros < 1_000 * MICROS_PER_CENT:
+        return False
+    fresh = (await db.execute(
+        select(User).where(User.id == user.id).with_for_update().execution_options(populate_existing=True)
+    )).scalar_one()
+    if fresh.has_funded:
+        return False
+    fresh.has_funded = True
+    if fresh.referred_by_id and not fresh.referral_activated_at:
+        ref_wallet = await locked_wallet(db, fresh.referred_by_id)
+        ref_wallet.tickets_10 += 5
+        ref_wallet.spins += 5
+        fresh.referral_activated_at = datetime.now(timezone.utc)
+        db.add(ReferralReward(
+            referrer_id=fresh.referred_by_id, referred_id=fresh.id, kind="activation",
+            milestone_key=f"activation:{fresh.id}",
+        ))
+    return True
 
 
 async def demo_deposit(db: AsyncSession, user: User, amount_cents: int, method: str) -> Deposit:
@@ -36,25 +64,58 @@ async def demo_deposit(db: AsyncSession, user: User, amount_cents: int, method: 
     deposit = Deposit(user_id=user.id, amount_micros=micros, method=method, status="completed")
     db.add(deposit); await db.flush(); wallet.balance_micros += micros
     add_ledger(db, user_id=user.id, kind="demo_deposit", amount_micros=micros, key=f"deposit:{deposit.id}", details={"method": method})
-    if not user.has_funded:
-        user.has_funded = True
-        if user.referred_by_id and not user.referral_activated_at:
-            ref_wallet = await locked_wallet(db, user.referred_by_id)
-            ref_wallet.tickets_10 += 5; ref_wallet.spins += 5; user.referral_activated_at = datetime.now(timezone.utc)
-            db.add(ReferralReward(referrer_id=user.referred_by_id, referred_id=user.id, kind="activation", milestone_key=f"activation:{user.id}"))
+    await activate_funded_account(db, user, micros)
     return deposit
 
 
-async def create_withdrawal(db: AsyncSession, user: User, amount_cents: int, method: str) -> Withdrawal:
-    if amount_cents < 500:
-        raise HTTPException(422, "الحد الأدنى للسحب $5")
-    wallet = await locked_wallet(db, user.id); micros = amount_cents * MICROS_PER_CENT
+async def create_withdrawal(
+    db: AsyncSession, user: User, amount_cents: int, method: str,
+    *, destination: str | None = None, request_key: str | None = None,
+) -> Withdrawal:
+    mode = wallet_mode()
+    if method not in {"coinpayments", "shamcash", "agent"}:
+        raise HTTPException(422, "وسيلة السحب غير متاحة")
+    if request_key is not None:
+        try:
+            request_key = str(UUID(request_key))
+        except (ValueError, TypeError, AttributeError):
+            raise HTTPException(422, "معرّف طلب السحب غير صالح") from None
+    destination = destination.strip() if isinstance(destination, str) else None
+    if mode == "live" and (not destination or len(destination) < 3 or len(destination) > 250 or not request_key):
+        raise HTTPException(422, "أدخل وجهة السحب ومعرّف الطلب")
+    if destination and any(ord(char) < 32 for char in destination):
+        raise HTTPException(422, "وجهة السحب غير صالحة")
+
+    wallet = await locked_wallet(db, user.id)
+    micros = amount_cents * MICROS_PER_CENT
+    if request_key:
+        existing = await db.scalar(select(Withdrawal).where(Withdrawal.user_id == user.id, Withdrawal.request_key == request_key))
+        if existing is not None:
+            if (existing.amount_micros, existing.method, existing.destination, existing.mode) != (micros, method, destination, mode):
+                raise HTTPException(409, "معرّف الطلب مستخدم لسحب مختلف")
+            return existing
+    if mode == "live" and method != "coinpayments":
+        raise HTTPException(409, "وسيلة السحب غير متاحة حالياً")
+    setting = await db.get(AppSetting, "core")
+    core = setting.value if setting and isinstance(setting.value, dict) else {}
+    configured_minimum = core.get("min_withdrawal_cents", 500)
+    minimum = max(500, configured_minimum if type(configured_minimum) is int else 500)
+    if type(amount_cents) is not int or not minimum <= amount_cents <= 1_000_000:
+        raise HTTPException(422, f"الحد الأدنى للسحب ${minimum / 100:.2f}")
+    if not core.get(f"{method}_enabled", True):
+        raise HTTPException(409, "وسيلة السحب غير متاحة حالياً")
+    configured_fee = core.get("withdrawal_fee_bps", 0)
+    fee_bps = configured_fee if type(configured_fee) is int and 0 <= configured_fee <= 3000 else 0
+    fee_micros = micros * fee_bps // 10_000
     if wallet.balance_micros < micros:
         raise HTTPException(409, "الرصيد غير كافٍ")
     wallet.balance_micros -= micros; wallet.locked_micros += micros
-    row = Withdrawal(user_id=user.id, amount_micros=micros, method=method, status="pending")
+    row = Withdrawal(
+        user_id=user.id, amount_micros=micros, fee_micros=fee_micros, method=method, status="pending",
+        mode=mode, destination=destination, request_key=request_key,
+    )
     db.add(row); await db.flush()
-    add_ledger(db, user_id=user.id, kind="withdrawal_hold", amount_micros=-micros, key=f"withdrawal:{row.id}")
+    add_ledger(db, user_id=user.id, kind="withdrawal_hold", amount_micros=-micros, key=f"withdrawal:{row.id}", mode=mode)
     return row
 
 
@@ -91,7 +152,7 @@ async def reserve_entry(db: AsyncSession, user: User, round_id: str, tier_cents:
     )
     if source == "ticket":
         add_ledger(
-            db, user_id=None, kind="demo_ticket_bounty_funding", amount_micros=-split.bounty_micros,
+            db, user_id=None, kind="ticket_bounty_funding" if wallet_mode() == "live" else "demo_ticket_bounty_funding", amount_micros=-split.bounty_micros,
             key=f"ticket-bounty:{participant.id}", round_id=round_id,
         )
     else:
@@ -289,6 +350,8 @@ async def purchase_arena_power(
 
 
 async def award_bot_kill(db: AsyncSession, user_id: str, round_id: str, tier_cents: int, event_id: str) -> int:
+    if get_settings().live_payments_enabled:
+        raise HTTPException(409, "مكافآت اللاعبين الآليين غير متاحة")
     bounty = EntrySplit.for_tier(tier_cents).bounty_micros
     wallet = await locked_wallet(db, user_id); wallet.balance_micros += bounty
     add_ledger(db, user_id=user_id, kind="bot_kill_reward", amount_micros=bounty, key=f"bot-kill:{event_id}", round_id=round_id)

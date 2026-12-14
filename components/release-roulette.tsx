@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Gem, RotateCw } from "lucide-react";
-import { dollars, releaseRequest, requestMessage, type Account, type WalletData } from "@/lib/release-api";
+import { balanceNotice, dollars, releaseRequest, requestMessage, type Account, type WalletData } from "@/lib/release-api";
 import { arenaSound } from "@/lib/release-audio";
 
 type Prize = { reward_type: string; reward_value: number };
@@ -13,7 +13,7 @@ const spinDuration = 10_000;
 const revolutions = 7;
 
 function describePrize({ reward_type: type, reward_value: value }: Prize) {
-  if (type === "cash") return { art: value > 1 ? "gem" : "coins", label: "رصيد تجريبي", detail: dollars(value) };
+  if (type === "cash") return { art: value > 1 ? "gem" : "coins", label: "رصيد المحفظة", detail: dollars(value) };
   if (type.startsWith("ticket_")) {
     return { art: "ticket", label: value === 1 ? "تذكرة جولة" : `${value} تذاكر جولات`, detail: dollars(Number(type.slice(7))) };
   }
@@ -184,7 +184,7 @@ export function ReleaseRoulette({ account, onWalletUpdate }: { account: Account;
       }}>
         <RotateCw aria-hidden="true" /><span>{buttonText}</span>
       </button>
-      <p className="rel-roulette-demo">رصيد تجريبي — بلا قيمة نقدية</p>
+      <p className="rel-roulette-demo">{balanceNotice(account.mode)}</p>
     </div>
 
     {featured.length > 0 && <aside className="rel-roulette-prizes" aria-label="أبرز الجوائز">

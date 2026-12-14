@@ -10,6 +10,7 @@ from app import coinpayments, payment_routes
 from app.coinpayments import Notification, authentic_notification, merchant_for, parse_notification, signature
 from app.config import Settings
 from app.domain import MICROS_PER_CENT
+from app.models import AuditEvent, LedgerEntry, User
 
 CLIENT = "4f8b9d2e-1234-5678-9abc-def012345678"
 DEPOSIT = "3c2a4292-c187-4152-b63a-da693fdb781b"
@@ -113,17 +114,27 @@ class FakeDatabase:
             amount_micros=1001 * MICROS_PER_CENT,
         )
         self.wallet = SimpleNamespace(balance_micros=9800, hosted_deposit_micros=0)
+        self.user = SimpleNamespace(id="user-1", has_funded=False, referred_by_id=None, referral_activated_at=None)
         self.events = []
 
     async def scalar(self, query):
+        if query.column_descriptions[0].get("entity") is LedgerEntry:
+            return next((row for row in self.events if isinstance(row, LedgerEntry)), None)
         return self.deposit
+
+    async def get(self, model, key, *, with_for_update):
+        assert model is User and key == "user-1" and with_for_update
+        return self.user
+
+    async def execute(self, query):
+        return SimpleNamespace(scalar_one=lambda: self.user)
 
     def add(self, event):
         self.events.append(event)
 
 
 @pytest.mark.asyncio
-async def test_settlement_credits_only_hosted_balance_once(monkeypatch):
+async def test_settlement_credits_spendable_balance_once(monkeypatch):
     db = FakeDatabase()
 
     async def lock_wallet(db, user_id):
@@ -135,9 +146,11 @@ async def test_settlement_credits_only_hosted_balance_once(monkeypatch):
     await payment_routes.apply_notification(db, event)
     await payment_routes.apply_notification(db, event)
     assert db.deposit.status == "completed"
-    assert db.wallet.hosted_deposit_micros == 1001 * MICROS_PER_CENT
-    assert db.wallet.balance_micros == 9800
-    assert len(db.events) == 1
+    assert db.wallet.hosted_deposit_micros == 0
+    assert db.wallet.balance_micros == 9800 + 1001 * MICROS_PER_CENT
+    assert db.user.has_funded
+    assert len([row for row in db.events if isinstance(row, AuditEvent)]) == 1
+    assert len([row for row in db.events if isinstance(row, LedgerEntry)]) == 1
 
 
 @pytest.mark.asyncio

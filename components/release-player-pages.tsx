@@ -5,7 +5,7 @@ import {
   Mail, Palette, Phone, Shield, Skull, Star, Swords, Target, Ticket, Trophy, UserRound, type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { dollars, money, releaseRequest, requestMessage, type Account } from "@/lib/release-api";
+import { balanceNotice, dollars, money, releaseRequest, requestMessage, type Account } from "@/lib/release-api";
 
 type PlayerPageProps = { account: Account; onOpen: (href: string) => void };
 
@@ -23,7 +23,7 @@ type RecentRound = {
   id: string;
   tier_cents: number;
   ended_at: string;
-  outcome: "survived" | "eliminated" | "cashed_out" | "timed_out";
+  outcome: "survived" | "eliminated" | "cashed_out" | "timed_out" | "voided";
   kills: number;
   round_score_micros: number;
   earnings_micros: number;
@@ -46,7 +46,6 @@ type RankingRow = {
 
 const numbers = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 });
 const dateTime = new Intl.DateTimeFormat("ar", { dateStyle: "short", timeStyle: "short" });
-const demoNotice = "رصيد تجريبي — بلا قيمة نقدية";
 
 const profileTabs = [
   { id: "stats", title: "إحصاءاتي", icon: BarChart3 },
@@ -61,6 +60,7 @@ const roundOutcomes: Record<RecentRound["outcome"], string> = {
   eliminated: "إقصاء",
   cashed_out: "خرج بالمكاسب",
   timed_out: "انتهى الوقت",
+  voided: "أُلغيت وأُعيد الدخول",
 };
 
 function usePageData<T>(path: string) {
@@ -130,7 +130,7 @@ function ProfileSummary({ stats, onViewAchievements }: { stats: ProfileStats; on
       <Stat framed icon={Swords} label="الجولات التي لعبتها" value={numbers.format(stats.rounds_played)} />
       <Stat framed icon={Target} label="نسبة النجاة" value={survivalRate} />
       <Stat framed icon={Clock3} label="إجمالي مدة الجولات" value={stats.round_time_seconds === undefined ? "—" : durationLabel(stats.round_time_seconds)} />
-      <Stat framed icon={Gem} label="إجمالي المكاسب التجريبية" value={money(stats.earnings_micros)} />
+      <Stat framed icon={Gem} label="إجمالي المكاسب" value={money(stats.earnings_micros)} />
     </div>
     <aside className="rel-profile-badges rel-player-metal" dir="rtl" aria-label="أوسمتي">
       <h2>أوسمتي</h2>
@@ -158,7 +158,7 @@ function ProfileHistory({ rounds }: { rounds: RecentRound[] }) {
   if (!rounds.length) return <div className="rel-player-page-status" dir="rtl">ستظهر هنا نتائج جولاتك بعد انتهائها.</div>;
   return <div className="rel-profile-history" dir="rtl">
     <table>
-      <thead><tr><th scope="col">الموعد</th><th scope="col">الفئة</th><th scope="col">النتيجة</th><th scope="col">الإقصاءات</th><th scope="col">النقاط</th><th scope="col">المكاسب التجريبية</th></tr></thead>
+      <thead><tr><th scope="col">الموعد</th><th scope="col">الفئة</th><th scope="col">النتيجة</th><th scope="col">الإقصاءات</th><th scope="col">النقاط</th><th scope="col">المكاسب</th></tr></thead>
       <tbody>{rounds.map(round => <tr key={round.id}>
         <td><time dateTime={round.ended_at}>{dateTime.format(new Date(round.ended_at))}</time></td>
         <td><bdi>{dollars(round.tier_cents)}</bdi></td>
@@ -259,7 +259,7 @@ export function ReleaseWinners({ account }: { account: Account }) {
     </ol>}
     <div className="rel-winners-table rel-player-metal" id="rel-winners-results" dir="rtl">
       {!rows ? <PageStatus error={error} retry={retry}>جارٍ تحميل الترتيب…</PageStatus> : !displayRows?.length ? <div className="rel-player-page-status"><Trophy aria-hidden="true" /> تظهر النتائج بعد انتهاء أول جولة.</div> : <table>
-        <thead><tr><th scope="col" aria-label="الترتيب">#</th><th scope="col">اللاعب</th><th scope="col">الإقصاءات</th><th scope="col">المكاسب التجريبية</th></tr></thead>
+        <thead><tr><th scope="col" aria-label="الترتيب">#</th><th scope="col">اللاعب</th><th scope="col">الإقصاءات</th><th scope="col">المكاسب</th></tr></thead>
         <tbody>{displayRows.map((row, index) => {
           const rank = row.rank ?? index + 1;
           return <tr key={row.snk_id} data-own={row.snk_id === account.snk_id}>
@@ -275,7 +275,7 @@ export function ReleaseWinners({ account }: { account: Account }) {
       {!!rows && rows.length > 5 && <button className="rel-player-action rel-player-metal" type="button" aria-expanded={showAll} aria-controls="rel-winners-results" onClick={() => setShowAll(value => !value)}>
         <ChevronLeft aria-hidden="true" /><BarChart3 aria-hidden="true" />{showAll ? "أول خمسة متصدرين" : "قائمة المتصدرين الكاملة"}
       </button>}
-      <p>{demoNotice}</p>
+      <p>{balanceNotice(account.mode)}</p>
     </div>
   </section>;
 }

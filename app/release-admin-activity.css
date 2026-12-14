@@ -323,3 +323,6 @@
   .adm-activity-person bdi { font-size: .61rem; }
   .adm-activity-pill { font-size: .69rem; padding-inline: .3rem; }
 }
+
+.adm-activity-payout-reference { display: grid; gap: 7px; color: var(--adm-muted); font-size: .85rem; }
+.adm-activity-payout-reference input { width: 100%; min-height: 42px; padding: 8px 10px; border: 1px solid var(--adm-border); border-radius: 8px; background: var(--adm-surface); color: var(--adm-text); }

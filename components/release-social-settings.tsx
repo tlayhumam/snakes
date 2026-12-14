@@ -74,7 +74,7 @@ export function ReleaseReferrals({ account }: { account: Account }) {
       <dl dir="ltr">
         <div><Users aria-hidden="true" /><dt>إجمالي الأصدقاء</dt><dd>{stats?.total ?? "—"}</dd></div>
         <div><CircleCheck aria-hidden="true" /><dt>إحالات نشطة</dt><dd>{stats?.active ?? "—"}</dd></div>
-        <div><Gift aria-hidden="true" /><dt>العمولة التجريبية</dt><dd>{stats ? money(stats.commission_micros) : "—"}</dd></div>
+        <div><Gift aria-hidden="true" /><dt>{account.mode === "live" ? "العمولة" : "العمولة التجريبية"}</dt><dd>{stats ? money(stats.commission_micros) : "—"}</dd></div>
       </dl>
     </div>
   </section>;

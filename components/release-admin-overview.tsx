@@ -8,7 +8,7 @@ const periods = { week: "هذا الأسبوع", month: "هذا الشهر", all
 type Period = keyof typeof periods;
 type Amounts = {
   revenue_micros: number; entry_share_micros: number; game_fund_micros: number; shop_revenue_micros: number;
-  promo_cost_micros: number; player_payouts_micros: number; paid_entries_micros: number;
+  promo_cost_micros: number; player_payouts_micros: number; paid_entries_micros: number; withdrawal_fees_micros: number;
   entries_count: number; paid_entries_count: number; demo_deposits_micros: number; demo_deposits_count: number;
   hosted_deposits_micros: number; hosted_deposits_count: number; approved_withdrawals_micros: number;
   approved_withdrawals_count: number; withdrawal_requests_count: number; new_users_count: number;
@@ -16,6 +16,7 @@ type Amounts = {
 };
 type Movement = { date: string; revenue_micros: number; player_payouts_micros: number };
 type OverviewData = {
+  mode?: "demo" | "live";
   period: Period;
   period_start: string | null;
   period_end: string;
@@ -176,12 +177,15 @@ export function AdminOverview() {
 
 function OverviewReport({ data }: { data: OverviewData }) {
   const { totals, capital, active, trend, period } = data;
+  const live = data.mode === "live";
+  const deposits = live ? totals.hosted_deposits_micros : totals.demo_deposits_micros;
+  const depositCount = live ? totals.hosted_deposits_count : totals.demo_deposits_count;
   return <div className="adm-overview">
     <div className="adm-metrics">
-      <Metric label="رأس المال التجريبي" value={amount(capital.demo_wallet_micros)} note="أرصدة المحافظ الحالية، بما فيها المحجوز" icon={<Wallet />} tone="gold" />
+      <Metric label={live ? "أرصدة محافظ اللاعبين" : "رأس المال التجريبي"} value={amount(capital.demo_wallet_micros)} note="أرصدة المحافظ الحالية، بما فيها المحجوز" icon={<Wallet />} tone="gold" />
       <Metric label="صافي إيراد اللعبة" value={amount(totals.revenue_micros)} note="للفترة المحددة، بعد تكاليف المكافآت" icon={<Coins />} tone="green" />
       <Metric label="أرباح اللاعبين" value={amount(totals.player_payouts_micros)} note="أرباح الجولات المضافة للمحافظ" icon={<Banknote />} tone="blue" />
-      <Metric label="الإيداعات التجريبية" value={amount(totals.demo_deposits_micros)} note={number.format(totals.demo_deposits_count) + " إيداعات مكتملة"} icon={<ArrowDownToLine />} tone="pink" />
+      <Metric label={live ? "إيداعات CoinPayments" : "الإيداعات التجريبية"} value={amount(deposits)} note={number.format(depositCount) + " إيداعات مكتملة"} icon={<ArrowDownToLine />} tone="pink" />
     </div>
     <div className="adm-overview-grid">
       <MovementChart key={period} entries={trend} period={period} />
@@ -191,6 +195,7 @@ function OverviewReport({ data }: { data: OverviewData }) {
           { label: "حصة رسوم الدخول", value: amount(totals.entry_share_micros) },
           { label: "عائد صندوق اللعبة", value: amount(totals.game_fund_micros) },
           { label: "مشتريات المتجر والحلبة", value: amount(totals.shop_revenue_micros) },
+          { label: "رسوم السحب", value: amount(totals.withdrawal_fees_micros ?? 0) },
           { label: "تكاليف التخفيضات والمكافآت", value: amount(-totals.promo_cost_micros) },
           { label: "صافي الإيراد المسجل", value: amount(totals.revenue_micros), bold: true },
         ]} />
@@ -198,21 +203,21 @@ function OverviewReport({ data }: { data: OverviewData }) {
       <section className="adm-card" aria-labelledby="admin-wallets-title">
         <div className="adm-section-heading"><div><h2 id="admin-wallets-title">أرصدة المحافظ</h2><p>الرصيد في وقت إعداد التقرير</p></div><Wallet aria-hidden="true" /></div>
         <Rows rows={[
-          { label: "الرصيد التجريبي المتاح", value: amount(capital.available_micros) },
-          { label: "الرصيد التجريبي المحجوز", value: amount(capital.locked_micros) },
-          { label: "إجمالي الرصيد التجريبي", value: amount(capital.demo_wallet_micros), bold: true },
-          { label: "رصيد إيداعات الدفع المستضافة", value: amount(capital.hosted_deposit_micros) },
+          { label: live ? "الرصيد المتاح" : "الرصيد التجريبي المتاح", value: amount(capital.available_micros) },
+          { label: live ? "الرصيد المحجوز" : "الرصيد التجريبي المحجوز", value: amount(capital.locked_micros) },
+          { label: live ? "إجمالي أرصدة اللاعبين" : "إجمالي الرصيد التجريبي", value: amount(capital.demo_wallet_micros), bold: true },
+          ...(capital.hosted_deposit_micros > 0 ? [{ label: "إيداعات سابقة بانتظار التسوية", value: amount(capital.hosted_deposit_micros) }] : []),
         ]} />
       </section>
       <section className="adm-card" aria-labelledby="admin-flow-title">
         <div className="adm-section-heading"><div><h2 id="admin-flow-title">حركة الأموال</h2><p>{periods[period]}</p></div><ArrowUpFromLine aria-hidden="true" /></div>
         <Rows rows={[
-          { label: "السحوبات التجريبية المعتمدة", value: amount(totals.approved_withdrawals_micros) },
+          { label: live ? "السحوبات المعتمدة" : "السحوبات التجريبية المعتمدة", value: amount(totals.approved_withdrawals_micros) },
           { label: "طلبات السحب المعلقة حالياً", value: amount(active.pending_withdrawals_micros) },
           { label: "الإيداعات المستضافة المكتملة", value: amount(totals.hosted_deposits_micros) },
-          { label: "الإضافات اليدوية التجريبية", value: amount(totals.manual_credits_micros) },
-          { label: "الخصومات اليدوية التجريبية", value: amount(totals.manual_debits_micros) },
-          { label: "صافي التمويل التجريبي", value: amount(totals.demo_deposits_micros + totals.manual_credits_micros - totals.approved_withdrawals_micros - totals.manual_debits_micros), bold: true },
+          { label: live ? "الإضافات اليدوية" : "الإضافات اليدوية التجريبية", value: amount(totals.manual_credits_micros) },
+          { label: live ? "الخصومات اليدوية" : "الخصومات اليدوية التجريبية", value: amount(totals.manual_debits_micros) },
+          { label: live ? "صافي التمويل" : "صافي التمويل التجريبي", value: amount(deposits + totals.manual_credits_micros - totals.approved_withdrawals_micros - totals.manual_debits_micros), bold: true },
         ]} />
         <a className="adm-card-link" href="/admin/transactions">عرض المعاملات</a>
       </section>

@@ -2,10 +2,14 @@
 
 /* eslint-disable @next/next/no-html-link-for-pages -- The live renderer requires full-document navigation from admin pages. */
 
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { Activity, ArrowUpRight, House, LayoutDashboard, ListChecks, LockKeyhole, ShieldCheck, Users } from "lucide-react";
-import { releaseRequest, RequestError, requestMessage, type Account } from "@/lib/release-api";
+import { releaseRequest, RequestError, requestMessage, type Account, type BalanceMode } from "@/lib/release-api";
+
+const AdminModeContext = createContext<BalanceMode>("demo");
+
+export function useAdminMode() { return useContext(AdminModeContext); }
 
 const sections = [
   { href: "/admin", label: "نظرة عامة", icon: LayoutDashboard },
@@ -49,7 +53,7 @@ export function AdminPortal({ children }: { children: ReactNode }) {
     </section>
   </main>;
 
-  return <div className="adm-shell" dir="rtl">
+  return <AdminModeContext value={account.mode ?? "demo"}><div className="adm-shell" dir="rtl">
     <aside className="adm-rail">
       <a href="/admin" className="adm-brand" aria-label="سنيكز، نظرة عامة">
         <span><Activity aria-hidden="true" /></span>
@@ -64,12 +68,12 @@ export function AdminPortal({ children }: { children: ReactNode }) {
     </aside>
     <div className="adm-main">
       <header className="adm-top">
-        <div className="adm-environment" title="سجلات الإدارة من الموقع مباشرة. رصيد اللعب والسحب تجريبيان.">
-          <span aria-hidden="true" />رصيد اللعب تجريبي
+        <div className="adm-environment" title={account.mode === "live" ? "المحافظ والمعاملات الفعلية" : "رصيد اللعب والسحب تجريبيان"}>
+          <span aria-hidden="true" />{account.mode === "live" ? "الوضع الفعلي" : "رصيد اللعب تجريبي"}
         </div>
         <div className="adm-identity" title={account.email ?? account.display_name}><ShieldCheck aria-hidden="true" /><bdi>{account.display_name}</bdi></div>
       </header>
       <main className="adm-content">{children}</main>
     </div>
-  </div>;
+  </div></AdminModeContext>;
 }

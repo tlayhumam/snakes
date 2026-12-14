@@ -66,6 +66,7 @@ class LedgerEntry(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     kind: Mapped[str] = mapped_column(String(40), index=True)
+    mode: Mapped[str] = mapped_column(String(12), default="demo", server_default="demo", index=True)
     amount_micros: Mapped[int] = mapped_column(BigInteger, default=0)
     idempotency_key: Mapped[str] = mapped_column(String(96), unique=True)
     round_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
@@ -98,6 +99,7 @@ class Round(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     tier_cents: Mapped[int] = mapped_column(Integer, index=True)
     state: Mapped[str] = mapped_column(String(20), default="waiting", index=True)
+    mode: Mapped[str] = mapped_column(String(12), default="demo", server_default="demo", index=True)
     duration_seconds: Mapped[int] = mapped_column(Integer, default=300)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -159,7 +161,12 @@ class Withdrawal(Base):
     fee_micros: Mapped[int] = mapped_column(BigInteger, default=0)
     method: Mapped[str] = mapped_column(String(30))
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    mode: Mapped[str] = mapped_column(String(12), default="demo", server_default="demo", index=True)
+    destination: Mapped[str | None] = mapped_column(String(250), nullable=True)
+    request_key: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    payout_reference: Mapped[str | None] = mapped_column(String(250), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (UniqueConstraint("user_id", "request_key", name="uq_withdrawal_request"),)
 
 
 class ReferralReward(Base):
