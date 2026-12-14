@@ -34,6 +34,9 @@ BOOST_SECONDS = 5
 BODY_COLLISION_GRACE_SECONDS = 5
 CASHOUT_SECONDS = 5
 WALL_MARGIN = 10
+BOT_WALL_BUFFER = 75
+BOT_WALL_LOOKAHEAD = .95
+BOT_TURN_RATE = 3.6
 SNK_COIN_MICROS = 30_000
 STAR_COUNT = 8
 DISCONNECT_GRACE_SECONDS = 5
@@ -487,8 +490,9 @@ class GameRoom:
         now = time.monotonic()
         for snake in self.snakes.values():
             if not snake.alive: continue
-            if snake.is_bot: snake.angle += random.uniform(-0.11, 0.11)
             speed = BOOST_SPEED if snake.speed_active_until > now else BASE_SPEED
+            if snake.is_bot:
+                self._steer_bot(snake, speed, dt)
             snake.x += math.cos(snake.angle) * speed * dt
             snake.y += math.sin(snake.angle) * speed * dt
             snake.body.append((snake.x, snake.y))
@@ -533,6 +537,37 @@ class GameRoom:
                 await self._eliminate(victim, killer, reason="snake" if killer else "wall")
         finally:
             self._pending_deaths.clear()
+
+    @staticmethod
+    def _steer_bot(snake: SnakeState, speed: float, dt: float) -> None:
+        wander = snake.angle + random.uniform(-.11, .11)
+        dx, dy = math.cos(wander), math.sin(wander)
+        lookahead = speed * BOT_WALL_LOOKAHEAD
+        edge = WALL_MARGIN + BOT_WALL_BUFFER
+
+        def needs_turn(position: float, direction: float, limit: float) -> bool:
+            ahead = position + direction * lookahead
+            # Keep turning inward if the bot is already skimming a wall.
+            return (ahead < edge or ahead > limit - edge
+                    or (position < edge and direction < .25)
+                    or (position > limit - edge and direction > -.25))
+
+        target = wander
+        if needs_turn(snake.x, dx, ARENA_WIDTH) or needs_turn(snake.y, dy, ARENA_HEIGHT):
+            # Use both nearby walls to choose a consistent turn around corners.
+            corner = edge + lookahead
+            if snake.x < corner:
+                dx = 1
+            elif snake.x > ARENA_WIDTH - corner:
+                dx = -1
+            if snake.y < corner:
+                dy = 1
+            elif snake.y > ARENA_HEIGHT - corner:
+                dy = -1
+            target = math.atan2(dy, dx)
+        turn = math.remainder(target - snake.angle, math.tau)
+        limit = BOT_TURN_RATE * dt
+        snake.angle = (snake.angle + max(-limit, min(limit, turn))) % math.tau
 
     def _sync_hourly_coins(self) -> None:
         now = time.time()

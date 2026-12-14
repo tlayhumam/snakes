@@ -1,5 +1,7 @@
 import math
 
+import pytest
+
 from app.game import (
     ARENA_HEIGHT, ARENA_WIDTH, BASE_SPEED, BODY_COLLISION_GRACE_SECONDS, BOOST_SPEED, BOT_PALETTE,
     SPAWN_COLUMNS, SPAWN_ROWS, WALL_MARGIN, GameRoom, Pickup,
@@ -59,15 +61,20 @@ async def test_opening_grace_protects_body_contact_but_walls_are_lethal(monkeypa
     room.state = "running"
     runner = room._new_snake("runner", "Runner", None, True)
     rival = room._new_snake("rival", "Rival", None, True)
-    wall = room._new_snake("wall", "Wall", None, True)
-    runner.x, runner.y, runner.angle = 100, 100, 0
+    wall = room._new_snake("wall", "Wall", "u1", False)
+    runner.x, runner.y, runner.angle = 1000, 500, 0
     runner.body = [(runner.x, runner.y)]
-    rival.x, rival.y, rival.angle = 130, 210, 0
-    rival.body = [(110, 100)] + [(130, 210)] * 8
+    rival.x, rival.y, rival.angle = 1030, 610, 0
+    rival.body = [(1010, 500)] + [(1030, 610)] * 8
     wall.x, wall.y, wall.angle = ARENA_WIDTH - WALL_MARGIN - 1, 140, 0
     wall.body = [(wall.x, wall.y)]
     room.snakes = {snake.id: snake for snake in (runner, rival, wall)}
     monkeypatch.setattr("app.game.random.uniform", lambda low, high: (low + high) / 2)
+
+    async def skip_wall_death_persistence(_callback):
+        pass
+
+    monkeypatch.setattr("app.game.run_transaction", skip_wall_death_persistence)
 
     await room._simulate(1 / 20, allow_body_collisions=False)
     assert runner.alive
@@ -76,6 +83,38 @@ async def test_opening_grace_protects_body_contact_but_walls_are_lethal(monkeypa
     await room._simulate(1 / 20)
     assert runner.death_reason == "snake"
     assert rival.kills == 1
+
+
+@pytest.mark.parametrize(
+    ("x", "y", "angle"),
+    [
+        (90, ARENA_HEIGHT / 2, math.pi),
+        (ARENA_WIDTH - 90, ARENA_HEIGHT / 2, 0),
+        (ARENA_WIDTH / 2, 90, -math.pi / 2),
+        (ARENA_WIDTH / 2, ARENA_HEIGHT - 90, math.pi / 2),
+        (ARENA_WIDTH - 90, ARENA_HEIGHT - 90, math.pi / 4),
+        (ARENA_WIDTH - 113.6, 89.4, math.radians(269)),
+    ],
+)
+async def test_bot_steers_away_from_walls_at_playing_speed(monkeypatch, x, y, angle):
+    room = GameRoom("border-turn", 1)
+    room.state = "running"
+    bot = room._new_snake("bot", "Bot", None, True)
+    bot.x, bot.y, bot.angle = x, y, angle
+    bot.body = [(x, y)]
+    room.snakes[bot.id] = bot
+    monkeypatch.setattr("app.game.random.uniform", lambda low, high: (low + high) / 2)
+    step = 1 / 20
+
+    for _ in range(50):
+        previous = (bot.x, bot.y)
+        await room._simulate(step, allow_body_collisions=False)
+        assert bot.alive
+        assert WALL_MARGIN <= bot.x <= ARENA_WIDTH - WALL_MARGIN
+        assert WALL_MARGIN <= bot.y <= ARENA_HEIGHT - WALL_MARGIN
+        assert math.isclose(math.dist((bot.x, bot.y), previous), BASE_SPEED * step)
+
+    assert math.cos(bot.angle - angle) < .9
 
 
 async def test_round_uses_normal_and_boosted_movement_speeds():
