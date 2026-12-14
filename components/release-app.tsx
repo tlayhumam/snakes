@@ -282,7 +282,9 @@ function Auth({ register, next, gated, referral, onOpen }: { register: boolean; 
   };
   return <Panel title={register ? "إنشاء حساب" : "تسجيل الدخول"} icon={<UserRound />} onHome={() => onOpen("/")}>
     <div className="release-auth-body">
-      {gated && <p className="release-inline-notice">أنشئ حساباً أو سجّل الدخول للمتابعة.</p>}
+      {register
+        ? <p className="release-inline-notice">٥٠ تذكرة مجانية لجولات <bdi>$0.01</bdi> عند إنشاء الحساب.</p>
+        : gated && <p className="release-inline-notice">سجّل الدخول للمتابعة.</p>}
       <form className="release-auth-form" onSubmit={submit}>
         {register && <label>الاسم الكامل<input name="display_name" autoComplete="name" minLength={2} maxLength={60} required /></label>}
         {register && <div className="release-contact-select" role="group" aria-label="طريقة إنشاء الحساب">

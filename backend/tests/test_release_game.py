@@ -16,6 +16,7 @@ class Socket:
     def __init__(self):
         self.messages = []
         self.changed = asyncio.Event()
+        self.closed = None
 
     async def send_json(self, message):
         self.messages.append(message)
@@ -23,6 +24,9 @@ class Socket:
 
     async def send_text(self, message):
         await self.send_json(json.loads(message))
+
+    async def close(self, code):
+        self.closed = code
 
     async def wait_for_event(self, message_type, **fields):
         async with asyncio.timeout(1):
@@ -46,21 +50,30 @@ def test_round_capacity_defaults_to_thirty_with_two_player_override(monkeypatch)
     assert Settings(_env_file=None).round_capacity == 2
 
 
-async def test_waiting_room_shares_human_count_and_cancels_without_reserving(monkeypatch):
+async def test_countdown_waits_for_minimum_and_resets_after_cancellation(monkeypatch):
     async def unexpected_reservation(*args):
         raise AssertionError("Waiting or cancelling must not charge an entry")
 
     monkeypatch.setattr("app.game.run_transaction", unexpected_reservation)
-    room_settings(monkeypatch, 3)
-    room = GameRoom("round", 50)
-    first, second = Socket(), Socket()
+    room_settings(monkeypatch, 4)
+    room = GameRoom("round", 50, minimum=3)
+    first, second, third = Socket(), Socket(), Socket()
     assert await room.enqueue(first, QueuedPlayer("p1", "u1"))
     assert await room.enqueue(second, QueuedPlayer("p2", "u2"))
-    await first.wait_for_event("queue.status", players=2, participant_id="p1")
-    await second.wait_for_event("queue.status", players=2, participant_id="p2")
+    await first.wait_for_event("queue.status", players=2, minimum=3, starts_in=None, participant_id="p1")
+    assert room.queue_deadline is None
+    assert await room.enqueue(third, QueuedPlayer("p3", "u3"))
+    active = await first.wait_for_event("queue.status", players=3, minimum=3)
+    assert 0 < active["starts_in"] <= 10
+    first_deadline = room.queue_deadline
     assert await room.cancel("p2")
     await second.wait_for_event("queue.cancelled")
-    await first.wait_for_event("queue.status", players=1)
+    await first.wait_for_event("queue.status", players=2, starts_in=None)
+    assert room.queue_deadline is None
+    assert await room.enqueue(second, QueuedPlayer("p2", "u2"))
+    assert room.queue_deadline > first_deadline
+    assert await room.cancel("p2")
+    assert await room.cancel("p3")
     assert await room.cancel("p1")
     await asyncio.wait_for(room.queue_task, 1)
     assert room.state == "cancelled"
@@ -70,11 +83,14 @@ async def test_waiting_room_shares_human_count_and_cancels_without_reserving(mon
 @pytest.mark.parametrize("capacity", (2, 30))
 async def test_round_uses_stable_player_id_and_authoritative_results(monkeypatch, capacity):
     design = {"kind": "flag", "country": "TR"}
+    entrants = min(capacity, 5)
 
     async def start_reservation(callback):
         profile = SimpleNamespace(primary_color="#c01065", secondary_color="#c0f0a0", pattern="stars", design=design)
         return [
-            (SimpleNamespace(id="p1", user_id="u1", display_name="لاعب", bounty_micros=250_000), profile, 1_000_000),
+            (SimpleNamespace(id=f"p{index}", user_id=f"u{index}", display_name=f"Player {index}", bounty_micros=250_000),
+             profile if index == 1 else None, 1_000_000)
+            for index in range(1, entrants + 1)
         ], {}, 60
 
     async def hold_simulation(room):
@@ -84,12 +100,13 @@ async def test_round_uses_stable_player_id_and_authoritative_results(monkeypatch
     monkeypatch.setattr(GameRoom, "_game_loop", hold_simulation)
     room_settings(monkeypatch, capacity)
     room = GameRoom("round", 50)
-    socket = Socket()
-    assert await room.enqueue(socket, QueuedPlayer("p1", "u1"))
+    for index in range(1, entrants + 1):
+        assert await room.enqueue(Socket(), QueuedPlayer(f"p{index}", f"u{index}"))
+    socket = room.websockets["p1"]
     room.queue_deadline = 0
     room.queue_changed.set()
-    start = await socket.wait_for_event("match.start", human_players=1, participant_id="p1")
-    assert start["players"] == capacity
+    start = await socket.wait_for_event("match.start", human_players=entrants, participant_id="p1")
+    assert start["players"] == entrants
     assert (start["arena_width"], start["arena_height"]) == (2380, 1360)
     assert start["duration"] == 60
     assert start["body_collision_grace_seconds"] == 5
@@ -98,12 +115,14 @@ async def test_round_uses_stable_player_id_and_authoritative_results(monkeypatch
     assert start["balance_micros"] == 1_000_000
     assert start["snake_designs"] == {"p1": design}
     initial_snapshot = await socket.wait_for_event("snapshot")
+    assert initial_snapshot["remaining_seconds"] == 60
     assert "snake_designs" not in initial_snapshot
     assert all("design" not in snake for snake in initial_snapshot["snakes"])
+    assert len(initial_snapshot["snakes"]) == entrants
+    assert not any(snake["is_bot"] for snake in initial_snapshot["snakes"])
     await asyncio.wait_for(room.queue_task, 1)
     assert room.snakes["p1"].bounty_micros == 250_000
     assert (room.snakes["p1"].color, room.snakes["p1"].accent, room.snakes["p1"].pattern) == ("#c01065", "#c0f0a0", "stars")
-    assert sum(snake.is_bot for snake in room.snakes.values()) == capacity - 1
     room.snakes["p1"].round_score_micros = 200_000
     room.snakes["p1"].kills = 2
     settled = []
@@ -112,7 +131,7 @@ async def test_round_uses_stable_player_id_and_authoritative_results(monkeypatch
         settled.append(callback)
 
     monkeypatch.setattr("app.game.run_transaction", capture_settlement)
-    await room.finish()
+    await room.finish(time_expired=True)
     await room.finish()
     result = await socket.wait_for_event("round_complete")
     assert len(settled) == 1
@@ -123,7 +142,7 @@ async def test_round_uses_stable_player_id_and_authoritative_results(monkeypatch
     assert result["player"]["participant_id"] == "p1"
     assert result["player"]["rank"] == 1
     assert result["player"]["earnings_micros"] == 0
-    assert result["player"]["refunded_bounty_micros"] == 250_000
+    assert "refunded_bounty_micros" not in result["player"]
     assert result["player"]["segments"] == 28
 
 
@@ -149,7 +168,26 @@ async def test_two_human_players_start_without_waiting_or_adding_bots(monkeypatc
     await second.wait_for_event("match.start", human_players=2, players=2, participant_id="p2", balance_micros=200_000)
     await asyncio.wait_for(room.queue_task, 1)
     assert set(room.snakes) == {"p1", "p2"}
-    assert not any(snake.is_bot for snake in room.snakes.values())
+
+
+async def test_queue_returns_to_waiting_if_revalidation_loses_its_minimum(monkeypatch):
+    async def start_reservation(callback):
+        raise game.InsufficientEntrants({"p2": "الرصيد غير كافٍ"}, 60)
+
+    monkeypatch.setattr("app.game.run_transaction", start_reservation)
+    room_settings(monkeypatch, 2)
+    room = GameRoom("round", 1)
+    first, second = Socket(), Socket()
+    assert await room.enqueue(first, QueuedPlayer("p1", "u1"))
+    assert await room.enqueue(second, QueuedPlayer("p2", "u2"))
+    await second.wait_for_event("error", code="entry_rejected")
+    await first.wait_for_event("queue.status", players=1, minimum=2, starts_in=None)
+    assert second.closed == 4409
+    assert room.state == "waiting"
+    assert room.queue_deadline is None
+    assert not room.snakes
+    assert await room.cancel("p1")
+    await asyncio.wait_for(room.queue_task, 1)
 
 
 async def test_snapshot_backpressure_stays_local_and_preserves_event_order():
@@ -191,7 +229,7 @@ async def test_snapshot_backpressure_stays_local_and_preserves_event_order():
 def round_settlements(monkeypatch):
     round_row = SimpleNamespace(state="running")
     participants = {}
-    drops, banked, refunds = [], [], []
+    drops, banked, survivor_settlements, fund_settlements = [], [], [], []
 
     class Database:
         async def get(self, model, key, *, with_for_update=False):
@@ -210,23 +248,30 @@ def round_settlements(monkeypatch):
     async def bank_round_progress(db, participant_id, score_micros, stars, coins):
         banked.append((participant_id, score_micros))
 
-    async def refund_survivor(db, participant_id):
-        refunds.append(participant_id)
+    async def settle_round_survivor(db, participant_id, score_micros, stars, coins, kills, *, payout):
+        survivor_settlements.append((participant_id, score_micros, payout))
+        return score_micros if payout else 0
+
+    async def settle_round_fund(db, round_id):
+        fund_settlements.append(round_id)
+        return 0
 
     monkeypatch.setattr(game, "run_transaction", transaction)
     monkeypatch.setattr(game, "record_star_drop", record_star_drop)
     monkeypatch.setattr(game, "bank_round_progress", bank_round_progress)
-    monkeypatch.setattr(game, "refund_survivor", refund_survivor)
+    monkeypatch.setattr(game, "settle_round_survivor", settle_round_survivor)
+    monkeypatch.setattr(game, "settle_round_fund", settle_round_fund)
     monkeypatch.setattr(game.GameRoom, "_sync_hourly_coins", lambda room: None)
-    monkeypatch.setattr(game.random, "random", lambda: 1.0)
-    return SimpleNamespace(row=round_row, participants=participants, drops=drops, banked=banked, refunds=refunds)
+    return SimpleNamespace(
+        row=round_row, participants=participants, drops=drops, banked=banked,
+        survivors=survivor_settlements, fund=fund_settlements,
+    )
 
 
-@pytest.mark.parametrize("bot_wins", (False, True))
-async def test_last_survivor_ends_round_and_settles_immediately(round_settlements, bot_wins):
+async def test_last_survivor_ends_round_and_pays_only_collected_stars(round_settlements):
     room = GameRoom("round", 50)
-    winner = room._new_snake("winner", "Winner", None if bot_wins else "u1", bot_wins)
-    loser = room._new_snake("loser", "Loser", "u2", False)
+    winner = room._new_snake("winner", "Winner", "u1")
+    loser = room._new_snake("loser", "Loser", "u2")
     winner.x, winner.y, winner.angle = 250, 250, 0
     winner.round_score_micros = 18_000
     loser.x, loser.y, loser.angle = 1, 150, math.pi
@@ -234,9 +279,7 @@ async def test_last_survivor_ends_round_and_settles_immediately(round_settlement
     room.state = "running"
     room.started_at = game.time.monotonic()
     room.snakes = {snake.id: snake for snake in (winner, loser)}
-    room.websockets = {"loser": Socket()}
-    if not bot_wins:
-        room.websockets["winner"] = Socket()
+    room.websockets = {"loser": Socket(), "winner": Socket()}
 
     await asyncio.wait_for(room._game_loop(), 1)
 
@@ -246,24 +289,39 @@ async def test_last_survivor_ends_round_and_settles_immediately(round_settlement
     result = await loser_socket.wait_for_event("round_complete", end_reason="last_survivor", winner_id=winner.id)
     await loser_socket.wait_for_event("round.end", end_reason="last_survivor", winner_id=winner.id)
     assert result["top_three"][0]["participant_id"] == winner.id
-    assert result["top_three"][0]["is_bot"] == bot_wins
     assert result["player"]["survived"] is False
-    assert result["player"]["refunded_bounty_micros"] == 0
     assert round_settlements.drops == [(None, loser.id, loser.bounty_micros + 12_000)]
-    expected_banked = [(loser.id, 0)]
-    if not bot_wins:
-        expected_banked.insert(0, (winner.id, 18_000))
-        winner_result = await room.websockets["winner"].wait_for_event("round_complete")
-        assert winner_result["player"]["refunded_bounty_micros"] == winner.bounty_micros
-    assert round_settlements.banked == expected_banked
-    assert round_settlements.refunds == ([] if bot_wins else [winner.id])
+    winner_result = await room.websockets["winner"].wait_for_event("round_complete")
+    assert winner_result["player"]["earnings_micros"] == 18_000
+    assert round_settlements.banked == [(loser.id, 0)]
+    assert round_settlements.survivors == [(winner.id, 18_000, True)]
+    assert round_settlements.fund == [room.round_id]
+
+
+async def test_time_cap_forfeits_all_unsettled_values(round_settlements):
+    room = GameRoom("round", 50)
+    room.state = "running"
+    room.started_at = game.time.monotonic() - room.duration
+    for pid in ("p1", "p2"):
+        snake = room._new_snake(pid, pid, "u" + pid)
+        snake.round_score_micros = 75_000
+        room.snakes[pid] = snake
+        room.websockets[pid] = Socket()
+
+    await asyncio.wait_for(room._game_loop(), 1)
+
+    for socket in room.websockets.values():
+        result = await socket.wait_for_event("round_complete", end_reason="time_limit", winner_id=None)
+        assert result["player"]["earnings_micros"] == 0
+    assert round_settlements.survivors == [("p1", 0, False), ("p2", 0, False)]
+    assert round_settlements.fund == [room.round_id]
 
 
 async def test_simultaneous_collisions_eliminate_both_before_settling(monkeypatch, round_settlements):
     monkeypatch.setattr(game, "BODY_COLLISION_GRACE_SECONDS", 0)
     room = GameRoom("round", 1)
-    first = room._new_snake("p1", "First", "u1", False)
-    second = room._new_snake("p2", "Second", "u2", False)
+    first = room._new_snake("p1", "First", "u1")
+    second = room._new_snake("p2", "Second", "u2")
     first.x, first.y, first.angle = 150, 150, 0
     second.x, second.y, second.angle = 200, 200, 0
     travel = game.BASE_SPEED / 20
@@ -288,24 +346,25 @@ async def test_simultaneous_collisions_eliminate_both_before_settling(monkeypatc
         (first.id, second.id, second.bounty_micros),
     ]
     assert round_settlements.banked == [(first.id, 0), (second.id, 0)]
-    assert round_settlements.refunds == []
+    assert round_settlements.survivors == []
+    assert round_settlements.fund == [room.round_id]
     assert [row.kills for row in round_settlements.participants.values()] == [1, 1]
 
 
 async def test_last_survivor_cannot_buy_power_during_final_tick(monkeypatch, round_settlements):
     room = GameRoom("round", 1)
-    winner = room._new_snake("winner", "Winner", "u1", False)
+    winner = room._new_snake("winner", "Winner", "u1")
     winner.x, winner.y, winner.angle = 250, 250, 0
     room.snakes[winner.id] = winner
-    for pid in ("bot1", "bot2"):
-        bot = room._new_snake(pid, pid, None, True)
-        bot.x, bot.y, bot.angle = 1, 150, math.pi
-        room.snakes[pid] = bot
+    for pid in ("loser1", "loser2"):
+        snake = room._new_snake(pid, pid, "u" + pid)
+        snake.x, snake.y, snake.angle = 1, 150, math.pi
+        room.snakes[pid] = snake
     purchase_blocked = []
 
     async def broadcast(event):
-        if event["type"] == "elimination" and event["victim_id"] == "bot1":
-            assert room.snakes["bot2"].alive
+        if event["type"] == "elimination" and event["victim_id"] == "loser1":
+            assert room.snakes["loser2"].alive
             with pytest.raises(HTTPException) as rejection:
                 await room.activate_power(winner.id, "speed", str(uuid4()), held=False)
             assert rejection.value.status_code == 409
@@ -319,7 +378,7 @@ async def test_last_survivor_cannot_buy_power_during_final_tick(monkeypatch, rou
 
     assert purchase_blocked == [True]
     assert room.state == "complete"
-    assert round_settlements.refunds == [winner.id]
+    assert round_settlements.survivors == [(winner.id, 0, True)]
 
 
 @pytest.fixture
@@ -329,8 +388,8 @@ def cashout_room(monkeypatch, round_settlements):
     room = GameRoom("cashout-round", 50)
     room.state = "running"
     room.started_at = clock.now
-    player = room._new_snake("p1", "Player", "u1", False)
-    opponent = room._new_snake("p2", "Opponent", "u2", False)
+    player = room._new_snake("p1", "Player", "u1")
+    opponent = room._new_snake("p2", "Opponent", "u2")
     player.x, player.y, player.angle = 240, 240, 0
     player.body = [(player.x, player.y)]
     opponent.x, opponent.y, opponent.angle = 400, 400, 0
@@ -349,7 +408,7 @@ async def test_cashout_locks_controls_and_pays_once_after_five_seconds(monkeypat
 
     async def settle_cashout(db, participant_id, score, stars, coins, kills):
         payouts.append((participant_id, score, stars, coins, kills))
-        return economy.CashoutReceipt(score + player.bounty_micros, score, 1_000_000, 20_000)
+        return economy.CashoutReceipt(score, score, 1_000_000, 20_000)
 
     monkeypatch.setattr(game, "settle_cashout", settle_cashout)
     request_id = str(uuid4())
@@ -365,6 +424,8 @@ async def test_cashout_locks_controls_and_pays_once_after_five_seconds(monkeypat
     clock.now = room.started_at + 5
     assert room.snapshot(5)["cashout_available"]
     assert room.snapshot(5)["opening_grace_remaining_seconds"] == 0
+    with pytest.raises(HTTPException):
+        await room.request_cashout(opponent.id, str(uuid4()))
     player.speed_active_until = player.magnet_active_until = 107.0
     player.held_speed_request_id = str(uuid4())
     player.camera_active = True
@@ -372,7 +433,8 @@ async def test_cashout_locks_controls_and_pays_once_after_five_seconds(monkeypat
     assert started["type"] == "cashout.started"
     assert started["remaining_seconds"] == 5
     player_snapshot = room.snapshot(5)["snakes"][0]
-    assert player_snapshot["cashout_value_micros"] == player.round_score_micros + player.bounty_micros
+    assert player_snapshot["cashout_value_micros"] == player.round_score_micros
+    assert player_snapshot["loot_value_micros"] == player.round_score_micros + player.bounty_micros
     assert player_snapshot["cashout_remaining_seconds"] == 5
     assert all(player_snapshot["powers"].values())
     room.release_power(player.id, "speed", player.held_speed_request_id)
@@ -400,13 +462,14 @@ async def test_cashout_locks_controls_and_pays_once_after_five_seconds(monkeypat
     await asyncio.wait_for(room._game_loop(), 1)
     receipt = await room.websockets[player.id].wait_for_event("cashout.complete", request_id=request_id)
     assert receipt["player"]["cashed_out"]
-    assert receipt["payout_micros"] == 70_000 + player.bounty_micros
+    assert receipt["payout_micros"] == 70_000
     assert await room.request_cashout(player.id, request_id) == receipt
     assert not player.alive
     assert payouts == [(player.id, 70_000, 3, 2, 0)]
     assert round_settlements.drops == [(None, opponent.id, opponent.bounty_micros)]
     assert round_settlements.banked == [(opponent.id, 0)]
-    assert round_settlements.refunds == []
+    assert round_settlements.survivors == []
+    assert round_settlements.fund == [room.round_id]
     assert all(event["type"] != "round_complete" for event in room.websockets[player.id].messages)
 
 
@@ -432,8 +495,8 @@ async def test_cashout_crash_on_payout_tick_drops_stars_and_loses_coins(monkeypa
     assert await room.request_cashout(player.id, request_id) == failed
     assert player.collected_snk_coins == 0
     assert round_settlements.drops == [(opponent.id if reason == "snake" else None, player.id, player.bounty_micros + 70_000)]
-    assert round_settlements.banked == [(player.id, 0), (opponent.id, 0)]
-    assert round_settlements.refunds == [opponent.id]
+    assert round_settlements.banked == [(player.id, 0)]
+    assert round_settlements.survivors == [(opponent.id, 0, True)]
     assert sum(pickup.value_micros for pickup in room.pickups.values()) == player.bounty_micros + 70_000
 
 
@@ -457,6 +520,9 @@ async def test_cashout_settlement_credits_only_demo_balance_and_deduplicates(mon
             assert model is game.Participant and key == participant.id and with_for_update
             return participant
 
+        async def execute(self, query):
+            return SimpleNamespace(one=lambda: (250_000, 0))
+
         def add(self, entry):
             ledger.append(entry)
 
@@ -469,14 +535,12 @@ async def test_cashout_settlement_credits_only_demo_balance_and_deduplicates(mon
     receipt = await economy.settle_cashout(db, participant.id, 80_000, 2, 3, 1)
     duplicate = await economy.settle_cashout(db, participant.id, 5_000_000, 19, 27, 8)
 
-    assert receipt == duplicate == economy.CashoutReceipt(330_000, 80_000, 1_330_000, 85_000)
+    assert receipt == duplicate == economy.CashoutReceipt(80_000, 80_000, 1_080_000, 165_000)
     assert participant.state == "cashed_out"
     assert (participant.kills, participant.round_score_micros, participant.collected_stars, participant.collected_snk_coins) == (1, 80_000, 2, 3)
     assert wallet.hosted_deposit_micros == 10_000_000
     assert wallet.snk_coin_micros == 120_000
-    assert [(entry.kind, entry.amount_micros) for entry in ledger] == [
-        ("survivor_refund", 250_000), ("round_cashout", 80_000),
-    ]
+    assert [(entry.kind, entry.amount_micros) for entry in ledger] == [("round_cashout", 80_000)]
 
 
 async def test_arena_power_debits_demo_balance_once_without_inventory(monkeypatch):
@@ -515,9 +579,9 @@ async def test_arena_power_debits_demo_balance_once_without_inventory(monkeypatc
 
 async def test_speed_tap_and_held_release_have_a_single_bounded_purchase(monkeypatch):
     room = GameRoom("round", 1)
-    snake = room._new_snake("p1", "Player", "u1", False)
-    bot = room._new_snake("bot", "Bot", None, True)
-    room.snakes = {snake.id: snake, bot.id: bot}
+    snake = room._new_snake("p1", "Player", "u1")
+    opponent = room._new_snake("p2", "Opponent", "u2")
+    room.snakes = {snake.id: snake, opponent.id: opponent}
     clock = SimpleNamespace(now=100.0)
     monkeypatch.setattr(game, "time", SimpleNamespace(monotonic=lambda: clock.now))
     charges = set()
@@ -553,10 +617,10 @@ async def test_speed_tap_and_held_release_have_a_single_bounded_purchase(monkeyp
     assert room._snake_snapshot(snake, clock.now)["powers"]["speed"]
     room.release_power(snake.id, "speed", held)
     assert not room._snake_snapshot(snake, clock.now)["powers"]["speed"]
-    bot.alive = False
+    opponent.alive = False
     with pytest.raises(HTTPException):
         await room.activate_power(snake.id, "speed", str(uuid4()), held=False)
-    bot.alive = True
+    opponent.alive = True
     snake.alive = False
     with pytest.raises(HTTPException):
         await room.activate_power(snake.id, "speed", str(uuid4()), held=True)

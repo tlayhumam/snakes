@@ -1,0 +1,132 @@
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import create_engine, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
+
+from app import economy, main
+from app.database import Base, get_db
+from app.models import AppSetting, LedgerEntry, Round, Tier, User, Wallet
+from app.security import current_user
+
+
+@pytest.fixture
+def economy_session():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine, expire_on_commit=False) as database:
+        yield database, AsyncMock(spec=AsyncSession, wraps=database)
+    engine.dispose()
+
+
+def create_player(database, identity, *, role="player", tickets=0, balance=100_000):
+    user = User(id=identity, display_name=identity, password_hash="hash", referral_code=identity, role=role)
+    wallet = Wallet(user_id=user.id, tickets_1=tickets, balance_micros=balance, hosted_deposit_micros=1_000_000)
+    database.add_all([user, wallet])
+    return user, wallet
+
+
+async def test_paid_and_ticket_bounties_conserve_round_value(economy_session):
+    database, db = economy_session
+    alice, alice_wallet = create_player(database, "alice", tickets=50, balance=0)
+    bob, bob_wallet = create_player(database, "bob")
+    clara, clara_wallet = create_player(database, "clara")
+    database.add_all([Tier(cents=1, label_ar="مبتدئ"), Round(id="round", tier_cents=1, state="running")])
+    database.flush()
+    a = await economy.reserve_entry(db, alice, "round", 1, participant_id="a")
+    b = await economy.reserve_entry(db, bob, "round", 1, participant_id="b")
+    c = await economy.reserve_entry(db, clara, "round", 1, participant_id="c")
+    assert (a.entry_source, a.bounty_micros, a.platform_micros) == ("ticket", 5_000, 0)
+    assert (b.entry_source, b.bounty_micros, b.platform_micros) == ("cash", 5_000, 5_000)
+    assert (alice_wallet.balance_micros, alice_wallet.tickets_1) == (0, 49)
+    assert (bob_wallet.balance_micros, clara_wallet.balance_micros) == (90_000, 90_000)
+
+    await economy.record_star_drop(db, "round", a.id, b.id, b.bounty_micros)
+    receipt = await economy.settle_cashout(db, a.id, 3_000, 3, 0, 1)
+    assert receipt.payout_micros == alice_wallet.balance_micros == 3_000
+    assert await economy.settle_round_survivor(db, c.id, 2_000, 2, 0, 0, payout=True) == 2_000
+    assert await economy.settle_round_survivor(db, c.id, 2_000, 2, 0, 0, payout=True) == 2_000
+    assert clara_wallet.balance_micros == 92_000
+    assert alice_wallet.hosted_deposit_micros == 1_000_000
+    assert alice_wallet.permanent_score_micros == 3_000
+    assert clara_wallet.permanent_score_micros == 2_000
+
+    assert await economy.settle_round_fund(db, "round") == 10_000
+    assert await economy.settle_round_fund(db, "round") == 10_000
+    rows = database.scalars(select(LedgerEntry).where(LedgerEntry.round_id == "round")).all()
+    assert len([row for row in rows if row.kind == "round_fund"]) == 1
+    assert len([row for row in rows if row.kind == "round_winner_payout"]) == 1
+    assert sum(row.amount_micros for row in rows) == 0
+
+
+async def test_timeout_forfeits_all_star_value_to_fund(economy_session):
+    database, db = economy_session
+    user, wallet = create_player(database, "player")
+    database.add_all([Tier(cents=1, label_ar="مبتدئ"), Round(id="round", tier_cents=1, state="running")])
+    database.flush()
+    participant = await economy.reserve_entry(db, user, "round", 1, participant_id="p")
+    with pytest.raises(RuntimeError, match="Invalid bounty payout"):
+        await economy.settle_cashout(db, participant.id, 5_001, 1, 0, 0)
+    assert participant.state == "alive"
+    assert await economy.settle_round_survivor(db, participant.id, 3_000, 3, 1, 0, payout=False) == 0
+    assert participant.state == "timed_out"
+    assert participant.round_score_micros == wallet.permanent_score_micros == 0
+    assert wallet.balance_micros == 90_000
+    assert wallet.snk_coin_micros == 30_000
+    assert await economy.settle_round_fund(db, "round") == 5_000
+
+
+async def test_higher_tier_requires_confirmed_demo_deposit(economy_session):
+    database, db = economy_session
+    user, wallet = create_player(database, "player")
+    database.add_all([Tier(cents=10, label_ar="عادي"), Round(id="round", tier_cents=10, state="running")])
+    database.flush()
+    with pytest.raises(HTTPException) as unfunded:
+        await economy.reserve_entry(db, user, "round", 10)
+    assert unfunded.value.status_code == 403
+    assert not user.has_funded
+    assert wallet.hosted_deposit_micros == 1_000_000
+    assert (await economy.demo_deposit(db, user, 1_000, "coinpayments")).status == "completed"
+    assert user.has_funded
+    assert (await economy.reserve_entry(db, user, "round", 10)).entry_source == "cash"
+
+
+async def test_admin_can_change_matchmaking_minimum_without_resetting_core_settings(economy_session):
+    database, db = economy_session
+    user, _ = create_player(database, "player")
+    admin, _ = create_player(database, "operator", role="admin")
+    database.add(AppSetting(key="core", value={"round_duration_seconds": 180, "min_deposit_cents": 2_000}))
+    database.commit()
+    path = "/api/admin/config/matchmaking"
+    current_account = user
+    legacy_input = {
+        "round_duration_seconds": 240, "min_deposit_cents": 2_000, "min_withdrawal_cents": 500,
+        "withdrawal_fee_bps": 0, "shamcash_enabled": False, "coinpayments_enabled": True, "agent_enabled": True,
+    }
+
+    async def account():
+        return current_account
+
+    async def session():
+        yield db
+
+    main.app.dependency_overrides.update({current_user: account, get_db: session})
+    try:
+        transport = httpx.ASGITransport(app=main.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            assert (await client.patch(path, json={"min_round_players": 6})).status_code == 403
+            current_account = admin
+            assert (await client.get(path)).json() == {"min_round_players": 5}
+            for value in (1, 31, 5.5, True, "6"):
+                assert (await client.patch(path, json={"min_round_players": value})).status_code == 422
+            assert (await client.patch(path, json={"min_round_players": 6})).json() == {"min_round_players": 6}
+            assert database.get(AppSetting, "core").value["round_duration_seconds"] == 180
+            legacy = await client.put("/api/admin/config", json=legacy_input)
+            assert legacy.status_code == 200 and legacy.json()["min_round_players"] == 6
+            assert (await client.get("/api/lobby")).json()["min_round_players"] == 6
+    finally:
+        del main.app.dependency_overrides[current_user]
+        del main.app.dependency_overrides[get_db]

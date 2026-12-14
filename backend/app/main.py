@@ -16,9 +16,9 @@ from sqlalchemy import Integer, case, cast, func, literal_column, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .config import get_settings
+from .config import configured_min_round_players, get_settings
 from .database import SessionLocal, get_db
-from .domain import MICROS_PER_CENT, MICROS_PER_DOLLAR, display_money
+from .domain import MICROS_PER_CENT, display_money
 from .economy import (
     ARENA_POWER_PRICES_MICROS, ROULETTE_REWARDS, STORE_ITEMS, create_withdrawal, demo_deposit,
     locked_wallet, make_referral_code, purchase_store_item, spin_roulette,
@@ -31,7 +31,7 @@ from .models import (
 )
 from .payment_routes import check_demo_deposit, hosted_balance_payload, router as payment_router
 from .schemas import (
-    AdminConfigInput, DepositInput, LoginInput, RegisterInput, SettingsInput,
+    AdminConfigInput, DepositInput, LoginInput, MatchmakingConfigInput, RegisterInput, SettingsInput,
     ShopPurchaseInput, SnakeInput, VsChallengeInput, VsChallengeJoinInput,
     WithdrawalDecision, WithdrawalInput,
 )
@@ -99,7 +99,7 @@ async def register(payload: RegisterInput, response: Response, db: AsyncSession 
         referral_code=make_referral_code(),
         referred_by_id=referrer.id if referrer else None,
     )
-    bonus = {"tickets_1": 3, "spins": 3, "speed_boosts": 3, "balance_micros": MICROS_PER_DOLLAR}
+    bonus = {"tickets_1": 50, "spins": 3, "speed_boosts": 3, "balance_micros": 0}
     try:
         db.add(user)
         await db.flush()
@@ -111,7 +111,7 @@ async def register(payload: RegisterInput, response: Response, db: AsyncSession 
             db.add(ReferralReward(
                 referrer_id=referrer.id, referred_id=user.id, kind="registration", milestone_key=f"registration:{user.id}"
             ))
-        db.add(LedgerEntry(user_id=user.id, kind="registration_bonus", amount_micros=MICROS_PER_DOLLAR,
+        db.add(LedgerEntry(user_id=user.id, kind="registration_bonus", amount_micros=0,
                            idempotency_key=f"registration:{user.id}", details=bonus))
         await create_session(db, user.id, response)
         await db.commit()
@@ -190,10 +190,12 @@ def wallet_payload(wallet: Wallet) -> dict:
 async def lobby(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
     wallet = await db.get(Wallet, user.id)
     tier_rows = (await db.execute(select(Tier).order_by(Tier.cents))).scalars().all()
+    core = await db.get(AppSetting, "core")
     return {
         "wallet": wallet_payload(wallet),
         "tiers": [{"cents": t.cents, "label": t.label_ar, "enabled": t.enabled, "eligible": t.cents == 1 or user.has_funded} for t in tier_rows],
         "round_capacity": settings.round_capacity,
+        "min_round_players": min(settings.round_capacity, configured_min_round_players(core.value if core else None)),
         "demo_notice": "رصيد تجريبي — بلا قيمة نقدية",
     }
 
@@ -212,7 +214,9 @@ async def leaderboard(_: User = Depends(current_user), db: AsyncSession = Depend
             Participant.user_id,
             func.sum(Participant.earnings_micros).label("earnings"),
             func.sum(Participant.kills).label("kills"),
-            func.sum(case((Participant.state == "survived", Participant.round_score_micros), else_=0)).label("score"),
+            func.sum(case((
+                Participant.state.in_(["survived", "cashed_out"]), Participant.round_score_micros,
+            ), else_=0)).label("score"),
         )
         .join(Round, Round.id == Participant.round_id)
         .where(Round.state == "complete", Participant.user_id.is_not(None))
@@ -396,7 +400,7 @@ async def read_profile(response: Response, user: User = Depends(current_user), d
         )
         .where(
             completed, Round.ended_at.is_not(None),
-            Participant.state.in_(["survived", "eliminated", "cashed_out"]),
+            Participant.state.in_(["survived", "eliminated", "cashed_out", "timed_out"]),
         )
         .order_by(Round.ended_at.desc(), Round.id)
         .limit(20)
@@ -453,16 +457,45 @@ async def admin_metrics(_: User = Depends(admin_user), db: AsyncSession = Depend
     platform = (await db.execute(select(func.coalesce(func.sum(LedgerEntry.amount_micros), 0)).where(LedgerEntry.user_id.is_(None)))).scalar_one()
     payouts = (await db.execute(
         select(func.coalesce(func.sum(LedgerEntry.amount_micros), 0))
-        .where(LedgerEntry.kind.in_(["kill_reward", "bot_kill_reward", "round_cashout"]))
+        .where(LedgerEntry.kind.in_(["kill_reward", "bot_kill_reward", "round_cashout", "round_winner_payout"]))
     )).scalar_one()
     active = (await db.execute(select(func.count(Round.id)).where(Round.state == "running"))).scalar_one()
     return {"active_rounds": active, "rounds_by_tier": {str(tier): count for tier, count in rounds_by_tier}, "platform_micros": platform, "platform": display_money(platform), "player_payouts_micros": payouts, "player_payouts": display_money(payouts)}
 
 
+async def update_core_config(db: AsyncSession, admin: User, changes: dict) -> dict:
+    row = await db.get(AppSetting, "core", with_for_update=True) or AppSetting(key="core", value={})
+    row.value = {**(row.value if isinstance(row.value, dict) else {}), **changes}
+    db.add(row)
+    db.add(AuditEvent(
+        actor_user_id=admin.id, action="config.update", target_type="settings", target_id="core", details=changes,
+    ))
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, "تغيّرت الإعدادات، أعد المحاولة") from None
+    return row.value
+
+
 @app.put("/api/admin/config")
 async def admin_config(payload: AdminConfigInput, admin: User = Depends(admin_user), db: AsyncSession = Depends(get_db)) -> dict:
-    row = await db.get(AppSetting, "core") or AppSetting(key="core", value={}); row.value = payload.model_dump(); db.add(row)
-    db.add(AuditEvent(actor_user_id=admin.id, action="config.update", target_type="settings", target_id="core", details=payload.model_dump())); await db.commit(); return {"saved": True, **payload.model_dump()}
+    values = await update_core_config(db, admin, payload.model_dump(exclude_none=True))
+    return {"saved": True, **values}
+
+
+@app.get("/api/admin/config/matchmaking")
+async def read_matchmaking_config(_: User = Depends(admin_user), db: AsyncSession = Depends(get_db)) -> dict:
+    row = await db.get(AppSetting, "core")
+    return {"min_round_players": configured_min_round_players(row.value if row else None)}
+
+
+@app.patch("/api/admin/config/matchmaking")
+async def update_matchmaking_config(
+    payload: MatchmakingConfigInput, admin: User = Depends(admin_user), db: AsyncSession = Depends(get_db),
+) -> dict:
+    await update_core_config(db, admin, payload.model_dump())
+    return {"min_round_players": payload.min_round_players}
 
 
 @app.patch("/api/admin/withdrawals/{withdrawal_id}")

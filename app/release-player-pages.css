@@ -204,6 +204,7 @@
 .rel-profile-history tbody tr { border-top: 1px solid #a87b2f52; }
 .rel-profile-outcome { color: #bde0a7; font-weight: 750; }
 .rel-profile-outcome[data-outcome="eliminated"] { color: #fbb0a1; }
+.rel-profile-outcome[data-outcome="timed_out"] { color: #e4c194; }
 
 .rel-winners-heading { position: absolute; inset: 17% 39% auto 32.5%; text-align: center; }
 .rel-winners-heading h1 { margin: 0; color: #ffcf52; font-size: clamp(20px, 5.3cqw, 82px); line-height: 1.02; font-weight: 950; text-shadow: 0 .055em .05em #794402, 0 .12em .26em #000, 0 0 .35em #f7a93492; }

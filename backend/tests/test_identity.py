@@ -12,7 +12,6 @@ from sqlalchemy.orm import Session
 
 from app import economy, main
 from app.database import Base
-from app.domain import MICROS_PER_DOLLAR
 from app.main import app, register
 from app.models import LedgerEntry, Participant, Round, SnakeProfile, User, Wallet
 from app.schemas import DRAWING_HEX_LENGTH, LoginInput, RegisterInput, SnakeInput
@@ -75,7 +74,7 @@ async def test_auth_validation_does_not_echo_password(route):
 
 
 @pytest.mark.parametrize("contact", [{"email": "signup@example.com"}, {"phone": "+963944123456"}])
-async def test_signup_grants_one_demo_dollar_plus_existing_bonuses(contact):
+async def test_signup_grants_fifty_tickets_with_no_cash_and_keeps_other_bonuses(contact):
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
     with Session(engine, expire_on_commit=False) as database:
@@ -84,12 +83,12 @@ async def test_signup_grants_one_demo_dollar_plus_existing_bonuses(contact):
         account = await register(input_data, Response(), db)
         wallet = database.get(Wallet, account["id"])
         assert account["bonus"] == {
-            "balance_micros": MICROS_PER_DOLLAR, "tickets_1": 3, "spins": 3, "speed_boosts": 3,
+            "balance_micros": 0, "tickets_1": 50, "spins": 3, "speed_boosts": 3,
         }
         assert account["has_funded"] is False
-        assert wallet.balance_micros == MICROS_PER_DOLLAR
+        assert wallet.balance_micros == 0
         assert wallet.hosted_deposit_micros == 0
-        assert (wallet.tickets_1, wallet.spins, wallet.speed_boosts) == (3, 3, 3)
+        assert (wallet.tickets_1, wallet.spins, wallet.speed_boosts) == (50, 3, 3)
         assert database.get(SnakeProfile, account["id"]).primary_color == SnakeInput().primary == "#ffc238"
 
         with pytest.raises(HTTPException) as duplicate:
@@ -97,9 +96,9 @@ async def test_signup_grants_one_demo_dollar_plus_existing_bonuses(contact):
         assert duplicate.value.status_code == 409
         ledger = database.scalars(select(LedgerEntry).where(LedgerEntry.user_id == account["id"])).one()
         assert ledger.kind == "registration_bonus"
-        assert ledger.amount_micros == MICROS_PER_DOLLAR
+        assert ledger.amount_micros == 0
         assert ledger.idempotency_key == f"registration:{account['id']}"
-        assert wallet.balance_micros == MICROS_PER_DOLLAR
+        assert wallet.balance_micros == 0
 
 
 async def test_profile_history_and_leaderboard_use_recorded_round_results():
@@ -153,7 +152,7 @@ async def test_profile_history_and_leaderboard_use_recorded_round_results():
         ]
         assert ranking[0]["snake"] == {"primary": "#21ad72", "secondary": "#ffffff", "pattern": "bands"}
         assert ranking[1]["snake"] == SnakeInput().model_dump(exclude_none=True)
-        assert [row["round_score_micros"] for row in ranking] == [0, 2_100]
+        assert [row["round_score_micros"] for row in ranking] == [45_000, 11_100]
 
 
 async def test_profile_saves_flags_and_drawings_and_legacy_patch_preserves_them():

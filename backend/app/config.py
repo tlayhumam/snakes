@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     coinpayments_webhook_url: str | None = None
 
 
+def configured_min_round_players(value: object) -> int:
+    minimum = value.get("min_round_players") if isinstance(value, dict) else None
+    return minimum if type(minimum) is int and 2 <= minimum <= 30 else 5
+
+
 @lru_cache
 def get_settings() -> Settings:
     return Settings()

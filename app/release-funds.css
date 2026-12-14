@@ -101,6 +101,23 @@
 .funds-admin-actions .funds-action { min-height: 36px; }
 .funds-status { display: inline-block; font-size: .75rem; background: #5a411b; color: #ffdc92; padding: 3px 7px; border-radius: 6px; justify-self: start; }
 
+.funds-matchmaking {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .85fr);
+  gap: 8px 18px;
+  align-items: center;
+  margin-block-end: 12px;
+}
+.funds-matchmaking h2 { margin-block-end: 3px; }
+.funds-matchmaking .funds-message[id] { padding-block: 0; }
+.funds-matchmaking .funds-field input { font-variant-numeric: tabular-nums; }
+.funds-matchmaking .funds-action { flex: none; }
+.funds-matchmaking-retry { justify-self: start; }
+.funds-matchmaking > .funds-message:is(.success, .error) { grid-column: 1 / -1; }
+@container (max-width: 580px) {
+  .funds-matchmaking { grid-template-columns: minmax(0, 1fr); align-items: start; }
+}
+
 .funds-wallet {
   --wallet-gap: clamp(7px, 2.5cqh, 16px);
   width: min(95%, 920px);

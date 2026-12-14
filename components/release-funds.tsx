@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowDownToLine, ArrowUpFromLine, Coins, History, Home, List, Search, ShieldCheck, Wallet, WalletCards } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, Coins, History, Home, List, Search, ShieldCheck, Users, Wallet, WalletCards } from "lucide-react";
 import { dollars, money, releaseRequest, requestMessage, type Account, type WalletData } from "@/lib/release-api";
 
 type ScreenProps = { account: Account; onHome: () => void };
@@ -29,6 +29,7 @@ type AdminUser = Pick<Account, "id" | "snk_id" | "display_name" | "email" | "pho
   hosted_deposit_micros: number;
 };
 type AdminDeposit = DepositRow & { snk_id: string; display_name: string; provider_invoice_id: string | null };
+type MatchmakingConfig = { min_round_players: number };
 type Message = { text: string; tone?: "success" | "error" };
 type Operation = { fingerprint: string; key: string };
 
@@ -44,6 +45,7 @@ const ledgerNames: Record<string, string> = {
   referral_commission: "عمولة إحالة", survivor_refund: "استرداد دخول الجولة",
   round_score_banked: "نقاط الجولة", roulette_reward: "مكافأة الروليت", store_purchase: "شراء من المتجر",
   arena_power_purchase: "شراء ميزة في الجولة", round_cashout: "سحب أرباح الجولة", admin_wallet_adjustment: "تعديل إداري للرصيد",
+  round_winner_payout: "مكافأة الفوز بالجولة",
 };
 
 const dateTime = new Intl.DateTimeFormat("ar", { dateStyle: "medium", timeStyle: "short" });
@@ -303,6 +305,72 @@ function Pagination({ offset, total, onChange }: { offset: number; total: number
   </div>;
 }
 
+function AdminMatchmaking() {
+  const [minimum, setMinimum] = useState<number | null>(null);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<Message | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const request = new AbortController();
+    void releaseRequest<MatchmakingConfig>("/api/admin/config/matchmaking", { signal: request.signal }).then(config => {
+      if (request.signal.aborted) return;
+      setMinimum(config.min_round_players);
+      setDraft(String(config.min_round_players));
+    }).catch(error => {
+      if (!request.signal.aborted) setMessage({ text: requestMessage(error), tone: "error" });
+    });
+    return () => request.abort();
+  }, [attempt]);
+
+  const save = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (minimum === null || saving) return;
+    const players = Number(draft);
+    if (!Number.isInteger(players) || players < 2 || players > 30) {
+      setMessage({ text: "أدخل عدداً صحيحاً من ٢ إلى ٣٠.", tone: "error" });
+      return;
+    }
+    if (players === minimum) return;
+
+    setSaving(true);
+    setMessage(null);
+    try {
+      const config = await releaseRequest<MatchmakingConfig>("/api/admin/config/matchmaking", {
+        method: "PATCH",
+        body: JSON.stringify({ min_round_players: players }),
+      });
+      setMinimum(config.min_round_players);
+      setDraft(String(config.min_round_players));
+      setMessage({ text: "تم حفظ الحد الأدنى.", tone: "success" });
+    } catch (error) {
+      setMessage({ text: requestMessage(error), tone: "error" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return <section className="funds-card funds-matchmaking" aria-labelledby="admin-matchmaking-title">
+    <div>
+      <h2 id="admin-matchmaking-title"><Users aria-hidden="true" /> بدء الجولات</h2>
+      <p className="funds-message" id="admin-matchmaking-hint">تنتظر الجولة انضمام هذا العدد من اللاعبين الحقيقيين قبل أن تبدأ.</p>
+    </div>
+    {minimum !== null ? <form className="funds-inline-form" onSubmit={save} aria-busy={saving} noValidate>
+      <label className="funds-field">الحد الأدنى للاعبين الحقيقيين
+        <input type="number" min={2} max={30} step={1} required inputMode="numeric" dir="ltr"
+          value={draft} aria-describedby="admin-matchmaking-hint" disabled={saving}
+          onChange={event => { setDraft(event.target.value); setMessage(null); }} />
+      </label>
+      <button className="funds-action" type="submit" disabled={saving || Number(draft) === minimum}>{saving ? "جارٍ الحفظ…" : "حفظ العدد"}</button>
+    </form> : message ? <button className="funds-action dark funds-matchmaking-retry" type="button" onClick={() => {
+      setMessage(null);
+      setAttempt(current => current + 1);
+    }}>إعادة التحميل</button> : <p className="funds-message" role="status">جارٍ تحميل الإعداد…</p>}
+    <Notice message={message} />
+  </section>;
+}
+
 function AdminFunds({ onHome }: ScreenProps) {
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
@@ -386,6 +454,7 @@ function AdminFunds({ onHome }: ScreenProps) {
 
   return <section className="funds-view" dir="rtl">
     <FundsHeader title="لوحة الإدارة" badge="صلاحية الإدارة" onHome={onHome} />
+    <AdminMatchmaking />
     <div className="funds-grid funds-admin-grid">
       <div className="funds-stack">
         <section className="funds-card">

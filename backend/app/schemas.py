@@ -128,6 +128,13 @@ class SettingsInput(BaseModel):
     sensitivity: int = Field(default=62, ge=1, le=100)
 
 
+RoundPlayerMinimum = Annotated[int, Field(strict=True, ge=2, le=30)]
+
+
+class MatchmakingConfigInput(BaseModel):
+    min_round_players: RoundPlayerMinimum
+
+
 class AdminConfigInput(BaseModel):
     round_duration_seconds: int = Field(ge=60, le=1800)
     min_deposit_cents: int = Field(ge=100)
@@ -136,6 +143,7 @@ class AdminConfigInput(BaseModel):
     shamcash_enabled: bool
     coinpayments_enabled: bool
     agent_enabled: bool
+    min_round_players: RoundPlayerMinimum | None = None
 
 
 class WithdrawalDecision(BaseModel):

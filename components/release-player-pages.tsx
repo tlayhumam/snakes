@@ -23,7 +23,7 @@ type RecentRound = {
   id: string;
   tier_cents: number;
   ended_at: string;
-  outcome: "survived" | "eliminated" | "cashed_out";
+  outcome: "survived" | "eliminated" | "cashed_out" | "timed_out";
   kills: number;
   round_score_micros: number;
   earnings_micros: number;
@@ -60,6 +60,7 @@ const roundOutcomes: Record<RecentRound["outcome"], string> = {
   survived: "نجاة",
   eliminated: "إقصاء",
   cashed_out: "خرج بالمكاسب",
+  timed_out: "انتهى الوقت",
 };
 
 function usePageData<T>(path: string) {

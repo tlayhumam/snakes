@@ -16,7 +16,9 @@ Docker Compose builds the frontend with the local API URL. For development outsi
 
 Game balances are simulated. Internally, balances use integer millionths of a dollar so a $0.01 entry can be split into exact $0.005 shares.
 
-Rounds seat 30 players by default. A full room starts immediately. At the matchmaking timeout, labeled demo bots fill any empty seats. For two-player testing, set `ROUND_CAPACITY=2` in the Compose environment and recreate the API service.
+Rounds seat up to 30 human players. Matchmaking waits for at least five players of the same tier by default, then starts the countdown. A full room starts immediately. Administrators can adjust the minimum in the matchmaking settings.
+
+Players bank collected stars by surviving the five-second cash-out or becoming the last survivor before the round expires. At round closure, the game fund receives the portion of the bounty pool that was never banked.
 
 ## Hosted CoinPayments deposits
 

@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .domain import EntrySplit, MICROS_PER_CENT, referral_commission
+from .domain import EntrySplit, MICROS_PER_CENT
 from .models import (
     AuditEvent, Deposit, Kill, LedgerEntry, Participant, ReferralReward,
     RouletteReward, ShopPurchase, Tier, User, Wallet, Withdrawal,
@@ -64,51 +64,46 @@ async def reserve_entry(db: AsyncSession, user: User, round_id: str, tier_cents:
         raise HTTPException(404, "الفئة غير موجودة")
     if tier_cents > 1 and not user.has_funded:
         raise HTTPException(403, "أودع $10 أولاً لفتح هذه الفئة")
-    wallet = await locked_wallet(db, user.id); split = EntrySplit.for_tier(tier_cents); source = "cash"; ticket_field = f"tickets_{tier_cents}"
+    wallet = await locked_wallet(db, user.id)
+    split = EntrySplit.for_tier(tier_cents)
+    ticket_field = f"tickets_{tier_cents}"
     if getattr(wallet, ticket_field, 0) > 0:
-        setattr(wallet, ticket_field, getattr(wallet, ticket_field) - 1); source = "ticket"
+        setattr(wallet, ticket_field, getattr(wallet, ticket_field) - 1)
+        source = "ticket"
+        platform_micros = 0
+        paid_micros = 0
     else:
-        total = split.platform_micros + split.bounty_micros
-        if wallet.balance_micros < total:
+        source = "cash"
+        platform_micros = split.platform_micros
+        paid_micros = platform_micros + split.bounty_micros
+        if wallet.balance_micros < paid_micros:
             raise HTTPException(409, "الرصيد غير كافٍ")
-        wallet.balance_micros -= total
-    participant = Participant(id=participant_id, round_id=round_id, user_id=user.id, display_name=user.display_name, is_bot=False, entry_source=source, bounty_micros=split.bounty_micros, platform_micros=split.platform_micros)
-    db.add(participant); await db.flush()
-    add_ledger(db, user_id=user.id, kind="round_entry", amount_micros=-(split.platform_micros + split.bounty_micros), key=f"entry:{participant.id}", round_id=round_id, details={"source": source, "tier_cents": tier_cents})
-    add_ledger(db, user_id=None, kind="platform_entry_share", amount_micros=split.platform_micros, key=f"platform-entry:{participant.id}", round_id=round_id)
+        wallet.balance_micros -= paid_micros
+    participant = Participant(
+        id=participant_id, round_id=round_id, user_id=user.id, display_name=user.display_name, is_bot=False,
+        entry_source=source, bounty_micros=split.bounty_micros, platform_micros=platform_micros,
+    )
+    db.add(participant)
+    await db.flush()
+    add_ledger(
+        db, user_id=user.id, kind="round_entry", amount_micros=-paid_micros, key=f"entry:{participant.id}",
+        round_id=round_id, details={"source": source, "tier_cents": tier_cents},
+    )
+    if source == "ticket":
+        add_ledger(
+            db, user_id=None, kind="demo_ticket_bounty_funding", amount_micros=-split.bounty_micros,
+            key=f"ticket-bounty:{participant.id}", round_id=round_id,
+        )
+    else:
+        add_ledger(
+            db, user_id=None, kind="platform_entry_share", amount_micros=platform_micros,
+            key=f"platform-entry:{participant.id}", round_id=round_id,
+        )
     return participant
 
 
-async def settle_kill(db: AsyncSession, round_id: str, killer_id: str | None, victim_id: str) -> Kill | None:
-    victim = (await db.execute(select(Participant).where(Participant.id == victim_id).with_for_update())).scalar_one()
-    if victim.state != "alive":
-        return None
-    killer = None
-    if killer_id:
-        killer = (await db.execute(select(Participant).where(Participant.id == killer_id).with_for_update())).scalar_one()
-    victim.state = "eliminated"
-    row = Kill(round_id=round_id, killer_participant_id=killer_id, victim_participant_id=victim_id, bounty_micros=victim.bounty_micros)
-    db.add(row); await db.flush()
-    if killer and killer.user_id:
-        wallet = await locked_wallet(db, killer.user_id); wallet.balance_micros += victim.bounty_micros; killer.kills += 1; killer.earnings_micros += victim.bounty_micros
-        add_ledger(db, user_id=killer.user_id, kind="kill_reward", amount_micros=victim.bounty_micros, key=f"kill:{row.id}", round_id=round_id)
-        killer_user = (await db.execute(select(User).where(User.id == killer.user_id))).scalar_one()
-        if killer_user.referred_by_id and killer_user.referral_activated_at:
-            commission = referral_commission(victim.platform_micros); ref_wallet = await locked_wallet(db, killer_user.referred_by_id); ref_wallet.balance_micros += commission
-            db.add(ReferralReward(referrer_id=killer_user.referred_by_id, referred_id=killer_user.id, kind="commission", amount_micros=commission, source_kill_id=row.id))
-            add_ledger(db, user_id=killer_user.referred_by_id, kind="referral_commission", amount_micros=commission, key=f"referral-kill:{row.id}", round_id=round_id)
-            add_ledger(db, user_id=None, kind="referral_commission_cost", amount_micros=-commission, key=f"platform-referral:{row.id}", round_id=round_id)
-    else:
-        add_ledger(db, user_id=None, kind="unclaimed_bounty", amount_micros=victim.bounty_micros, key=f"unclaimed:{row.id}", round_id=round_id)
-    return row
-
-
 async def record_star_drop(db: AsyncSession, round_id: str, killer_id: str | None, victim_id: str, dropped_micros: int) -> Kill | None:
-    """Record an elimination without paying it immediately.
-
-    The value remains at risk in arena stars and is only banked by a surviving
-    collector at round end.
-    """
+    """Keep eliminated snakes' value at risk in arena stars."""
     victim = (await db.execute(select(Participant).where(Participant.id == victim_id).with_for_update())).scalar_one()
     if victim.state != "alive":
         return None
@@ -127,22 +122,6 @@ async def record_star_drop(db: AsyncSession, round_id: str, killer_id: str | Non
     if killer:
         killer.kills += 1
     return row
-
-
-async def refund_survivor(db: AsyncSession, participant_id: str) -> None:
-    p = (await db.execute(select(Participant).where(Participant.id == participant_id).with_for_update())).scalar_one()
-    if p.state != "alive": return
-    p.state = "survived"
-    if p.user_id:
-        _refund_bounty(db, p, await locked_wallet(db, p.user_id))
-
-
-def _refund_bounty(db: AsyncSession, participant: Participant, wallet: Wallet) -> None:
-    wallet.balance_micros += participant.bounty_micros
-    add_ledger(
-        db, user_id=participant.user_id, kind="survivor_refund", amount_micros=participant.bounty_micros,
-        key=f"survivor:{participant.id}", round_id=participant.round_id,
-    )
 
 
 async def bank_round_progress(db: AsyncSession, participant_id: str, round_score_micros: int, stars: int, snk_coins: int) -> None:
@@ -166,6 +145,67 @@ async def bank_round_progress(db: AsyncSession, participant_id: str, round_score
     )
 
 
+async def unclaimed_round_bounty(db: AsyncSession, round_id: str) -> int:
+    bounty, awarded = (await db.execute(
+        select(
+            func.coalesce(func.sum(Participant.bounty_micros), 0),
+            func.coalesce(func.sum(Participant.earnings_micros), 0),
+        ).where(Participant.round_id == round_id, Participant.is_bot.is_(False))
+    )).one()
+    remaining = int(bounty - awarded)
+    if remaining < 0:
+        raise RuntimeError(f"Bounty awards exceed reserved funds for round {round_id}")
+    return remaining
+
+
+async def settle_round_fund(db: AsyncSession, round_id: str) -> int:
+    """Record the undistributed bounty once while the caller holds the round lock."""
+    key = f"round-fund:{round_id}"
+    existing = await db.scalar(select(LedgerEntry).where(LedgerEntry.idempotency_key == key))
+    if existing is not None:
+        return existing.amount_micros
+    remaining = await unclaimed_round_bounty(db, round_id)
+    add_ledger(db, user_id=None, kind="round_fund", amount_micros=remaining, key=key, round_id=round_id)
+    return remaining
+
+
+async def settle_round_survivor(
+    db: AsyncSession, participant_id: str, round_score_micros: int, stars: int, snk_coins: int, kills: int,
+    *, payout: bool,
+) -> int:
+    participant = await db.get(Participant, participant_id, with_for_update=True)
+    if not participant or not participant.user_id or participant.state not in {"alive", "survived", "timed_out"}:
+        raise RuntimeError(f"Participant {participant_id} is not available for round settlement")
+    if participant.state != "alive":
+        return participant.earnings_micros
+    if payout:
+        wallet = await locked_wallet(db, participant.user_id)
+        await _pay_collected_stars(db, participant, wallet, round_score_micros, stars, snk_coins, "round_winner_payout")
+    else:
+        await bank_round_progress(db, participant.id, 0, stars, snk_coins)
+    participant.state = "survived" if payout else "timed_out"
+    participant.kills = kills
+    return participant.earnings_micros
+
+
+async def _pay_collected_stars(
+    db: AsyncSession, participant: Participant, wallet: Wallet, score: int, stars: int, coins: int, kind: str,
+) -> None:
+    if not 0 <= score <= await unclaimed_round_bounty(db, participant.round_id):
+        raise RuntimeError(f"Invalid bounty payout for participant {participant.id}")
+    participant.round_score_micros = score
+    participant.earnings_micros = score
+    participant.collected_stars = stars
+    participant.collected_snk_coins = coins
+    wallet.balance_micros += score
+    wallet.permanent_score_micros += score
+    wallet.snk_coin_micros += coins * 30_000
+    add_ledger(
+        db, user_id=participant.user_id, kind=kind, amount_micros=score, key=f"{kind}:{participant.id}",
+        round_id=participant.round_id, details={"stars": stars, "snk_coins": coins},
+    )
+
+
 @dataclass(frozen=True)
 class CashoutReceipt:
     payout_micros: int
@@ -182,22 +222,11 @@ async def settle_cashout(
         raise RuntimeError(f"Participant {participant_id} is not available for cash-out")
     wallet = await locked_wallet(db, participant.user_id)
     if participant.state == "alive":
+        await _pay_collected_stars(db, participant, wallet, round_score_micros, stars, snk_coins, "round_cashout")
         participant.state = "cashed_out"
-        participant.round_score_micros = round_score_micros
-        participant.earnings_micros = round_score_micros
-        participant.collected_stars = stars
-        participant.collected_snk_coins = snk_coins
         participant.kills = kills
-        wallet.balance_micros += round_score_micros
-        wallet.snk_coin_micros += snk_coins * 30_000
-        _refund_bounty(db, participant, wallet)
-        add_ledger(
-            db, user_id=participant.user_id, kind="round_cashout", amount_micros=round_score_micros,
-            key=f"cashout:{participant.id}", round_id=participant.round_id,
-            details={"stars": stars, "snk_coins": snk_coins},
-        )
     return CashoutReceipt(
-        payout_micros=participant.earnings_micros + participant.bounty_micros,
+        payout_micros=participant.earnings_micros,
         earnings_micros=participant.earnings_micros,
         balance_micros=wallet.balance_micros,
         permanent_score_micros=wallet.permanent_score_micros,

@@ -41,6 +41,7 @@ type Pickup = { id: string; kind: "star" | "snk_coin"; x: number; y: number };
 type Snapshot = {
   type: "snapshot";
   server_time?: number;
+  remaining: number;
   snakes: ArenaSnake[];
   pickups: Pickup[];
   opening_grace_remaining_seconds?: number;
@@ -54,20 +55,25 @@ type Standings = {
   kills: number;
   round_score_micros: number;
   earnings_micros: number;
-  refunded_bounty_micros?: number;
   collected_stars: number;
   collected_snk_coins: number;
   segments: number;
   size: number;
   survived: boolean;
 };
-type RoundResult = { type: "round_complete"; top_three: Standings[]; player: Standings | null };
+type RoundResult = {
+  type: "round_complete";
+  top_three: Standings[];
+  player: Standings | null;
+  end_reason: "last_survivor" | "time_limit" | "no_survivor";
+  winner_id: string | null;
+};
 type CashoutOutcome =
   | { type: "cashout.complete"; request_id: string; payout_micros: number; balance_micros: number }
   | { type: "cashout.failed"; request_id: string; reason: string };
-type Queue = { type: "queue.status"; participant_id: string; players: number; capacity: number; starts_in: number };
+type Queue = { type: "queue.status"; participant_id: string; players: number; capacity: number; minimum: number; starts_in: number | null };
 type ArenaEvent = Queue | Snapshot | RoundResult | CashoutOutcome
-  | { type: "match.start"; participant_id: string; arena_width: number; arena_height: number; players: number; human_players: number; power_prices_micros?: PowerPrices; balance_micros?: number; body_collision_grace_seconds?: number; snake_designs?: Record<string, SnakeDesign> }
+  | { type: "match.start"; participant_id: string; duration: number; arena_width: number; arena_height: number; players: number; human_players: number; power_prices_micros?: PowerPrices; balance_micros?: number; body_collision_grace_seconds?: number; snake_designs?: Record<string, SnakeDesign> }
   | { type: "elimination"; victim_id: string; victim_name: string; killer_id: string | null; killer_name: string | null; reason: string }
   | { type: "power.activated"; code: Power; request_id: string; consumed: boolean; price_micros: number; balance_micros: number | null }
   | { type: "cashout.started"; request_id: string; duration_seconds: number; remaining_seconds: number }
@@ -181,6 +187,10 @@ function queueTime(seconds: number) {
     .map(unit => String(unit).padStart(2, "0")).join(":");
 }
 
+function roundTime(seconds: number) {
+  return [Math.floor(seconds / 60), seconds % 60].map(unit => String(unit).padStart(2, "0")).join(":");
+}
+
 function pickupSprite(color: string) {
   const image = document.createElement("canvas");
   image.width = image.height = 56;
@@ -225,6 +235,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
   const [cashoutPending, setCashoutPending] = useState(false);
   const [cashoutRemaining, setCashoutRemaining] = useState<number | null>(null);
   const [openingGrace, setOpeningGrace] = useState(0);
+  const [roundRemaining, setRoundRemaining] = useState<number | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [notice, setNotice] = useState<{ text: string; elimination: boolean; at: number; subject?: string } | null>(null);
   const [feedback, setFeedback] = useState("");
@@ -236,6 +247,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
   const hostRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const minimapRef = useRef<HTMLCanvasElement>(null);
+  const timeHudRef = useRef<HTMLDivElement>(null);
   const knobRef = useRef<HTMLDivElement>(null);
   const cashoutBadgeRef = useRef<HTMLDivElement>(null);
   const cashoutRequestRef = useRef<string | null>(null);
@@ -315,6 +327,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
           setPrices(payload.power_prices_micros ?? null);
           setBalance(payload.balance_micros ?? null);
           setOpeningGrace(payload.body_collision_grace_seconds ?? 0);
+          setRoundRemaining(payload.duration);
           setPhase("running");
           setArenaMusic(null);
           arenaSound("start");
@@ -333,6 +346,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
             }
           }
           setOpeningGrace(payload.opening_grace_remaining_seconds ?? 0);
+          setRoundRemaining(payload.remaining);
           setCashoutAvailable(payload.cashout_available === true);
           if (player) {
             if (!player.alive) setDead(true);
@@ -391,7 +405,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
           finished = true;
           setResult(payload);
           setPhase("complete");
-          if (payload.player?.survived) arenaSound("win");
+          if (payload.winner_id === payload.player?.participant_id) arenaSound("win");
           break;
         case "error":
           if (payload.code === "power_unavailable") {
@@ -487,10 +501,12 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
     let controlsRight = 0;
     let safeTop = 0, safeRight = 0, safeBottom = 0;
     let hudLeft = 0, hudBottom = 0;
+    let timerLeft = 0, timerRight = 0, timerBottom = 0;
     let badgeWidth = 0, badgeHeight = 0;
     const controls = canvas.parentElement?.querySelector<HTMLElement>(".rel-arena-top");
     const dock = canvas.parentElement?.querySelector<HTMLElement>(".rel-arena-dock");
     const rightHud = canvas.parentElement?.querySelector<HTMLElement>(".rel-arena-right-hud");
+    const timeHud = timeHudRef.current;
     const cashoutBadge = cashoutBadgeRef.current;
 
     const resize = () => {
@@ -501,6 +517,10 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
       hudLeft = rightHud?.offsetLeft ?? nextWidth;
       hudBottom = rightHud ? rightHud.offsetTop + rightHud.offsetHeight + 6 : safeTop;
       safeRight = rightHud ? nextWidth - hudLeft - rightHud.offsetWidth : 6;
+      const timerWidth = timeHud?.offsetWidth ?? 0;
+      timerLeft = (timeHud?.offsetLeft ?? 0) - timerWidth / 2;
+      timerRight = timerLeft + timerWidth;
+      timerBottom = timeHud ? timeHud.offsetTop + timeHud.offsetHeight + 6 : safeTop;
       safeBottom = dock ? nextHeight - dock.offsetTop - dock.offsetHeight : 6;
       badgeWidth = cashoutBadge?.offsetWidth ?? 0;
       badgeHeight = cashoutBadge?.offsetHeight ?? 0;
@@ -522,6 +542,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
     if (dock) observer.observe(dock);
     if (cashoutBadge) observer.observe(cashoutBadge);
     if (rightHud) observer.observe(rightHud);
+    if (timeHud) observer.observe(timeHud);
     resize();
 
     const render = (now: number) => {
@@ -633,7 +654,9 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
           const maxX = width - safeRight - badgeWidth;
           const tagX = Math.min(maxX, Math.max(Math.min(controlsRight + 6, maxX), headScreenX - badgeWidth / 2));
           const above = badgeEdge - badgeHeight;
-          const tagTop = tagX + badgeWidth > hudLeft ? hudBottom : safeTop;
+          const tagTop = Math.max(safeTop,
+            tagX + badgeWidth > hudLeft ? hudBottom : 0,
+            tagX < timerRight && tagX + badgeWidth > timerLeft ? timerBottom : 0);
           const tagY = Math.max(tagTop, Math.min(height - safeBottom - badgeHeight,
             above >= tagTop ? above : (headY - top + snake.size * 1.7) * zoom));
           cashoutBadge.style.transform = `translate3d(${Math.round(tagX)}px, ${Math.round(tagY)}px, 0)`;
@@ -802,14 +825,22 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
     setCashoutRemaining(null);
     setCashoutOutcome(null);
     setOpeningGrace(0);
+    setRoundRemaining(null);
     setPhase("connecting");
     setAttempt(value => value + 1);
   };
 
   const joining = phase === "connecting" || phase === "queue";
   const queueCapacity = queue?.capacity ?? 0;
+  const queueMinimum = queue?.minimum ?? queueCapacity;
   const queuePlayers = queue?.players ?? 0;
+  const startsIn = queue?.starts_in ?? null;
+  const waitingForPlayers = queue !== null && startsIn === null;
   const visibleSeats = Math.min(7, queueCapacity);
+  const finalCountdown = roundRemaining !== null && roundRemaining <= 15;
+  const cashoutPrompt = cashoutPending || cashoutRemaining !== null ? "جارٍ السحب…"
+    : roundRemaining !== null && roundRemaining <= 5 ? "أُغلق السحب"
+    : !dead && cashoutAvailable && cashoutValue ? "اسحب الآن" : "نهاية الجولة";
   return <section className={expanded ? "rel-arena fullscreen" : "rel-arena"} ref={hostRef} aria-label="حلبة سنيكز"
     style={{ "--arena-joystick-scale": preferences.joystickScale / 100, "--arena-hud-opacity": preferences.hudOpacity / 100 } as CSSProperties}
     onPointerDown={() => void unlockArenaAudio()}>
@@ -825,9 +856,15 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
           {cashoutRemaining !== null && cashoutRemaining > 0 ? `سحب · ${cashoutRemaining} ث` : cashoutPending || cashoutRemaining !== null ? "جارٍ السحب…" : "سحب"}
         </button>
       </div>
-      {openingGrace > 0 && <div className="rel-arena-grace" role="timer" aria-label="حماية بداية الجولة">
-        <Shield aria-hidden="true" /><span>حماية البداية</span><bdi>{openingGrace}</bdi>
-      </div>}
+      <div className="rel-arena-time-hud" ref={timeHudRef}>
+        {roundRemaining !== null && <div className="rel-arena-clock" data-urgent={finalCountdown} role="timer" aria-label="الوقت المتبقي للجولة">
+          <bdi>{roundTime(roundRemaining)}</bdi>
+          {finalCountdown && <span>{cashoutPrompt}</span>}
+        </div>}
+        {openingGrace > 0 && <div className="rel-arena-grace" role="timer" aria-label="حماية بداية الجولة">
+          <Shield aria-hidden="true" /><span>حماية البداية</span><bdi>{openingGrace}</bdi>
+        </div>}
+      </div>
       <div className="rel-arena-top" dir="ltr">
         <div className="rel-arena-powers" role="group" aria-label="أدوات الجولة">
           {powers.map(({ code, label, text }) => {
@@ -887,8 +924,8 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
       <header className="rel-arena-queue-header">
         <h1 id="arena-queue-title">جولة جديدة</h1>
         <dl className="rel-arena-queue-metrics" dir="ltr">
-          <div><dt>لاعب في الانتظار</dt><dd><bdi>{queueCapacity ? queuePlayers + "/" + queueCapacity : "—"}</bdi></dd></div>
-          <div className="rel-arena-queue-clock"><dt>{queue ? "بدء الجولة خلال" : "جارٍ الاتصال…"}</dt><dd><bdi>{queue ? queueTime(queue.starts_in) : "—:—:—"}</bdi></dd></div>
+          <div><dt>{waitingForPlayers ? "لاعب لبدء الجولة" : "لاعب في الانتظار"}</dt><dd><bdi>{queueCapacity ? queuePlayers + "/" + (waitingForPlayers ? queueMinimum : queueCapacity) : "—"}</bdi></dd></div>
+          <div className="rel-arena-queue-clock"><dt>{!queue ? "جارٍ الاتصال…" : waitingForPlayers ? "بانتظار اكتمال العدد" : "بدء الجولة خلال"}</dt><dd><bdi>{startsIn === null ? "—:—:—" : queueTime(startsIn)}</bdi></dd></div>
           <div><dt>قيمة الدخول التجريبية</dt><dd><bdi>{dollars(tier)}</bdi></dd></div>
         </dl>
       </header>
@@ -901,7 +938,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
           </span>)}
           {queueCapacity > visibleSeats && <span className="rel-arena-seat-more">···</span>}
         </div>
-        <p role="status">{notice?.text || "تُستكمل المقاعد الشاغرة بلاعبين آليين."}</p>
+        <p role="status">{notice?.text || (queueMinimum ? `الحد الأدنى ${queueMinimum} لاعبين، وتُخصم التذكرة أو الرسوم عند بدء الجولة.` : "يجري الاتصال بالحلبة.")}</p>
       </div>
       <div className="rel-arena-actions">
         <button type="button" onClick={cancel} disabled={cancelling}>{cancelling ? "جارٍ الإلغاء…" : "إلغاء الانتظار"}</button>
@@ -920,11 +957,11 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
       <h1 id="cashout-result-title">{cashoutOutcome.type === "cashout.complete" ? "تم السحب بنجاح" : "انتهت محاولة السحب"}</h1>
       {cashoutOutcome.type === "cashout.complete"
         ? <p>أُضيف <bdi>{money(cashoutOutcome.payout_micros)}</bdi> إلى محفظتك التجريبية. الرصيد <bdi>{money(cashoutOutcome.balance_micros)}</bdi>.</p>
-        : <p>{cashoutOutcome.reason === "wall" ? "اصطدمت بحافة الساحة أثناء السحب." : cashoutOutcome.reason === "disconnect" ? "انقطع الاتصال أثناء السحب." : "أُقصيت أثناء السحب."} قيمة السحب <bdi>{money(0)}</bdi>.</p>}
+        : <p>{cashoutOutcome.reason === "wall" ? "اصطدمت بحافة الساحة أثناء السحب." : cashoutOutcome.reason === "disconnect" ? "انقطع الاتصال أثناء السحب." : cashoutOutcome.reason === "time_limit" ? "انتهى وقت الجولة أثناء السحب." : "أُقصيت أثناء السحب."} قيمة السحب <bdi>{money(0)}</bdi>.</p>}
       <div className="rel-arena-actions"><button type="button" onClick={onHome}>العودة إلى الرئيسية</button></div>
     </section>}
     {phase === "complete" && result && <section className="rel-arena-result rel-arena-result-podium" aria-labelledby="arena-result-title">
-      <header className="rel-arena-ribbon"><Trophy aria-hidden="true" /><h1 id="arena-result-title">انتهت الجولة</h1></header>
+      <header className="rel-arena-ribbon"><Trophy aria-hidden="true" /><h1 id="arena-result-title">{result.end_reason === "time_limit" ? "انتهى وقت الجولة" : "انتهت الجولة"}</h1></header>
       <ol className="rel-arena-podium" data-finalists={result.top_three.length} aria-label="المراكز الأولى">
         {result.top_three.map(player => <li key={player.participant_id} data-rank={player.rank}>
           <div className="rel-arena-podium-portrait" aria-hidden="true" />
@@ -938,7 +975,7 @@ export function ReleaseArena({ tier, onHome }: { tier: number; onHome: () => voi
       </ol>
       {result.player && <dl className="rel-arena-stats">
         <div><dt><Coins aria-hidden="true" /> أرباحك التجريبية</dt><dd><bdi>{demoDollars(result.player.earnings_micros)}</bdi></dd>
-          {!!result.player.refunded_bounty_micros && <small>استرداد <bdi>{demoDollars(result.player.refunded_bounty_micros)}</bdi></small>}</div>
+          {result.end_reason === "time_limit" && <small>القيمة غير المسحوبة لصندوق اللعبة</small>}</div>
         <div><dt><Trophy aria-hidden="true" /> ترتيبك</dt><dd>#{result.player.rank}</dd><small>نقاط الجولة <bdi>{scoreText(result.player.round_score_micros)}</bdi></small></div>
         <div><dt><ChartNoAxesColumn aria-hidden="true" /> حجم الثعبان</dt><dd>{result.player.segments} جزءاً</dd></div>
         <div><dt><Skull aria-hidden="true" /> الإقصاءات</dt><dd>{result.player.kills}</dd></div>
