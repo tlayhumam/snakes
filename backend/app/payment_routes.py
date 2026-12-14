@@ -166,6 +166,7 @@ async def start_hosted_deposit(payload: HostedDepositInput, user: User = Depends
         row = Deposit(user_id=user.id, method="coinpayments", mode="live", status="creating", amount_micros=amount_micros, request_key=key)
         db.add(row)
         await db.flush()
+        await db.refresh(row)
         if legacy is not None:
             row.checkout_url = legacy.checkout_url(row.id)
             row.status = "pending"
