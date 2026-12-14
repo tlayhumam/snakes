@@ -222,7 +222,8 @@ async def test_provider_reversal_is_flagged_without_repeat_credit(legacy_app):
         assert (await post_notification(client, completed)).status_code == 200
         assert database.get(Deposit, row["id"]).status == "needs_review"
         assert database.get(Wallet, "player").balance_micros == 10_010_000
-        assert database.scalar(select(func.count(LedgerEntry.id)).where(LedgerEntry.kind == "payment_reversal_review")) == 1
+        assert database.scalar(select(func.count(AuditEvent.id)).where(AuditEvent.action == "deposit.reversal_reported")) == 1
+        assert database.scalar(select(func.count(LedgerEntry.id)).where(LedgerEntry.amount_micros == 0)) == 0
 
 
 async def test_live_manual_credit_activates_funding_once_and_preserves_audit(legacy_app):

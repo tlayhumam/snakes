@@ -160,3 +160,40 @@ async def test_admin_user_detail_reports_balances_and_lifetime_activity(activity
         assert len(detail["recent_transactions"]) == 10
         assert all(row["user_id"] == "player" for row in detail["recent_transactions"])
         assert (await client.get("/api/admin/users/nonexistent")).status_code == 404
+
+
+async def test_transaction_history_omits_zero_records_and_preserves_micro_amounts(activity_app):
+    db = await activity_app.dependency_overrides[get_db]()
+    now = datetime.now(timezone.utc)
+    db.add_all([
+        Deposit(id="zero-deposit", user_id="referral", method="coinpayments", mode="live",
+                status="pending", amount_micros=0, created_at=now),
+        Withdrawal(id="zero-withdrawal", user_id="referral", method="coinpayments", mode="live",
+                   status="pending", amount_micros=0, created_at=now),
+        LedgerEntry(id="zero-reward", user_id="referral", mode="live", kind="registration_bonus",
+                    amount_micros=0, idempotency_key="zero-reward", created_at=now),
+        LedgerEntry(id="micro-credit", user_id="referral", mode="live", kind="admin_wallet_adjustment",
+                    amount_micros=1, idempotency_key="micro-credit", created_at=now),
+        LedgerEntry(id="micro-debit", user_id="referral", mode="live", kind="admin_wallet_adjustment",
+                    amount_micros=-1, idempotency_key="micro-debit", created_at=now),
+    ])
+    await db.flush()
+    transport = httpx.ASGITransport(app=activity_app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", cookies={COOKIE_NAME: "test-admin-token"},
+    ) as client:
+        path = "/api/admin/transactions"
+        filters = {"user_id": "referral", "mode": "live"}
+        result = (await client.get(path, params=filters)).json()
+        assert result["total"] == 2
+        assert {row["id"]: row["amount_micros"] for row in result["transactions"]} == {
+            "micro-credit": 1, "micro-debit": -1,
+        }
+        for source in ("deposit", "withdrawal"):
+            assert (await client.get(path, params={**filters, "source": source})).json() == {
+                "transactions": [], "total": 0,
+            }
+        paged = (await client.get(path, params={**filters, "source": "ledger", "limit": 1})).json()
+        assert paged["total"] == 2 and len(paged["transactions"]) == 1
+        detail = (await client.get("/api/admin/users/referral")).json()
+        assert {row["id"] for row in detail["recent_transactions"]} == {"micro-credit", "micro-debit"}

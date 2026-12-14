@@ -94,10 +94,7 @@ async def test_signup_grants_fifty_tickets_with_no_cash_and_keeps_other_bonuses(
         with pytest.raises(HTTPException) as duplicate:
             await register(input_data, Response(), db)
         assert duplicate.value.status_code == 409
-        ledger = database.scalars(select(LedgerEntry).where(LedgerEntry.user_id == account["id"])).one()
-        assert ledger.kind == "registration_bonus"
-        assert ledger.amount_micros == 0
-        assert ledger.idempotency_key == f"registration:{account['id']}"
+        assert not database.scalars(select(LedgerEntry).where(LedgerEntry.user_id == account["id"])).all()
         assert wallet.balance_micros == 0
 
 

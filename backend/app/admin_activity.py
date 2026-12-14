@@ -34,7 +34,7 @@ def activity_selection(
             literal(0).label("fee_micros"), Deposit.created_at, literal(None).label("reason"),
             literal(None).label("round_id"),
             literal(None).label("destination"), literal(None).label("payout_reference"),
-        )
+        ).where(Deposit.amount_micros != 0)
         if status is not None:
             deposits = deposits.where(Deposit.status == status)
         if mode is not None:
@@ -51,7 +51,7 @@ def activity_selection(
             Withdrawal.fee_micros, Withdrawal.created_at, literal(None).label("reason"),
             literal(None).label("round_id"),
             Withdrawal.destination, Withdrawal.payout_reference,
-        )
+        ).where(Withdrawal.amount_micros != 0)
         if status is not None:
             withdrawals = withdrawals.where(Withdrawal.status == status)
         if user_id is not None:
@@ -84,6 +84,7 @@ def activity_selection(
             LedgerEntry.round_id,
             literal(None).label("destination"), literal(None).label("payout_reference"),
         ).where(
+            LedgerEntry.amount_micros != 0,
             ~(LedgerEntry.kind.in_(["demo_deposit", "coinpayments_deposit"]) & LedgerEntry.idempotency_key.startswith("deposit:") & has_deposit),
             ~((LedgerEntry.kind == "withdrawal_hold") & LedgerEntry.idempotency_key.startswith("withdrawal:") & has_withdrawal),
         )

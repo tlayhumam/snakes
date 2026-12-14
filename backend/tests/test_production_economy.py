@@ -98,7 +98,7 @@ async def test_production_ticket_funding_is_recorded_in_live_mode(live_economy):
     assert await economy.settle_round_fund(db, "round") == 5_000
     ledger = database.scalars(select(LedgerEntry)).all()
     assert all(row.mode == "live" for row in ledger)
-    assert {row.kind for row in ledger} == {"round_entry", "ticket_bounty_funding", "round_fund"}
+    assert {row.kind for row in ledger} == {"ticket_bounty_funding", "round_fund"}
     assert sum(row.amount_micros for row in ledger) == 0
     with pytest.raises(HTTPException):
         await economy.award_bot_kill(db, user.id, "round", 1, "bot")

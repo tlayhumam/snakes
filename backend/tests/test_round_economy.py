@@ -59,7 +59,41 @@ async def test_paid_and_ticket_bounties_conserve_round_value(economy_session):
     rows = database.scalars(select(LedgerEntry).where(LedgerEntry.round_id == "round")).all()
     assert len([row for row in rows if row.kind == "round_fund"]) == 1
     assert len([row for row in rows if row.kind == "round_winner_payout"]) == 1
+    assert all(row.amount_micros != 0 for row in rows)
     assert sum(row.amount_micros for row in rows) == 0
+
+
+async def test_non_cash_roulette_rewards_grant_items_without_zero_ledger_rows(economy_session, monkeypatch):
+    database, db = economy_session
+    user, wallet = create_player(database, "player")
+    database.flush()
+    tickets_before = wallet.tickets_1
+    balance_before = wallet.balance_micros
+    monkeypatch.setattr(economy.random, "choices", lambda *args, **kwargs: [("ticket_1", 1, 1)])
+    reward = await economy.spin_roulette(db, user)
+    assert reward.reward_type == "ticket_1"
+    assert wallet.tickets_1 == tickets_before + 1
+    assert wallet.balance_micros == balance_before
+    assert not database.scalars(select(LedgerEntry)).all()
+
+    monkeypatch.setattr(economy.random, "choices", lambda *args, **kwargs: [("cash", 1, 1)])
+    await economy.spin_roulette(db, user)
+    rows = database.scalars(select(LedgerEntry)).all()
+    assert len(rows) == 1 and rows[0].amount_micros == 10_000
+    assert wallet.balance_micros == balance_before + 10_000
+
+
+async def test_wallet_history_excludes_old_zero_rows_and_keeps_fractional_cents(economy_session):
+    database, db = economy_session
+    user, _ = create_player(database, "player")
+    database.add_all([
+        LedgerEntry(user_id=user.id, kind="round_entry", amount_micros=0, idempotency_key="free-entry"),
+        LedgerEntry(user_id=user.id, kind="round_cashout", amount_micros=5_000, idempotency_key="cashout"),
+        LedgerEntry(user_id=user.id, kind="round_entry", amount_micros=-5_000, idempotency_key="entry"),
+    ])
+    database.flush()
+    result = await main.wallet_history(user, db)
+    assert {row["amount_micros"] for row in result["entries"]} == {5_000, -5_000}
 
 
 async def test_timeout_forfeits_all_star_value_to_fund(economy_session):

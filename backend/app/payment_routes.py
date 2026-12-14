@@ -303,11 +303,11 @@ async def apply_legacy_notification(db: AsyncSession, merchant: LegacyMerchant, 
         raise HTTPException(409, "transaction reference mismatch")
     row.provider_invoice_id = event.transaction_id
     if event.status == "reversed":
-        key = f"payment-reversal:{row.id}"
-        prior = await db.scalar(select(LedgerEntry).where(LedgerEntry.idempotency_key == key))
+        prior = await db.scalar(select(AuditEvent.id).where(
+            AuditEvent.action == "deposit.reversal_reported",
+            AuditEvent.target_type == "deposit", AuditEvent.target_id == row.id,
+        ).limit(1))
         if prior is None:
-            add_ledger(db, user_id=row.user_id, kind="payment_reversal_review", amount_micros=0, key=key,
-                       details={"provider_invoice_id": event.transaction_id}, mode="live")
             db.add(AuditEvent(action="deposit.reversal_reported", target_type="deposit", target_id=row.id))
         row.status = "needs_review"
         return

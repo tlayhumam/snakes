@@ -32,6 +32,8 @@ def wallet_mode() -> str:
 
 
 def add_ledger(db: AsyncSession, *, user_id: str | None, kind: str, amount_micros: int, key: str, round_id: str | None = None, details: dict | None = None, mode: str | None = None) -> None:
+    if amount_micros == 0:
+        return
     db.add(LedgerEntry(user_id=user_id, kind=kind, mode=mode or wallet_mode(), amount_micros=amount_micros, idempotency_key=key, round_id=round_id, details=details))
 
 
@@ -195,15 +197,6 @@ async def bank_round_progress(db: AsyncSession, participant_id: str, round_score
     wallet = await locked_wallet(db, participant.user_id)
     wallet.permanent_score_micros += round_score_micros
     wallet.snk_coin_micros += snk_coins * 30_000
-    add_ledger(
-        db,
-        user_id=participant.user_id,
-        kind="round_score_banked",
-        amount_micros=0,
-        key=f"round-score:{participant.id}",
-        round_id=participant.round_id,
-        details={"score_micros": round_score_micros, "stars": stars, "snk_coins": snk_coins},
-    )
 
 
 async def unclaimed_round_bounty(db: AsyncSession, round_id: str) -> int:

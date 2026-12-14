@@ -132,8 +132,6 @@ async def register(payload: RegisterInput, response: Response, db: AsyncSession 
             db.add(ReferralReward(
                 referrer_id=referrer.id, referred_id=user.id, kind="registration", milestone_key=f"registration:{user.id}"
             ))
-        db.add(LedgerEntry(user_id=user.id, kind="registration_bonus", amount_micros=0,
-                           idempotency_key=f"registration:{user.id}", details=bonus))
         await create_session(db, user.id, response)
         await db.commit()
     except IntegrityError:
@@ -226,7 +224,9 @@ async def lobby(user: User = Depends(current_user), db: AsyncSession = Depends(g
 @app.get("/api/wallet")
 async def wallet_history(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
     wallet = await db.get(Wallet, user.id)
-    entries = (await db.execute(select(LedgerEntry).where(LedgerEntry.user_id == user.id).order_by(LedgerEntry.created_at.desc()).limit(50))).scalars().all()
+    entries = (await db.execute(select(LedgerEntry).where(
+        LedgerEntry.user_id == user.id, LedgerEntry.amount_micros != 0,
+    ).order_by(LedgerEntry.created_at.desc()).limit(50))).scalars().all()
     return {"wallet": wallet_payload(wallet), "entries": [{"id": row.id, "kind": row.kind, "amount_micros": row.amount_micros, "amount": display_money(row.amount_micros), "created_at": row.created_at} for row in entries]}
 
 
