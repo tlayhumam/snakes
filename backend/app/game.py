@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException, WebSocket, WebSocketDisconnect
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .collisions import SnakeCollider, find_head_collisions
 from .config import configured_min_round_players, get_settings
 from .database import SessionLocal
 from .domain import EntrySplit, split_star_value
@@ -495,6 +496,7 @@ class GameRoom:
     async def _simulate(self, dt: float, *, allow_body_collisions: bool = True) -> None:
         self._sync_hourly_coins()
         now = time.monotonic()
+        previous_heads = {snake.id: (snake.x, snake.y) for snake in self.snakes.values() if snake.alive}
         for snake in self.snakes.values():
             if not snake.alive: continue
             speed = BOOST_SPEED if snake.speed_active_until > now else BASE_SPEED
@@ -503,13 +505,11 @@ class GameRoom:
             snake.body.append((snake.x, snake.y))
             if len(snake.body) > 42: snake.body.pop(0)
             self._collect_pickups(snake)
-        grid: dict[tuple[int, int], list[tuple[str, float, float]]] = {}
-        if allow_body_collisions:
-            for snake in self.snakes.values():
-                if not snake.alive:
-                    continue
-                for x, y in snake.body[:-8]:
-                    grid.setdefault((int(x // CELL), int(y // CELL)), []).append((snake.id, x, y))
+        hits = find_head_collisions((
+            SnakeCollider(snake.id, self._snake_size(snake), snake.body,
+                          previous_heads[snake.id], (snake.x, snake.y))
+            for snake in self.snakes.values() if snake.alive
+        ), cell_size=CELL) if allow_body_collisions else {}
         deaths: list[tuple[SnakeState, SnakeState | None]] = []
         for snake in self.snakes.values():
             if not snake.alive:
@@ -520,17 +520,7 @@ class GameRoom:
                 continue
             if not allow_body_collisions:
                 continue
-            cell_x, cell_y = int(snake.x // CELL), int(snake.y // CELL)
-            nearby_segments = (
-                segment
-                for dx in (-1, 0, 1)
-                for dy in (-1, 0, 1)
-                for segment in grid.get((cell_x + dx, cell_y + dy), ())
-            )
-            hit = next((
-                other_id for other_id, x, y in nearby_segments
-                if other_id != snake.id and (snake.x - x) ** 2 + (snake.y - y) ** 2 < 210
-            ), None)
+            hit = hits.get(snake.id)
             if hit:
                 deaths.append((snake, self.snakes[hit]))
         # Purchases received while the tick settles should see its pending eliminations.
