@@ -139,7 +139,7 @@ async def overview(db: AsyncSession, period: Period, now: datetime) -> dict:
         Withdrawal.status == "approved", Withdrawal.mode == mode,
     ))
 
-    pending = Withdrawal.status == "pending"
+    pending = Withdrawal.status.in_(["pending", "queued", "submitting", "submitted", "needs_review"])
     withdrawals = await aggregate(db, {
         "withdrawal_requests_count": count_if(within(Withdrawal.created_at, start, end)),
         "pending_withdrawals_count": count_if(pending),

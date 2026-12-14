@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import case, func, literal, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .coinpayments_payouts import format_coin_amount
 from .database import get_db
 from .economy import wallet_mode
 from .models import Deposit, LedgerEntry, Participant, Round, User, Wallet, Withdrawal
@@ -34,6 +35,10 @@ def activity_selection(
             literal(0).label("fee_micros"), Deposit.created_at, literal(None).label("reason"),
             literal(None).label("round_id"),
             literal(None).label("destination"), literal(None).label("payout_reference"),
+            literal(False).label("automation"), literal(None).label("provider_withdrawal_id"),
+            literal(None).label("provider_error"), literal(None).label("payout_currency"),
+            literal(None).label("payout_address"), literal(None).label("payout_tag"),
+            literal(None).label("payout_amount_units"),
         ).where(Deposit.amount_micros != 0)
         if status is not None:
             deposits = deposits.where(Deposit.status == status)
@@ -51,6 +56,9 @@ def activity_selection(
             Withdrawal.fee_micros, Withdrawal.created_at, literal(None).label("reason"),
             literal(None).label("round_id"),
             Withdrawal.destination, Withdrawal.payout_reference,
+            Withdrawal.automation, Withdrawal.provider_withdrawal_id, Withdrawal.provider_error,
+            Withdrawal.payout_currency, Withdrawal.payout_address, Withdrawal.payout_tag,
+            Withdrawal.payout_amount_units,
         ).where(Withdrawal.amount_micros != 0)
         if status is not None:
             withdrawals = withdrawals.where(Withdrawal.status == status)
@@ -83,6 +91,10 @@ def activity_selection(
             )).label("reason"),
             LedgerEntry.round_id,
             literal(None).label("destination"), literal(None).label("payout_reference"),
+            literal(False).label("automation"), literal(None).label("provider_withdrawal_id"),
+            literal(None).label("provider_error"), literal(None).label("payout_currency"),
+            literal(None).label("payout_address"), literal(None).label("payout_tag"),
+            literal(None).label("payout_amount_units"),
         ).where(
             LedgerEntry.amount_micros != 0,
             ~(LedgerEntry.kind.in_(["demo_deposit", "coinpayments_deposit"]) & LedgerEntry.idempotency_key.startswith("deposit:") & has_deposit),
@@ -127,7 +139,10 @@ async def activity_page(
         query.order_by(activity.c.created_at.desc(), activity.c.source, activity.c.id.desc()).offset(offset).limit(limit)
     )).mappings()
     return {
-        "transactions": [{**row, "created_at": utc_date(row["created_at"])} for row in rows],
+        "transactions": [{
+            **row, "created_at": utc_date(row["created_at"]),
+            "payout_amount": format_coin_amount(row["payout_amount_units"]) if row["payout_amount_units"] is not None else None,
+        } for row in rows],
         "total": total,
     }
 
@@ -161,7 +176,7 @@ async def user_lifetime_stats(db: AsyncSession, user_id: str) -> dict:
     ).where(Deposit.user_id == user_id, Deposit.status == "completed"))).mappings().one()
     withdrawal_totals = (await db.execute(select(
         amount_total(Withdrawal.status == "approved", Withdrawal.amount_micros, "approved_withdrawals_micros"),
-        amount_total(Withdrawal.status == "pending", Withdrawal.amount_micros, "pending_withdrawals_micros"),
+        amount_total(Withdrawal.status.in_(["pending", "queued", "submitting", "submitted", "needs_review"]), Withdrawal.amount_micros, "pending_withdrawals_micros"),
     ).where(Withdrawal.user_id == user_id, Withdrawal.mode == mode))).mappings().one()
     ledger_totals = (await db.execute(select(
         amount_total(

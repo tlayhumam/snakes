@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { ArrowDownToLine, ArrowUpFromLine, ChevronLeft, ChevronRight, RefreshCw, Search, UserRound, X } from "lucide-react";
 import { useAdminMode } from "./release-admin";
 import { amountInCents, money, operationKey, releaseRequest, requestMessage, type Operation } from "@/lib/release-api";
+import { payoutErrorMessage } from "@/lib/payout-display";
 
 type AdminProps = { onWalletChange?: () => void };
 type AccountRow = {
@@ -37,6 +38,15 @@ type Activity = {
   round_id: string | null;
   destination?: string | null;
   payout_reference?: string | null;
+  automation?: boolean;
+  provider_withdrawal_id?: string | null;
+  provider_status?: number | null;
+  provider_error?: string | null;
+  payout_currency?: string | null;
+  payout_address?: string | null;
+  payout_tag?: string | null;
+  payout_amount?: string | null;
+  payout_amount_units?: number | null;
 };
 type ActivityPage = { transactions: Activity[]; total: number };
 type UserDetails = {
@@ -67,7 +77,8 @@ const sourceNames: Record<ActivitySource, string> = { deposit: "إيداع", wit
 const statusNames: Record<string, string> = {
   creating: "قيد التجهيز", pending: "قيد الانتظار", completed: "مكتمل",
   approved: "معتمد", rejected: "مرفوض", cancelled: "ملغى", expired: "منتهي",
-  needs_review: "يحتاج مراجعة",
+  needs_review: "يحتاج مراجعة", queued: "بانتظار التنفيذ الآلي",
+  submitting: "جارٍ إرسال التحويل", submitted: "بانتظار تأكيد التحويل",
 };
 const activityNames: Record<string, string> = {
   admin_wallet_adjustment: "تعديل يدوي", round_entry: "دخول جولة", coinpayments_deposit: "إيداع CoinPayments",
@@ -353,7 +364,9 @@ function ActivityAmount({ row }: { row: Activity }) {
 }
 
 function ActivityStatus({ row }: { row: Activity }) {
-  return <span className="adm-activity-pill" data-status={row.status}>{statusNames[row.status] ?? row.status}</span>;
+  const label = row.source === "withdrawal" && row.automation && row.status === "rejected"
+    ? "أُعيد المبلغ إلى محفظة اللاعب" : statusNames[row.status] ?? row.status;
+  return <span className="adm-activity-pill" data-status={row.status}>{label}</span>;
 }
 
 function TransactionDetails({ row, onClose, onDecision }: { row: Activity; onClose: () => void; onDecision: (decision: WithdrawalDecision) => void }) {
@@ -362,7 +375,7 @@ function TransactionDetails({ row, onClose, onDecision }: { row: Activity; onClo
   const [payoutReference, setPayoutReference] = useState("");
   const [error, setError] = useState("");
   const pending = useRef(false);
-  const canDecide = row.source === "withdrawal" && row.status === "pending";
+  const canDecide = row.source === "withdrawal" && row.status === "pending" && !row.automation;
 
   const submit = async () => {
     if (!canDecide || !decision || pending.current) return;
@@ -401,6 +414,13 @@ function TransactionDetails({ row, onClose, onDecision }: { row: Activity; onClo
       {row.reason && <Detail label="السبب"><span dir="auto">{row.reason}</span></Detail>}
       {row.destination && <Detail label="عنوان التحويل والعملة والشبكة"><bdi>{row.destination}</bdi></Detail>}
       {row.payout_reference && <Detail label="مرجع التحويل المنفذ"><bdi>{row.payout_reference}</bdi></Detail>}
+      {row.automation && <Detail label="طريقة التنفيذ">تحويل آلي عبر CoinPayments</Detail>}
+      {row.payout_currency && <Detail label="عملة وشبكة التحويل"><bdi>{row.payout_currency}</bdi></Detail>}
+      {row.payout_address && <Detail label="عنوان المحفظة"><bdi>{row.payout_address}</bdi></Detail>}
+      {row.payout_tag && <Detail label="وسم الوجهة"><bdi>{row.payout_tag}</bdi></Detail>}
+      {row.payout_currency && (row.payout_amount || (row.payout_amount_units != null && Number.isSafeInteger(row.payout_amount_units))) && <Detail label="مبلغ العملة"><bdi>{row.payout_amount ?? (row.payout_amount_units! / 100_000_000).toFixed(8)} {row.payout_currency}</bdi></Detail>}
+      {row.provider_withdrawal_id && <Detail label="رقم عملية CoinPayments"><bdi>{row.provider_withdrawal_id}</bdi></Detail>}
+      {row.provider_error && <Detail label="حالة التنفيذ">{payoutErrorMessage(row.provider_error)}</Detail>}
     </dl>
     {canDecide && <div className="adm-activity-decision" aria-busy={busy}>
       {decision ? <>

@@ -78,10 +78,13 @@ class DepositInput(BaseModel):
 
 
 class WithdrawalInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     amount_cents: int = Field(strict=True, ge=500, le=1_000_000)
     method: Literal["shamcash", "coinpayments", "agent"]
     destination: str | None = Field(default=None, min_length=3, max_length=250)
     idempotency_key: UUID | None = None
+    quote_id: UUID | None = None
 
     @field_validator("destination")
     @classmethod
@@ -89,6 +92,40 @@ class WithdrawalInput(BaseModel):
         if value is not None and (len(value.strip()) < 3 or any(ord(char) < 32 for char in value)):
             raise ValueError("أدخل بيانات وجهة السحب بشكل صحيح")
         return value.strip() if value is not None else None
+
+
+class WithdrawalQuoteInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    amount_cents: int = Field(strict=True, ge=500, le=1_000_000)
+    currency: str = Field(min_length=2, max_length=24)
+    address: str = Field(min_length=3, max_length=250)
+    destination_tag: str | None = Field(default=None, min_length=1, max_length=128)
+
+    @field_validator("currency")
+    @classmethod
+    def normalize_currency(cls, value: str) -> str:
+        value = value.strip().upper()
+        if not re.fullmatch(r"[A-Z0-9._-]{2,24}", value):
+            raise ValueError("اختر عملة السحب من القائمة")
+        return value
+
+    @field_validator("address")
+    @classmethod
+    def normalize_address(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 3 or any(char.isspace() or ord(char) < 32 for char in value):
+            raise ValueError("أدخل عنوان المحفظة بشكل صحيح")
+        return value
+
+    @field_validator("destination_tag")
+    @classmethod
+    def normalize_tag(cls, value: str | None) -> str | None:
+        if value is not None:
+            value = value.strip()
+            if not value or any(char.isspace() or ord(char) < 32 for char in value):
+                raise ValueError("أدخل رمز وجهة السحب بشكل صحيح")
+        return value
 
 
 class SnakeFlag(BaseModel):

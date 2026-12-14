@@ -12,7 +12,7 @@ from .config import get_settings
 from .domain import EntrySplit, MICROS_PER_CENT
 from .models import (
     AppSetting, AuditEvent, Deposit, Kill, LedgerEntry, Participant, ReferralReward,
-    RouletteReward, ShopPurchase, Tier, User, Wallet, Withdrawal,
+    RouletteReward, ShopPurchase, Tier, User, Wallet, Withdrawal, WithdrawalQuote,
 )
 
 
@@ -72,51 +72,111 @@ async def demo_deposit(db: AsyncSession, user: User, amount_cents: int, method: 
 
 async def create_withdrawal(
     db: AsyncSession, user: User, amount_cents: int, method: str,
-    *, destination: str | None = None, request_key: str | None = None,
+    *, destination: str | None = None, request_key: str | None = None, quote_id: str | None = None,
 ) -> Withdrawal:
     mode = wallet_mode()
+    automatic = mode == "live" and getattr(get_settings(), "auto_withdrawals_enabled", False)
     if method not in {"coinpayments", "shamcash", "agent"}:
         raise HTTPException(422, "وسيلة السحب غير متاحة")
+    if type(amount_cents) is not int or not 500 <= amount_cents <= 1_000_000:
+        raise HTTPException(422, "أدخل مبلغ سحب صالحاً يبدأ من $5")
     if request_key is not None:
         try:
             request_key = str(UUID(request_key))
         except (ValueError, TypeError, AttributeError):
             raise HTTPException(422, "معرّف طلب السحب غير صالح") from None
+    if quote_id is not None:
+        try:
+            quote_id = str(UUID(quote_id))
+        except (ValueError, TypeError, AttributeError):
+            raise HTTPException(422, "عرض السحب غير صالح") from None
     destination = destination.strip() if isinstance(destination, str) else None
-    if mode == "live" and (not destination or len(destination) < 3 or len(destination) > 250 or not request_key):
-        raise HTTPException(422, "أدخل وجهة السحب ومعرّف الطلب")
     if destination and any(ord(char) < 32 for char in destination):
         raise HTTPException(422, "وجهة السحب غير صالحة")
+    if mode == "live" and not request_key:
+        raise HTTPException(422, "أدخل معرّف طلب السحب")
 
     wallet = await locked_wallet(db, user.id)
     micros = amount_cents * MICROS_PER_CENT
     if request_key:
-        existing = await db.scalar(select(Withdrawal).where(Withdrawal.user_id == user.id, Withdrawal.request_key == request_key))
+        # A current read is required after waiting for the wallet lock under
+        # InnoDB REPEATABLE READ; an earlier user lookup may have opened a snapshot.
+        existing = await db.scalar(select(Withdrawal).where(
+            Withdrawal.user_id == user.id, Withdrawal.request_key == request_key,
+        ).with_for_update())
         if existing is not None:
-            if (existing.amount_micros, existing.method, existing.destination, existing.mode) != (micros, method, destination, mode):
+            same_request = (existing.amount_micros, existing.method, existing.mode) == (micros, method, mode)
+            if existing.automation:
+                same_request = same_request and existing.quote_id == quote_id and destination is None
+            else:
+                same_request = same_request and existing.destination == destination and quote_id is None
+            if not same_request:
                 raise HTTPException(409, "معرّف الطلب مستخدم لسحب مختلف")
             return existing
     if mode == "live" and method != "coinpayments":
         raise HTTPException(409, "وسيلة السحب غير متاحة حالياً")
+    if quote_id is not None and not automatic:
+        raise HTTPException(409, "السحب الآلي غير متاح حالياً")
+    if automatic and (quote_id is None or destination is not None):
+        raise HTTPException(422, "أكّد عرض السحب الصادر من الخادم")
+    if mode == "live" and not automatic and (not destination or len(destination) < 3 or len(destination) > 250):
+        raise HTTPException(422, "أدخل وجهة السحب")
+
     setting = await db.get(AppSetting, "core")
     core = setting.value if setting and isinstance(setting.value, dict) else {}
     configured_minimum = core.get("min_withdrawal_cents", 500)
     minimum = max(500, configured_minimum if type(configured_minimum) is int else 500)
-    if type(amount_cents) is not int or not minimum <= amount_cents <= 1_000_000:
+    if amount_cents < minimum:
         raise HTTPException(422, f"الحد الأدنى للسحب ${minimum / 100:.2f}")
     if not core.get(f"{method}_enabled", True):
         raise HTTPException(409, "وسيلة السحب غير متاحة حالياً")
     configured_fee = core.get("withdrawal_fee_bps", 0)
     fee_bps = configured_fee if type(configured_fee) is int and 0 <= configured_fee <= 3000 else 0
     fee_micros = micros * fee_bps // 10_000
+    quote = None
+    if automatic:
+        quote = await db.scalar(select(WithdrawalQuote).where(
+            WithdrawalQuote.id == quote_id, WithdrawalQuote.user_id == user.id,
+        ).with_for_update())
+        if quote is None:
+            raise HTTPException(404, "عرض السحب غير موجود")
+        expires_at = quote.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if expires_at <= datetime.now(timezone.utc):
+            raise HTTPException(409, "انتهت صلاحية عرض السحب. اطلب عرضاً جديداً")
+        if quote.amount_micros != micros:
+            raise HTTPException(409, "مبلغ السحب لا يطابق العرض")
+        if not (0 <= quote.fee_micros < micros and 0 < quote.payout_amount_units <= 2**63 - 1
+                and 0 <= quote.payout_fee_units <= 2**63 - 1):
+            raise HTTPException(409, "قيمة عرض السحب غير صالحة")
+        consumed = await db.scalar(select(Withdrawal.id).where(Withdrawal.quote_id == quote.id).with_for_update())
+        if consumed is not None:
+            raise HTTPException(409, "استُخدم عرض السحب بالفعل")
+        fee_micros = quote.fee_micros
+        destination = quote.payout_address
     if wallet.balance_micros < micros:
         raise HTTPException(409, "الرصيد غير كافٍ")
-    wallet.balance_micros -= micros; wallet.locked_micros += micros
+
+    wallet.balance_micros -= micros
+    wallet.locked_micros += micros
     row = Withdrawal(
-        user_id=user.id, amount_micros=micros, fee_micros=fee_micros, method=method, status="pending",
-        mode=mode, destination=destination, request_key=request_key,
+        user_id=user.id, amount_micros=micros, fee_micros=fee_micros, method=method,
+        status="queued" if automatic else "pending", mode=mode, destination=destination,
+        request_key=request_key, automation=automatic,
     )
-    db.add(row); await db.flush()
+    if quote is not None:
+        row.quote_id = quote.id
+        row.payout_currency = quote.payout_currency
+        row.payout_address = quote.payout_address
+        row.payout_tag = quote.payout_tag
+        row.payout_amount_units = quote.payout_amount_units
+        row.payout_fee_units = quote.payout_fee_units
+        row.payout_rate_usd = quote.payout_rate_usd
+        row.updated_at = datetime.now(timezone.utc)
+    db.add(row)
+    await db.flush()
+    await db.refresh(row)
     add_ledger(db, user_id=user.id, kind="withdrawal_hold", amount_micros=-micros, key=f"withdrawal:{row.id}", mode=mode)
     return row
 

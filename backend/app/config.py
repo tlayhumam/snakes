@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     coinpayments_webhook_url: str | None = None
     coinpayments_merchant_id: str | None = None
     coinpayments_ipn_secret: SecretStr | None = None
+    coinpayments_public_key: str | None = None
+    coinpayments_private_key: SecretStr | None = None
+    auto_withdrawals_enabled: bool = False
 
 
 def configured_min_round_players(value: object) -> int:

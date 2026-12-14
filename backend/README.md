@@ -14,7 +14,7 @@ The API is available at `http://localhost:8010`, documentation at `/api/docs`, a
 
 Docker Compose builds the frontend with the local API URL. For development outside Compose, set `NEXT_PUBLIC_API_URL=http://localhost:8010` before starting the frontend and `FRONTEND_ORIGIN=http://localhost:5173` on the API.
 
-Game balances are simulated. Internally, balances use integer millionths of a dollar so a $0.01 entry can be split into exact $0.005 shares.
+Local development uses simulated balances by default. Production selects the real wallet with `LIVE_PAYMENTS_ENABLED=true`. Internally, balances use integer millionths of a dollar so a $0.01 entry can be split into exact $0.005 shares.
 
 Rounds seat up to 30 human players. Matchmaking waits for at least five players of the same tier by default, then starts the countdown. A full room starts immediately. Administrators can adjust the minimum in the matchmaking settings.
 
@@ -53,6 +53,12 @@ The same secure-session and live-mode settings apply. Complete Legacy credential
 
 ### Withdrawals and manual funding
 
-Players submit a withdrawal destination and amount. The server reserves the amount in the wallet and applies the configured minimum and fee. An administrator records the external payout reference to approve a live withdrawal. Rejection returns the reserved amount. Administrators can also record a manual credit or debit with a mandatory reason. Every adjustment has an idempotency key and an audit record.
+Automatic withdrawals use the [CoinPayments Legacy withdrawal API](https://legacy.coinpayments.net/apidoc-create-withdrawal). Apply migrations before starting the single-worker API. Configure server-only `COINPAYMENTS_PUBLIC_KEY`, `COINPAYMENTS_PRIVATE_KEY`, and `AUTO_WITHDRAWALS_ENABLED=true`, alongside the live-mode, HTTPS origin, secure-cookie and Legacy IPN settings above. Keep credentials outside Git. The same merchant account must own checkout and payout credentials. Required key permissions are `get_basic_info`, `rates`, `balances`, `get_withdrawal_info`, `get_withdrawal_history`, and `create_withdrawal`, with automatic confirmation permitted.
+
+The player chooses a funded mainnet currency/network and destination. The server issues a quote valid for 120 seconds using provider rates no older than one hour. The review shows the exact coin amount, platform fee, network fee and net received. Network fees are deducted from the coins received (`add_tx_fee=0`). Rates use integer coin units and Decimal arithmetic.
+
+Confirmation locks the owned quote and wallet in a transaction, reserving only the available balance. A request key and a unique quote prevent duplicate holds and payouts. The worker commits `submitting` before its sole external create request. Confirmed completion releases the hold; explicit rejection or cancellation refunds it once. Timeouts and uncertain outcomes stay reserved and reconcile against provider history using the unique withdrawal note; they are never automatically sent a second time. Restart recovery and signed callbacks at `/api/withdrawals/coinpayments/ipn` use authenticated provider status checks. Unresolved payments appear as needing review in the admin transactions page. Reconcile them against CoinPayments before any separate financial adjustment.
+
+Existing manual withdrawal requests retain their original workflow: an administrator records the external payout reference to approve, or rejects to return the hold. Automatic requests cannot be manually approved or refunded through that workflow. Administrators can record a separate manual credit or debit with a mandatory reason. Every adjustment has an idempotency key and an audit record.
 
 ShamCash and agent options retain their existing demo behavior until corresponding live integrations are configured.

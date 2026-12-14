@@ -33,6 +33,9 @@ from .models import (
     VsChallengeEntry, Wallet, Withdrawal,
 )
 from .payment_routes import check_demo_deposit, hosted_balance_payload, router as payment_router
+from .payout_routes import router as payout_router
+from . import payouts
+from .coinpayments_payouts import format_coin_amount
 from .schemas import (
     AdminConfigInput, DepositInput, LoginInput, MatchmakingConfigInput, RegisterInput, SettingsInput,
     ShopPurchaseInput, SnakeInput, VsChallengeInput, VsChallengeJoinInput,
@@ -52,11 +55,20 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await recover_interrupted_rounds()
-    yield
+    await payouts.recover_submitting()
+    stop = asyncio.Event()
+    task = asyncio.create_task(payouts.worker(stop))
+    try:
+        yield
+    finally:
+        stop.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 app = FastAPI(title="Snakes API", version="0.1.0", docs_url="/api/docs", lifespan=lifespan)
 app.include_router(payment_router)
+app.include_router(payout_router)
 app.include_router(admin_activity_router)
 app.include_router(admin_reporting_router)
 app.add_middleware(
@@ -69,7 +81,7 @@ auth_attempts: dict[str, deque[float]] = defaultdict(deque)
 
 @app.middleware("http")
 async def browser_security(request: Request, call_next):
-    signed_callbacks = {"/api/deposits/coinpayments/ipn", "/api/deposits/coinpayments/webhook"}
+    signed_callbacks = {"/api/deposits/coinpayments/ipn", "/api/deposits/coinpayments/webhook", payouts.IPN_PATH}
     if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.url.path not in signed_callbacks:
         origin = request.headers.get("origin")
         if origin and origin != settings.frontend_origin:
@@ -282,12 +294,14 @@ async def withdraw(payload: WithdrawalInput, user: User = Depends(current_user))
             db, fresh, payload.amount_cents, payload.method,
             destination=payload.destination,
             request_key=str(payload.idempotency_key) if payload.idempotency_key else None,
+            quote_id=str(payload.quote_id) if payload.quote_id else None,
         )
     row = await run_transaction(work)
     return {
         "id": row.id, "status": row.status, "amount": display_money(row.amount_micros),
         "mode": row.mode, "fee_micros": row.fee_micros,
         "payout_micros": row.amount_micros - row.fee_micros,
+        "automation": row.automation,
     }
 
 
@@ -305,6 +319,10 @@ async def withdrawal_history(
         "fee_micros": row.fee_micros, "payout_micros": row.amount_micros - row.fee_micros,
         "mode": row.mode, "method": row.method, "destination": row.destination,
         "payout_reference": row.payout_reference, "created_at": row.created_at,
+        "automation": row.automation, "provider_withdrawal_id": row.provider_withdrawal_id,
+        "provider_error": row.provider_error, "payout_currency": row.payout_currency,
+        "payout_address": row.payout_address, "payout_tag": row.payout_tag,
+        "payout_amount": format_coin_amount(row.payout_amount_units) if row.payout_amount_units is not None else None,
     } for row in rows]}
 
 
@@ -550,6 +568,8 @@ async def decide_withdrawal(withdrawal_id: str, payload: WithdrawalDecision, adm
         row = await db.get(Withdrawal, withdrawal_id, with_for_update=True)
         if not row:
             raise HTTPException(404, "الطلب غير موجود")
+        if row.automation:
+            raise HTTPException(409, "تُحدّث حالة هذا السحب تلقائياً من CoinPayments")
         reference = payload.payout_reference if payload.decision == "approved" else None
         if row.mode == "live" and payload.decision == "approved" and not reference:
             raise HTTPException(422, "أكمل التحويل اليدوي وأدخل مرجع الدفع لاعتماد السحب")

@@ -153,6 +153,22 @@ class Deposit(Base):
     )
 
 
+class WithdrawalQuote(Base):
+    __tablename__ = "withdrawal_quotes"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    amount_micros: Mapped[int] = mapped_column(BigInteger)
+    fee_micros: Mapped[int] = mapped_column(BigInteger)
+    payout_currency: Mapped[str] = mapped_column(String(24))
+    payout_address: Mapped[str] = mapped_column(String(250))
+    payout_tag: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    payout_amount_units: Mapped[int] = mapped_column(BigInteger)
+    payout_fee_units: Mapped[int] = mapped_column(BigInteger)
+    payout_rate_usd: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Withdrawal(Base):
     __tablename__ = "withdrawals"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
@@ -165,8 +181,26 @@ class Withdrawal(Base):
     destination: Mapped[str | None] = mapped_column(String(250), nullable=True)
     request_key: Mapped[str | None] = mapped_column(String(36), nullable=True)
     payout_reference: Mapped[str | None] = mapped_column(String(250), nullable=True)
+    automation: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    quote_id: Mapped[str | None] = mapped_column(ForeignKey("withdrawal_quotes.id", name="fk_withdrawals_quote"), nullable=True)
+    payout_currency: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    payout_address: Mapped[str | None] = mapped_column(String(250), nullable=True)
+    payout_tag: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    payout_amount_units: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    payout_fee_units: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    payout_rate_usd: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    provider_withdrawal_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    provider_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    provider_error: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    __table_args__ = (UniqueConstraint("user_id", "request_key", name="uq_withdrawal_request"),)
+    __table_args__ = (
+        UniqueConstraint("user_id", "request_key", name="uq_withdrawal_request"),
+        UniqueConstraint("quote_id", name="uq_withdrawal_quote"),
+        UniqueConstraint("provider_withdrawal_id", name="uq_withdrawal_provider"),
+        Index("ix_withdrawals_automation_status", "automation", "status"),
+    )
 
 
 class ReferralReward(Base):

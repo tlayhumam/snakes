@@ -348,3 +348,11 @@
   .funds-header { margin-block-end: 6px; }
   .funds-card { padding: 8px 10px; }
 }
+
+.funds-payout-quote { display: grid; gap: 9px; margin-block-start: 14px; padding: 12px; border: 1px solid #aa8748; border-radius: 10px; background: #14110e; }
+.funds-payout-quote h3 { margin: 0; color: var(--funds-gold); font-size: 1rem; font-weight: 850; }
+.funds-payout-quote dl { margin: 0; display: grid; gap: 7px; }
+.funds-payout-quote dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding-block-end: 6px; border-block-end: 1px solid #9a773538; font-size: .79rem; }
+.funds-payout-quote dt { color: var(--funds-soft); }
+.funds-payout-quote dd { margin: 0; max-width: 62%; color: var(--funds-cream); text-align: end; overflow-wrap: anywhere; }
+.funds-payout-quote .funds-payout-receive :is(dt,dd) { color: #ceeca3; font-weight: 850; }
