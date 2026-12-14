@@ -1,4 +1,4 @@
-const CACHE_NAME = "snakes-shell-v23";
+const CACHE_NAME = "snakes-shell-v24";
 const SHELL = ["/", "/manifest.webmanifest", "/favicon.svg", "/icons/icon-192.png", "/icons/icon-512.png", "/sukkara-studio.webp", "/snickz-loading.webp", "/snickz-lobby-gold.webp", "/snickz-lobby-emblems.webp", "/snickz-stadium.webp", "/snickz-arena-head.webp", "/snickz-power-icons.webp", "/snickz-profile-emblem.webp", "/snickz-cobra-scene.webp", "/snickz-profile-scene.webp", "/snickz-winners-scene.webp", "/snickz-roulette-scene.webp", "/snickz-challenges-scene.webp", "/snickz-challenges-archive.webp", "/snickz-reward-atlas.webp", "/snickz-settings-scene.webp", "/snickz-designer-scene.webp", "/snickz-podium-snakes.webp"];
 
 self.addEventListener("install", event => {
@@ -17,7 +17,8 @@ self.addEventListener("fetch", event => {
   const request = event.request;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
+  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")
+    || url.pathname === "/admin" || url.pathname.startsWith("/admin/")) return;
 
   if (request.mode === "navigate") {
     event.respondWith(fetch(request).catch(async () => {

@@ -1,0 +1,235 @@
+"use client";
+
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import Link from "next/link";
+import { Activity, ArrowDownToLine, ArrowUpFromLine, Banknote, CalendarDays, Coins, RefreshCw, SlidersHorizontal, Users, Wallet } from "lucide-react";
+import { money, releaseRequest, requestMessage } from "@/lib/release-api";
+
+const periods = { week: "هذا الأسبوع", month: "هذا الشهر", all: "كل الوقت" } as const;
+type Period = keyof typeof periods;
+type Amounts = {
+  revenue_micros: number; entry_share_micros: number; game_fund_micros: number; shop_revenue_micros: number;
+  promo_cost_micros: number; player_payouts_micros: number; paid_entries_micros: number;
+  entries_count: number; paid_entries_count: number; demo_deposits_micros: number; demo_deposits_count: number;
+  hosted_deposits_micros: number; hosted_deposits_count: number; approved_withdrawals_micros: number;
+  approved_withdrawals_count: number; withdrawal_requests_count: number; new_users_count: number;
+  rounds_count: number; completed_rounds_count: number; manual_credits_micros: number; manual_debits_micros: number;
+};
+type Movement = { date: string; revenue_micros: number; player_payouts_micros: number };
+type OverviewData = {
+  period: Period;
+  period_start: string | null;
+  period_end: string;
+  capital: { demo_wallet_micros: number; available_micros: number; locked_micros: number; hosted_deposit_micros: number };
+  totals: Amounts;
+  active: { users_count: number; rounds_count: number; pending_withdrawals_count: number; pending_withdrawals_micros: number };
+  trend: Movement[];
+};
+
+const number = new Intl.NumberFormat("ar");
+const dateFormat = new Intl.DateTimeFormat("ar", { day: "numeric", month: "short", timeZone: "UTC", calendar: "gregory" });
+const amount = (micros: number) => micros < 0 ? "−" + money(-micros) : money(micros);
+const dateLabel = (datetime: string) => dateFormat.format(new Date(datetime));
+
+function Metric({ label, value, note, icon, tone }: {
+  label: string; value: string; note: string; icon: ReactNode; tone?: "gold" | "green" | "blue" | "pink";
+}) {
+  return <article className="adm-card adm-metric" data-tone={tone}>
+    <div><span className="adm-metric-icon">{icon}</span><h2>{label}</h2></div>
+    <strong><bdi>{value}</bdi></strong>
+    <p>{note}</p>
+  </article>;
+}
+
+function Rows({ rows }: { rows: { label: string; value: string; bold?: boolean }[] }) {
+  return <dl className="adm-rows">{rows.map(row => <div key={row.label} data-total={row.bold || undefined}>
+    <dt>{row.label}</dt><dd><bdi>{row.value}</bdi></dd>
+  </div>)}</dl>;
+}
+
+function MovementChart({ entries, period }: { entries: Movement[]; period: Period }) {
+  const [picked, setPicked] = useState("");
+  const displayed = entries.find(entry => entry.date === picked) ?? entries.at(-1);
+  const ceiling = Math.max(1, ...entries.flatMap(entry => [Math.abs(entry.revenue_micros), entry.player_payouts_micros]));
+  const hasActivity = entries.some(entry => entry.revenue_micros !== 0 || entry.player_payouts_micros !== 0);
+  return <section className="adm-card adm-movement" aria-labelledby="admin-movement-title">
+    <div className="adm-section-heading">
+      <div><h2 id="admin-movement-title">الإيراد وأرباح اللاعبين</h2><p>{period === "all" ? "آخر 30 يوماً · UTC" : "التوزيع اليومي · UTC"}</p></div>
+      {displayed && <label className="adm-date-select"><CalendarDays aria-hidden="true" /><select aria-label="عرض بيانات يوم" value={displayed.date} onChange={event => setPicked(event.target.value)}>
+        {entries.map(entry => <option key={entry.date} value={entry.date}>{dateLabel(entry.date)}</option>)}
+      </select></label>}
+    </div>
+    {hasActivity ? <>
+      <div className="adm-chart" aria-hidden="true" dir="ltr">
+        {entries.map(entry => <div className="adm-chart-bucket" data-selected={entry.date === displayed?.date} key={entry.date}>
+          <div className="adm-chart-positive">
+            <span data-series="revenue" style={{ height: Math.max(0, entry.revenue_micros / ceiling * 100) + "%" }} />
+            <span data-series="payouts" style={{ height: entry.player_payouts_micros / ceiling * 100 + "%" }} />
+          </div>
+          <div className="adm-chart-negative">
+            <span data-series="revenue" style={{ height: Math.max(0, -entry.revenue_micros / ceiling * 100) + "%" }} />
+          </div>
+        </div>)}
+      </div>
+      <div className="adm-chart-labels" dir="ltr" aria-hidden="true"><span>{dateLabel(entries[0].date)}</span><span>{dateLabel(entries[entries.length - 1].date)}</span></div>
+    </> : <div className="adm-chart-empty"><Activity aria-hidden="true" /><p>لا يوجد إيراد أو أرباح مسجّلة خلال الفترة المعروضة.</p></div>}
+    {displayed && <div className="adm-chart-key" aria-live="polite">
+      <span data-series="revenue">صافي الإيراد <bdi>{amount(displayed.revenue_micros)}</bdi></span>
+      <span data-series="payouts">أرباح اللاعبين <bdi>{amount(displayed.player_payouts_micros)}</bdi></span>
+    </div>}
+  </section>;
+}
+
+type MatchmakingConfig = { min_round_players: number };
+function AdminMatchmaking() {
+  const [minimum, setMinimum] = useState<number | null>(null);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    releaseRequest<MatchmakingConfig>("/api/admin/config/matchmaking", { signal: controller.signal }).then(config => {
+      if (controller.signal.aborted) return;
+      setMinimum(config.min_round_players);
+      setDraft(String(config.min_round_players));
+    }).catch(error => {
+      if (!controller.signal.aborted) setMessage({ text: requestMessage(error), error: true });
+    });
+    return () => controller.abort();
+  }, [attempt]);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const players = Number(draft);
+    if (!Number.isInteger(players) || players < 2 || players > 30) {
+      setMessage({ text: "أدخل عدداً صحيحاً من 2 إلى 30.", error: true });
+      return;
+    }
+    setMessage(null);
+    setSaving(true);
+    try {
+      const config = await releaseRequest<MatchmakingConfig>("/api/admin/config/matchmaking", {
+        method: "PATCH", body: JSON.stringify({ min_round_players: players }),
+      });
+      setMinimum(config.min_round_players);
+      setDraft(String(config.min_round_players));
+      setMessage({ text: "تم حفظ الحد الأدنى للجولات الجديدة.", error: false });
+    } catch (error) {
+      setMessage({ text: requestMessage(error), error: true });
+    } finally { setSaving(false); }
+  }
+
+  return <section className="adm-card adm-matchmaking" aria-labelledby="admin-matchmaking-title">
+    <div>
+      <h2 id="admin-matchmaking-title"><SlidersHorizontal aria-hidden="true" />إعدادات المطابقة</h2>
+      <p>تبدأ مهلة الانتظار بعد انضمام الحد الأدنى من اللاعبين الحقيقيين.</p>
+    </div>
+    {minimum !== null ? <form onSubmit={save} aria-busy={saving}>
+      <label>الحد الأدنى للاعبين<input type="number" dir="ltr" min={2} max={30} step={1} required value={draft} onChange={event => setDraft(event.target.value)} disabled={saving} /></label>
+      <button type="submit" className="adm-button adm-primary" disabled={saving || Number(draft) === minimum}>{saving ? "جارٍ الحفظ…" : "حفظ العدد"}</button>
+    </form> : message ? <button type="button" className="adm-button" onClick={() => { setMessage(null); setAttempt(value => value + 1); }}>إعادة التحميل</button>
+      : <p role="status">جارٍ تحميل الإعداد…</p>}
+    {message && <p className="adm-settings-status" data-error={message.error} role={message.error ? "alert" : "status"}>{message.text}</p>}
+  </section>;
+}
+
+export function AdminOverview() {
+  const [period, setPeriod] = useState<Period>("month");
+  const [overview, setOverview] = useState<OverviewData | null>(null);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    releaseRequest<OverviewData>("/api/admin/overview?" + new URLSearchParams({ period }), { signal: controller.signal }).then(data => {
+      if (!controller.signal.aborted) setOverview(data);
+    }).catch(error => {
+      if (!controller.signal.aborted) setError(requestMessage(error));
+    });
+    return () => controller.abort();
+  }, [period, attempt]);
+
+  const refresh = () => { setOverview(null); setError(""); setAttempt(value => value + 1); };
+
+  return <>
+    <div className="adm-page-heading">
+      <div><h1>نظرة عامة</h1><p>{overview?.period_start
+        ? <><time dateTime={overview.period_start}>{dateLabel(overview.period_start)}</time> – <time dateTime={overview.period_end}>{dateLabel(overview.period_end)}</time> · UTC</>
+        : period === "all" ? "منذ بدء تشغيل اللعبة" : "الأرصدة والإيرادات ونشاط الجولات"}</p></div>
+      <div className="adm-page-actions">
+        <div className="adm-periods" role="group" aria-label="فترة التقرير">
+          {Object.entries(periods).map(([key, title]) => <button key={key} type="button" aria-pressed={period === key} onClick={() => {
+            if (period === key) return;
+            setOverview(null); setError(""); setPeriod(key as Period);
+          }}>{title}</button>)}
+        </div>
+        <button type="button" className="adm-button adm-icon-button" onClick={refresh} disabled={!overview && !error} aria-label="تحديث التقرير" title="تحديث التقرير"><RefreshCw aria-hidden="true" /></button>
+      </div>
+    </div>
+    {error ? <div className="adm-card adm-report-state" role="alert">{error}<button type="button" className="adm-button" onClick={refresh}>إعادة المحاولة</button></div>
+      : !overview ? <div className="adm-card adm-report-state" role="status">جارٍ تحميل التقرير…</div>
+      : <OverviewReport data={overview} />}
+    <AdminMatchmaking />
+  </>;
+}
+
+function OverviewReport({ data }: { data: OverviewData }) {
+  const { totals, capital, active, trend, period } = data;
+  return <div className="adm-overview">
+    <div className="adm-metrics">
+      <Metric label="رأس المال التجريبي" value={amount(capital.demo_wallet_micros)} note="أرصدة المحافظ الحالية، بما فيها المحجوز" icon={<Wallet />} tone="gold" />
+      <Metric label="صافي إيراد اللعبة" value={amount(totals.revenue_micros)} note="للفترة المحددة، بعد تكاليف المكافآت" icon={<Coins />} tone="green" />
+      <Metric label="أرباح اللاعبين" value={amount(totals.player_payouts_micros)} note="أرباح الجولات المضافة للمحافظ" icon={<Banknote />} tone="blue" />
+      <Metric label="الإيداعات التجريبية" value={amount(totals.demo_deposits_micros)} note={number.format(totals.demo_deposits_count) + " إيداعات مكتملة"} icon={<ArrowDownToLine />} tone="pink" />
+    </div>
+    <div className="adm-overview-grid">
+      <MovementChart key={period} entries={trend} period={period} />
+      <section className="adm-card" aria-labelledby="admin-revenue-title">
+        <div className="adm-section-heading"><div><h2 id="admin-revenue-title">مصادر الإيراد</h2><p>{periods[period]}</p></div><Coins aria-hidden="true" /></div>
+        <Rows rows={[
+          { label: "حصة رسوم الدخول", value: amount(totals.entry_share_micros) },
+          { label: "عائد صندوق اللعبة", value: amount(totals.game_fund_micros) },
+          { label: "مشتريات المتجر والحلبة", value: amount(totals.shop_revenue_micros) },
+          { label: "تكاليف التخفيضات والمكافآت", value: amount(-totals.promo_cost_micros) },
+          { label: "صافي الإيراد المسجل", value: amount(totals.revenue_micros), bold: true },
+        ]} />
+      </section>
+      <section className="adm-card" aria-labelledby="admin-wallets-title">
+        <div className="adm-section-heading"><div><h2 id="admin-wallets-title">أرصدة المحافظ</h2><p>الرصيد في وقت إعداد التقرير</p></div><Wallet aria-hidden="true" /></div>
+        <Rows rows={[
+          { label: "الرصيد التجريبي المتاح", value: amount(capital.available_micros) },
+          { label: "الرصيد التجريبي المحجوز", value: amount(capital.locked_micros) },
+          { label: "إجمالي الرصيد التجريبي", value: amount(capital.demo_wallet_micros), bold: true },
+          { label: "رصيد إيداعات الدفع المستضافة", value: amount(capital.hosted_deposit_micros) },
+        ]} />
+      </section>
+      <section className="adm-card" aria-labelledby="admin-flow-title">
+        <div className="adm-section-heading"><div><h2 id="admin-flow-title">حركة الأموال</h2><p>{periods[period]}</p></div><ArrowUpFromLine aria-hidden="true" /></div>
+        <Rows rows={[
+          { label: "السحوبات التجريبية المعتمدة", value: amount(totals.approved_withdrawals_micros) },
+          { label: "طلبات السحب المعلقة حالياً", value: amount(active.pending_withdrawals_micros) },
+          { label: "الإيداعات المستضافة المكتملة", value: amount(totals.hosted_deposits_micros) },
+          { label: "الإضافات اليدوية التجريبية", value: amount(totals.manual_credits_micros) },
+          { label: "الخصومات اليدوية التجريبية", value: amount(totals.manual_debits_micros) },
+          { label: "صافي التمويل التجريبي", value: amount(totals.demo_deposits_micros + totals.manual_credits_micros - totals.approved_withdrawals_micros - totals.manual_debits_micros), bold: true },
+        ]} />
+        <Link className="adm-card-link" href="/admin/transactions">عرض المعاملات</Link>
+      </section>
+    </div>
+    <section className="adm-card adm-activity-summary" aria-labelledby="admin-activity-title">
+      <div className="adm-section-heading"><div><h2 id="admin-activity-title">نشاط اللاعبين والجولات</h2><p>{periods[period]}</p></div><Users aria-hidden="true" /></div>
+      <Rows rows={[
+        { label: "إجمالي المستخدمين حتى الآن", value: number.format(active.users_count) },
+        { label: "الحسابات الجديدة خلال الفترة", value: number.format(totals.new_users_count) },
+        { label: "الجولات الجارية الآن", value: number.format(active.rounds_count) },
+        { label: "الجولات التي بدأت خلال الفترة", value: number.format(totals.rounds_count) },
+        { label: "الجولات المكتملة خلال الفترة", value: number.format(totals.completed_rounds_count) },
+        { label: "مرات الدخول إلى الجولات خلال الفترة", value: number.format(totals.entries_count) },
+        { label: "رسوم الدخول المدفوعة خلال الفترة", value: amount(totals.paid_entries_micros) },
+      ]} />
+      <Link className="adm-card-link" href="/admin/users">عرض المستخدمين</Link>
+    </section>
+  </div>;
+}

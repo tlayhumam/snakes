@@ -1,0 +1,130 @@
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import create_engine
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
+
+from app.admin_reporting import overview, router
+from app.database import Base, get_db
+from app.models import AuditEvent, Deposit, LedgerEntry, Participant, Round, User, Wallet, Withdrawal
+from app.security import current_user
+
+
+NOW = datetime(2026, 12, 16, 12, tzinfo=timezone.utc)
+WEEK = datetime(2026, 12, 14, tzinfo=timezone.utc)
+MONTH = datetime(2026, 12, 1, tzinfo=timezone.utc)
+NOVEMBER = datetime(2026, 11, 30, 23, 59, tzinfo=timezone.utc)
+FUTURE = datetime(2026, 12, 16, 18, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def reporting_db():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        yield session, AsyncMock(spec=AsyncSession, wraps=session)
+    engine.dispose()
+
+
+def ledger(key, kind, amount, at=WEEK, user_id=None):
+    return LedgerEntry(idempotency_key=key, kind=kind, amount_micros=amount, user_id=user_id, created_at=at)
+
+
+async def test_dates_and_funds_are_reconciled_without_combining_with_hosted_funds(reporting_db):
+    database, db = reporting_db
+    database.add_all([
+        User(id="player", display_name="Test player", password_hash="hash", referral_code="PLAYER", created_at=NOVEMBER),
+        User(id="operator", display_name="Admin", password_hash="hash", referral_code="ADMIN", role="admin", created_at=WEEK),
+        Wallet(user_id="player", balance_micros=12_505, locked_micros=22_011, hosted_deposit_micros=140_020_000),
+        Wallet(user_id="operator", balance_micros=25_000, locked_micros=0, hosted_deposit_micros=0),
+        ledger("entry", "platform_entry_share", 5_000),
+        ledger("round-fund", "round_fund", 2_500),
+        ledger("ticket", "demo_ticket_bounty_funding", -5_000),
+        ledger("shop", "arena_power_purchase", -50_000, user_id="player"),
+        ledger("roulette", "roulette_reward", 10_000, user_id="player"),
+        ledger("winner", "round_winner_payout", 1_071, user_id="player"),
+        ledger("manual-credit", "admin_wallet_adjustment", 50_010_000, user_id="player"),
+        ledger("manual-debit", "admin_wallet_adjustment", -12_080_000, user_id="player"),
+        ledger("old", "platform_entry_share", 25_001, NOVEMBER),
+        ledger("earlier", "platform_entry_share", 100_010, MONTH),
+        ledger("future", "platform_entry_share", 234_000_000, FUTURE),
+        Deposit(id="demo", user_id="player", amount_micros=90_010_000, method="agent", status="completed", mode="demo", created_at=WEEK),
+        Deposit(id="live", user_id="player", amount_micros=140_020_000, method="coinpayments", status="completed", mode="live", created_at=NOVEMBER),
+        Deposit(id="live-old", user_id="player", amount_micros=50_000_000, method="coinpayments", status="completed", mode="live", created_at=NOVEMBER),
+        Deposit(id="future-deposit", user_id="player", amount_micros=1_000_000, method="agent", status="completed", mode="demo", created_at=FUTURE),
+        Withdrawal(id="approved", user_id="player", amount_micros=54_000_000, method="agent", status="approved", created_at=NOVEMBER),
+        Withdrawal(id="pending", user_id="player", amount_micros=22_011, method="agent", status="pending", created_at=WEEK),
+        AuditEvent(action="deposit.hosted_settlement", target_type="deposit", target_id="live", created_at=WEEK),
+        AuditEvent(action="deposit.hosted_settlement", target_type="deposit", target_id="live", created_at=WEEK),
+        AuditEvent(action="deposit.hosted_settlement", target_type="deposit", target_id="live-old", created_at=NOVEMBER),
+        AuditEvent(action="deposit.hosted_settlement", target_type="deposit", target_id="live-old", created_at=WEEK),
+        AuditEvent(action="withdrawal.approved", target_type="withdrawal", target_id="approved", created_at=WEEK),
+        Round(id="ongoing", tier_cents=1, state="running", started_at=WEEK),
+        Round(id="complete", tier_cents=1, state="complete", started_at=MONTH, ended_at=WEEK),
+        Round(id="future", tier_cents=1, state="running", started_at=FUTURE),
+        Participant(round_id="ongoing", user_id="player", display_name="Test player", entry_source="cash", bounty_micros=5_000, platform_micros=5_000),
+        Participant(round_id="ongoing", user_id="operator", display_name="Admin", entry_source="ticket", bounty_micros=5_000, platform_micros=0),
+        Participant(round_id="ongoing", display_name="Bot", is_bot=True, entry_source="cash", bounty_micros=5_000, platform_micros=5_000),
+        Participant(round_id="complete", user_id="player", display_name="Test player", entry_source="cash", bounty_micros=5_000, platform_micros=5_000),
+        Participant(round_id="future", user_id="player", display_name="Test player", entry_source="cash", bounty_micros=5_000, platform_micros=5_000),
+    ])
+    database.commit()
+
+    weekly = await overview(db, "week", NOW)
+    monthly = await overview(db, "month", NOW)
+    lifetime = await overview(db, "all", NOW)
+
+    assert [weekly["period_start"], monthly["period_start"], lifetime["period_start"]] == [WEEK, MONTH, None]
+    assert weekly["period_end"] == NOW
+    assert weekly["capital"] == monthly["capital"] == lifetime["capital"] == {
+        "available_micros": 37_505, "locked_micros": 22_011,
+        "demo_wallet_micros": 59_516, "hosted_deposit_micros": 140_020_000,
+    }
+    assert weekly["active"] == {
+        "users_count": 2, "rounds_count": 1,
+        "pending_withdrawals_count": 1, "pending_withdrawals_micros": 22_011,
+    }
+    assert weekly["totals"] == {
+        "revenue_micros": 42_500, "entry_share_micros": 5_000, "game_fund_micros": 2_500, "shop_revenue_micros": 50_000,
+        "promo_cost_micros": 15_000, "player_payouts_micros": 1_071, "manual_credits_micros": 50_010_000,
+        "manual_debits_micros": 12_080_000, "demo_deposits_count": 1, "demo_deposits_micros": 90_010_000,
+        "hosted_deposits_count": 1, "hosted_deposits_micros": 140_020_000,
+        "approved_withdrawals_count": 1, "approved_withdrawals_micros": 54_000_000, "withdrawal_requests_count": 1,
+        "new_users_count": 1, "rounds_count": 1, "completed_rounds_count": 1, "entries_count": 2,
+        "paid_entries_count": 1, "paid_entries_micros": 10_000,
+    }
+    assert monthly["totals"]["paid_entries_micros"] == 20_000
+    assert lifetime["totals"]["hosted_deposits_micros"] == 190_020_000
+    assert lifetime["totals"]["revenue_micros"] == 167_511
+    assert monthly["totals"]["revenue_micros"] == 142_510
+    assert weekly["trend"] == [
+        {"date": "2026-12-14", "revenue_micros": 42_500, "player_payouts_micros": 1_071},
+        {"date": "2026-12-15", "revenue_micros": 0, "player_payouts_micros": 0},
+        {"date": "2026-12-16", "revenue_micros": 0, "player_payouts_micros": 0},
+    ]
+    assert len(lifetime["trend"]) == 30
+
+
+async def test_overview_requires_admin_and_empty_reporting_returns_zero(reporting_db):
+    _, db = reporting_db
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as client:
+        assert (await client.get("/api/admin/overview")).status_code == 401
+        app.dependency_overrides[current_user] = lambda: User(role="player")
+        assert (await client.get("/api/admin/overview")).status_code == 403
+        app.dependency_overrides[current_user] = lambda: User(role="admin")
+        assert (await client.get("/api/admin/overview?period=forever")).status_code == 422
+        response = await client.get("/api/admin/overview?period=all")
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        data = response.json()
+        assert all(value == 0 for value in data["capital"].values())
+        assert all(value == 0 for value in data["totals"].values())
+        assert all(value == 0 for value in data["active"].values())
+        assert len(data["trend"]) == 30

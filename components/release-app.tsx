@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CS
 import dynamic from "next/dynamic";
 import NextImage from "next/image";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Bell, ChartNoAxesColumnIncreasing, ChevronsLeft, ClipboardList, Crown, Gamepad2, Gift, House, Mail, Menu, MessageSquareMore, Palette, Plus, Settings, Shield, Star, Trophy, UserRound, Users, Wallet, Wrench } from "lucide-react";
+import { ArrowRight, Bell, ChartNoAxesColumnIncreasing, ChevronsLeft, ClipboardList, Crown, Gamepad2, Gift, House, Mail, Menu, MessageSquareMore, Palette, Plus, Settings, Star, Trophy, UserRound, Users, Wallet, Wrench } from "lucide-react";
 import { dollars, money, releaseRequest, releaseTiers, RequestError, requestMessage, type Account, type WalletData } from "@/lib/release-api";
 import { arenaSound, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
 import { ReleaseSnakeDesigner } from "./release-extras";
@@ -13,7 +13,6 @@ import { readArenaPreferences } from "@/lib/arena-preferences";
 
 const Arena = dynamic(() => import("./release-arena").then(module => module.ReleaseArena), { loading: () => <Status>جارٍ تجهيز الساحة…</Status> });
 const ReleaseWallet = dynamic(() => import("./release-funds").then(module => module.ReleaseWallet), { loading: () => <Status>جارٍ تحميل المحفظة…</Status> });
-const ReleaseAdmin = dynamic(() => import("./release-funds").then(module => module.ReleaseAdmin), { loading: () => <Status>جارٍ تحميل لوحة الإدارة…</Status> });
 const ReleasePlayerProfile = dynamic(() => import("./release-player-pages").then(module => module.ReleasePlayerProfile));
 const ReleaseWinners = dynamic(() => import("./release-player-pages").then(module => module.ReleaseWinners));
 const ReleaseReferrals = dynamic(() => import("./release-social-settings").then(module => module.ReleaseReferrals));
@@ -21,10 +20,10 @@ const ReleaseSettings = dynamic(() => import("./release-social-settings").then(m
 const ReleaseRoulette = dynamic(() => import("./release-roulette").then(module => module.ReleaseRoulette));
 const ReleaseChallenges = dynamic(() => import("./release-challenges").then(module => module.ReleaseChallenges));
 const extras = new Set(["/leaderboard", "/referrals", "/roulette", "/snake", "/vs-plus"]);
-const validDestinations = new Set(["/", "/profile", "/settings", "/wallet", "/game", "/admin", ...extras]);
+const validDestinations = new Set(["/", "/profile", "/settings", "/wallet", "/game", "/admin", "/admin/users", "/admin/transactions", ...extras]);
 const demoNotice = "رصيد تجريبي — بلا قيمة نقدية";
 type GoldPage = "profile" | "settings" | "leaderboard" | "referrals" | "roulette" | "vs-plus" | "snake";
-type View = GoldPage | "lobby" | "wallet" | "game" | "admin" | "register" | "login";
+type View = GoldPage | "lobby" | "wallet" | "game" | "register" | "login";
 
 function isGoldPage(view: View): view is GoldPage {
   return view === "profile" || view === "settings" || view === "leaderboard" || view === "referrals" || view === "roulette" || view === "vs-plus" || view === "snake";
@@ -366,7 +365,6 @@ export function ReleaseApp({ view }: { view: View }) {
     {view === "vs-plus" && <CelebrityChallenges account={account} onOpen={open} />}
   </GoldPageShell>;
   else if (view === "wallet") page = <ReleaseWallet account={account} onHome={goHome} />;
-  else if (view === "admin") page = account.role === "admin" ? <ReleaseAdmin account={account} onHome={goHome} /> : <Panel title="لوحة الإدارة" icon={<Shield />} onHome={goHome}><Status>هذه الصفحة متاحة للإدارة فقط.</Status></Panel>;
   else if (view === "game") page = validTier ? <Arena key={tier} tier={tier} onHome={goHome} /> : <Panel title="الساحة" icon={<Trophy />} onHome={goHome}><Status>الفئة المطلوبة غير متاحة.</Status></Panel>;
   else page = <Status>جارٍ تجهيز الصفحة…</Status>;
   return <main className="release" data-release-view={view} data-gold-page={goldPage} data-auto-rotate={rotateArena} onPointerDown={() => void unlockArenaAudio()}>

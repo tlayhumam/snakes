@@ -16,6 +16,8 @@ from sqlalchemy import Integer, case, cast, func, literal_column, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .admin_activity import router as admin_activity_router
+from .admin_reporting import router as admin_reporting_router
 from .config import configured_min_round_players, get_settings
 from .database import SessionLocal, get_db
 from .domain import MICROS_PER_CENT, display_money
@@ -45,6 +47,8 @@ settings = get_settings()
 logger = logging.getLogger(__name__)
 app = FastAPI(title="Snakes API", version="0.1.0", docs_url="/api/docs")
 app.include_router(payment_router)
+app.include_router(admin_activity_router)
+app.include_router(admin_reporting_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_origin], allow_credentials=True,

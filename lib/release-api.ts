@@ -36,6 +36,20 @@ export function dollars(cents: number) {
   return "$" + (cents / 100).toFixed(2);
 }
 
+export function amountInCents(value: string) {
+  const normal = value.trim().replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) % 16)).replace("٫", ".");
+  const match = /^(\d{1,5})(?:\.(\d{1,2}))?$/.exec(normal);
+  if (!match) return 0;
+  const cents = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+  return cents <= 1_000_000 ? cents : 0;
+}
+
+export type Operation = { fingerprint: string; key: string };
+
+export function operationKey(current: Operation | null, fingerprint: string): Operation {
+  return current?.fingerprint === fingerprint ? current : { key: crypto.randomUUID(), fingerprint };
+}
+
 export function money(micros: number) {
   return "$" + (micros / 1_000_000).toFixed(6).replace(/(\.\d{2}\d*?)0+$/, "$1");
 }

@@ -1,3 +1,3 @@
-import { ReleaseApp } from "@/components/release-app";
+import { AdminOverview } from "@/components/release-admin-overview";
 
-export default function Page() { return <ReleaseApp view="admin" />; }
+export default function Page() { return <AdminOverview />; }

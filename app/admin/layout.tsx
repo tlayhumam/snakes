@@ -1,0 +1,13 @@
+import type { Metadata } from "next";
+import { AdminPortal } from "@/components/release-admin";
+import "../release-admin.css";
+import "../release-admin-activity.css";
+
+export const metadata: Metadata = {
+  title: "لوحة الإدارة | SNICKZ",
+  robots: { index: false, follow: false },
+};
+
+export default function Layout({ children }: { children: React.ReactNode }) {
+  return <AdminPortal>{children}</AdminPortal>;
+}

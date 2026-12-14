@@ -1,0 +1,464 @@
+"use client";
+
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ArrowDownToLine, ArrowUpFromLine, ChevronLeft, ChevronRight, RefreshCw, Search, UserRound, X } from "lucide-react";
+import { amountInCents, money, operationKey, releaseRequest, requestMessage, type Operation } from "@/lib/release-api";
+
+type AdminProps = { onWalletChange?: () => void };
+type AccountRow = {
+  id: string;
+  snk_id: string;
+  display_name: string;
+  email: string | null;
+  phone: string | null;
+  role: string;
+  created_at: string;
+  balance_micros: number;
+  hosted_deposit_micros: number;
+};
+type AccountPage = { users: AccountRow[]; total: number };
+type Direction = "credit" | "debit";
+type ActivitySource = "deposit" | "withdrawal" | "ledger";
+type Activity = {
+  id: string;
+  user_id: string | null;
+  snk_id: string | null;
+  display_name: string | null;
+  source: ActivitySource;
+  kind: string;
+  status: string;
+  mode: "demo" | "live";
+  method: string | null;
+  amount_micros: number;
+  fee_micros: number;
+  created_at: string;
+  reason: string | null;
+  round_id: string | null;
+};
+type ActivityPage = { transactions: Activity[]; total: number };
+type UserDetails = {
+  user: Omit<AccountRow, "balance_micros" | "hosted_deposit_micros"> & { has_funded: boolean };
+  wallet: {
+    balance_micros: number;
+    locked_micros: number;
+    hosted_deposit_micros: number;
+    tickets: Record<"1" | "10" | "100", number>;
+    spins: number;
+    store_vouchers: number;
+    snk_coin_micros: number;
+    permanent_score_micros: number;
+    inventory: { magnets: number; speed_boosts: number; cameras: number; premium_spins: number };
+  };
+  stats: Record<
+    "demo_deposits_micros" | "hosted_deposits_micros" | "approved_withdrawals_micros" | "pending_withdrawals_micros" |
+    "manual_credits_micros" | "manual_debits_micros" | "player_payouts_micros" | "rounds_played" | "kills" |
+    "rounds_won" | "referred_accounts" | "active_referrals", number>;
+  recent_transactions: Activity[];
+};
+type WithdrawalDecision = "approved" | "rejected";
+
+const PAGE_SIZE = 12;
+const count = new Intl.NumberFormat("ar");
+const dateTime = new Intl.DateTimeFormat("ar", { dateStyle: "medium", timeStyle: "short" });
+const sourceNames: Record<ActivitySource, string> = { deposit: "إيداع", withdrawal: "سحب", ledger: "حركة رصيد" };
+const statusNames: Record<string, string> = {
+  creating: "قيد التجهيز", pending: "قيد الانتظار", completed: "مكتمل",
+  approved: "معتمد", rejected: "مرفوض", cancelled: "ملغى", expired: "منتهي",
+  needs_review: "يحتاج مراجعة",
+};
+const activityNames: Record<string, string> = {
+  admin_wallet_adjustment: "تعديل يدوي", round_entry: "دخول جولة",
+  platform_entry_share: "حصة اللعبة من الدخول", round_fund: "صندوق اللعبة",
+  unclaimed_bounty: "قيمة غير محصّلة", demo_ticket_bounty_funding: "تمويل التذاكر التجريبية",
+  round_cashout: "سحب أرباح الجولة", round_winner_payout: "جائزة الفائز",
+  kill_reward: "مكافأة إقصاء", bot_kill_reward: "مكافأة إقصاء",
+  survivor_refund: "استرداد دخول الجولة", round_score_banked: "نقاط الجولة",
+  arena_power_purchase: "شراء ميزة في الجولة", store_purchase: "شراء من المتجر",
+  registration_bonus: "مكافأة تسجيل", roulette_reward: "مكافأة الروليت",
+  referral_commission: "عمولة إحالة", referral_commission_cost: "تكلفة عمولة إحالة",
+};
+const methodNames: Record<string, string> = { coinpayments: "CoinPayments", shamcash: "ShamCash", agent: "تحويل عبر وكيل" };
+
+function formatTime(value: string) {
+  const zoned = /(?:Z|[+-]\d\d:\d\d)$/.test(value) ? value : value + "Z";
+  const date = new Date(zoned);
+  return Number.isNaN(date.getTime()) ? "—" : dateTime.format(date);
+}
+
+function amountLabel(micros: number) {
+  return micros === 0 ? money(0) : (micros > 0 ? "+" : "−") + money(Math.abs(micros));
+}
+
+function activityName(row: Activity) {
+  if (row.kind === "admin_wallet_adjustment") return row.amount_micros > 0 ? "إيداع يدوي" : "سحب يدوي";
+  return activityNames[row.kind] ?? sourceNames[row.source];
+}
+
+function useResource<T>(path: string) {
+  const [revision, setRevision] = useState(0);
+  const [result, setResult] = useState<{ key: string; data?: T; error?: string }>();
+  const key = path + "#" + revision;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void releaseRequest<T>(path, { signal: controller.signal }).then(data => {
+      if (!controller.signal.aborted) setResult({ key, data });
+    }).catch(error => {
+      if (!controller.signal.aborted) setResult({ key, error: requestMessage(error) });
+    });
+    return () => controller.abort();
+  }, [path, key]);
+
+  return {
+    data: result?.key === key ? result.data : undefined,
+    error: result?.key === key ? result.error : undefined,
+    refresh: () => setRevision(previous => previous + 1),
+  };
+}
+
+function ResourceStatus({ error, onRetry }: { error?: string; onRetry: () => void }) {
+  return <div className="adm-activity-empty" role={error ? "alert" : "status"}>
+    <p>{error ?? "جارٍ التحميل…"}</p>
+    {error && <button type="button" className="adm-activity-button" onClick={onRetry}>إعادة المحاولة</button>}
+  </div>;
+}
+
+function Person({ row }: { row: Pick<AccountRow, "display_name" | "snk_id"> }) {
+  return <div className="adm-activity-person">
+    <span className="adm-activity-avatar" aria-hidden="true">{Array.from(row.display_name.trim())[0] || <UserRound />}</span>
+    <div><strong dir="auto">{row.display_name}</strong><bdi>{row.snk_id}</bdi></div>
+  </div>;
+}
+
+function SearchField({ value, onChange, label }: { value: string; onChange: (value: string) => void; label: string }) {
+  return <label className="adm-activity-search">
+    <span className="sr-only">{label}</span>
+    <Search aria-hidden="true" size={17} />
+    <input type="search" dir="auto" value={value} onChange={event => onChange(event.target.value)} maxLength={100} placeholder="الاسم، رقم SNK، البريد أو الهاتف" />
+  </label>;
+}
+
+function RefreshButton({ onClick }: { onClick: () => void }) {
+  return <button type="button" className="adm-activity-button adm-activity-icon" onClick={onClick} aria-label="تحديث النتائج"><RefreshCw size={17} aria-hidden="true" /></button>;
+}
+
+function Pager({ offset, total, onChange }: { offset: number; total: number; onChange: (offset: number) => void }) {
+  return <nav className="adm-activity-pager" aria-label="صفحات النتائج">
+    <span>{total ? <bdi>{count.format(offset + 1)}–{count.format(Math.min(offset + PAGE_SIZE, total))} / {count.format(total)}</bdi> : "٠ نتائج"}</span>
+    <div>
+      <button type="button" className="adm-activity-button adm-activity-icon" aria-label="الصفحة السابقة" disabled={!offset} onClick={() => onChange(Math.max(offset - PAGE_SIZE, 0))}><ChevronRight size={17} aria-hidden="true" /></button>
+      <button type="button" className="adm-activity-button adm-activity-icon" aria-label="الصفحة التالية" disabled={offset + PAGE_SIZE >= total} onClick={() => onChange(offset + PAGE_SIZE)}><ChevronLeft size={17} aria-hidden="true" /></button>
+    </div>
+  </nav>;
+}
+
+function Modal({ title, onClose, busy, children }: { title: string; onClose: () => void; busy?: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => { if (dialog?.open) dialog.close(); };
+  }, []);
+
+  return <dialog ref={ref} dir="rtl" className="adm-activity-modal" aria-labelledby={titleId}
+    onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
+    <header>
+      <h2 id={titleId}>{title}</h2>
+      <button type="button" className="adm-activity-button adm-activity-icon" aria-label="إغلاق" onClick={onClose} disabled={busy}><X size={18} aria-hidden="true" /></button>
+    </header>
+    <div className="adm-activity-modal-body">{children}</div>
+  </dialog>;
+}
+
+function WalletAdjustment({ row, onClose, onSaved, prepareOperation }: {
+  row: AccountRow;
+  onClose: () => void;
+  onSaved: (balance: number) => void;
+  prepareOperation: (fingerprint: string) => string;
+}) {
+  const [direction, setDirection] = useState<Direction>("credit");
+  const [amount, setAmount] = useState("");
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+
+  const save = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (pendingRef.current) return;
+    const cents = amountInCents(amount) * (direction === "credit" ? 1 : -1);
+    const cleanReason = reason.trim();
+    if (!cents || cleanReason.length < 3) {
+      setError("أدخل مبلغاً صالحاً وسبباً من ثلاثة أحرف على الأقل.");
+      return;
+    }
+    setPending(true);
+    pendingRef.current = true;
+    setError("");
+    try {
+      const idempotencyKey = prepareOperation(JSON.stringify([row.id, cents, cleanReason]));
+      const result = await releaseRequest<{ balance_micros: number }>(`/api/admin/users/${encodeURIComponent(row.id)}/wallet/adjustments`, {
+        method: "POST",
+        body: JSON.stringify({ amount_cents: cents, reason: cleanReason, idempotency_key: idempotencyKey }),
+      });
+      onSaved(result.balance_micros);
+    } catch (failure) {
+      setError(requestMessage(failure));
+    } finally {
+      setPending(false);
+      pendingRef.current = false;
+    }
+  };
+
+  return <Modal title="تعديل الرصيد التجريبي" onClose={onClose} busy={pending}>
+    <div className="adm-activity-modal-account">
+      <Person row={row} />
+      <div><span>الرصيد المتاح</span><strong><bdi>{money(row.balance_micros)}</bdi></strong></div>
+    </div>
+    <form className="adm-activity-adjustment" onSubmit={save} aria-busy={pending}>
+      <fieldset disabled={pending}>
+        <legend>العملية</legend>
+        <div className="adm-activity-adjustment-buttons">
+          <button type="button" aria-pressed={direction === "credit"} onClick={() => setDirection("credit")}><ArrowDownToLine size={17} aria-hidden="true" />إيداع يدوي</button>
+          <button type="button" aria-pressed={direction === "debit"} onClick={() => setDirection("debit")}><ArrowUpFromLine size={17} aria-hidden="true" />سحب يدوي</button>
+        </div>
+      </fieldset>
+      <label>المبلغ بالدولار<input dir="ltr" inputMode="decimal" maxLength={8} required placeholder="0.00" value={amount} onChange={event => setAmount(event.target.value)} disabled={pending} /></label>
+      <label>سبب العملية<textarea value={reason} onChange={event => setReason(event.target.value)} required minLength={3} maxLength={400} rows={2} disabled={pending} /></label>
+      {error && <p className="adm-activity-error" role="alert">{error}</p>}
+      <footer>
+        <button type="button" className="adm-activity-button" onClick={onClose} disabled={pending}>إلغاء</button>
+        <button type="submit" className="adm-activity-button" data-variant={direction === "credit" ? "gold" : "danger"} disabled={pending}>{pending ? "جارٍ التسجيل…" : direction === "credit" ? "تأكيد الإيداع التجريبي" : "تأكيد الخصم التجريبي"}</button>
+      </footer>
+    </form>
+  </Modal>;
+}
+
+function Detail({ label, children }: { label: string; children: ReactNode }) {
+  return <div><dt>{label}</dt><dd>{children}</dd></div>;
+}
+
+function UserProfile({ id, onClose }: { id: string; onClose: () => void }) {
+  const { data, error, refresh } = useResource<UserDetails>(`/api/admin/users/${encodeURIComponent(id)}`);
+  const { user, wallet, stats } = data ?? {};
+
+  return <Modal title="تفاصيل الحساب" onClose={onClose}>
+    {!data || !user || !wallet || !stats ? <ResourceStatus error={error} onRetry={refresh} /> : <>
+      <div className="adm-activity-modal-account"><Person row={user} /><span className="adm-activity-pill" data-status={user.role === "admin" ? "approved" : "recorded"}>{user.role === "admin" ? "مدير" : "لاعب"}</span></div>
+      <dl className="adm-activity-details">
+        <Detail label="البريد الإلكتروني"><bdi>{user.email || "—"}</bdi></Detail>
+        <Detail label="رقم الهاتف"><bdi>{user.phone || "—"}</bdi></Detail>
+        <Detail label="تاريخ التسجيل"><time dateTime={user.created_at}>{formatTime(user.created_at)}</time></Detail>
+        <Detail label="الفئات المدفوعة">{user.has_funded ? "مفتوحة" : "مقفلة"}</Detail>
+      </dl>
+      <h3>المحفظة</h3>
+      <dl className="adm-activity-details">
+        <Detail label="الرصيد التجريبي المتاح"><bdi>{money(wallet.balance_micros)}</bdi></Detail>
+        <Detail label="الرصيد التجريبي المحجوز"><bdi>{money(wallet.locked_micros)}</bdi></Detail>
+        <Detail label="رصيد الإيداعات الفعلية"><bdi>{money(wallet.hosted_deposit_micros)}</bdi></Detail>
+        <Detail label="إجمالي الإيداعات التجريبية"><bdi>{money(stats.demo_deposits_micros)}</bdi></Detail>
+        <Detail label="إجمالي الإيداعات الفعلية"><bdi>{money(stats.hosted_deposits_micros)}</bdi></Detail>
+        <Detail label="السحب التجريبي المعتمد"><bdi>{money(stats.approved_withdrawals_micros)}</bdi></Detail>
+        <Detail label="السحب التجريبي المعلّق"><bdi>{money(stats.pending_withdrawals_micros)}</bdi></Detail>
+        <Detail label="الإيداعات اليدوية"><bdi>{money(stats.manual_credits_micros)}</bdi></Detail>
+        <Detail label="الخصومات اليدوية"><bdi>{money(stats.manual_debits_micros)}</bdi></Detail>
+        <Detail label="أرباح الجولات التجريبية"><bdi>{money(stats.player_payouts_micros)}</bdi></Detail>
+      </dl>
+      <h3>نشاط اللعب والمكافآت</h3>
+      <dl className="adm-activity-details">
+        <Detail label="الجولات">{count.format(stats.rounds_played)}</Detail>
+        <Detail label="الفوز">{count.format(stats.rounds_won)}</Detail>
+        <Detail label="الإقصاءات">{count.format(stats.kills)}</Detail>
+        <Detail label="الإحالات النشطة / الكل"><bdi>{count.format(stats.active_referrals)} / {count.format(stats.referred_accounts)}</bdi></Detail>
+        <Detail label="التذاكر بحسب الفئة"><ul className="adm-activity-ticket-list">{Object.entries(wallet.tickets).map(([tier, value]) => <li key={tier}><bdi>{money(Number(tier) * 10_000)}</bdi> · {count.format(value)}</li>)}</ul></Detail>
+        <Detail label="لفات الروليت">{count.format(wallet.spins)}</Detail>
+        <Detail label="لفات مميزة">{count.format(wallet.inventory.premium_spins)}</Detail>
+        <Detail label="قسائم المتجر">{count.format(wallet.store_vouchers)}</Detail>
+        <Detail label="عملات SNK"><bdi>{count.format(wallet.snk_coin_micros / 1_000_000)}</bdi></Detail>
+        <Detail label="النقاط الدائمة"><bdi>{count.format(wallet.permanent_score_micros / 1_000_000)}</bdi></Detail>
+        <Detail label="المغناطيس">{count.format(wallet.inventory.magnets)}</Detail>
+        <Detail label="السرعة">{count.format(wallet.inventory.speed_boosts)}</Detail>
+        <Detail label="الكاميرات">{count.format(wallet.inventory.cameras)}</Detail>
+      </dl>
+      <h3>آخر المعاملات</h3>
+      {data.recent_transactions.length ? <ul className="adm-activity-recent">{data.recent_transactions.map(row => <li key={`${row.source}:${row.id}`}>
+        <span><strong>{activityName(row)}</strong><time dateTime={row.created_at}>{formatTime(row.created_at)}</time></span>
+        <ActivityAmount row={row} />
+      </li>)}</ul> : <p className="adm-activity-muted">لا توجد معاملات لهذا الحساب.</p>}
+    </>}
+  </Modal>;
+}
+
+export function AdminUsers({ onWalletChange }: AdminProps) {
+  const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [selected, setSelected] = useState<{ row: AccountRow; action: "profile" | "wallet" } | null>(null);
+  const [notice, setNotice] = useState("");
+  const operation = useRef<Operation | null>(null);
+  const searchParams = new URLSearchParams({ q: query, limit: String(PAGE_SIZE), offset: String(offset) });
+  const { data, error, refresh } = useResource<AccountPage>(`/api/admin/users?${searchParams}`);
+
+  return <div className="adm-activity">
+    <header className="adm-page-heading"><h1>المستخدمون</h1></header>
+    <form className="adm-activity-tools" role="search" aria-label="بحث المستخدمين" onSubmit={event => { event.preventDefault(); setQuery(search.trim()); setOffset(0); }}>
+      <SearchField value={search} onChange={setSearch} label="الاسم أو رقم SNK أو بيانات الاتصال" />
+      <button className="adm-activity-button" type="submit" data-variant="gold">بحث</button>
+      <RefreshButton onClick={refresh} />
+    </form>
+    {notice && <p className="adm-activity-success" role="status">{notice}</p>}
+    <section className="adm-activity-card" aria-label="قائمة المستخدمين">
+      {!data ? <ResourceStatus error={error} onRetry={refresh} /> : <>
+        {data.users.length ? <div className="adm-activity-table-scroll"><table className="adm-activity-table">
+          <caption className="sr-only">حسابات المستخدمين</caption>
+          <thead><tr><th scope="col">المستخدم</th><th scope="col" className="adm-activity-secondary">بيانات الاتصال</th><th scope="col">الرصيد التجريبي</th><th scope="col" className="adm-activity-secondary">تاريخ التسجيل</th><th scope="col">الإجراءات</th></tr></thead>
+          <tbody>{data.users.map(row => <tr key={row.id}>
+            <td><Person row={row} />{row.role === "admin" && <span className="adm-activity-role">مدير</span>}</td>
+            <td className="adm-activity-contact adm-activity-secondary"><bdi>{row.email ?? row.phone ?? "—"}</bdi>{row.email && row.phone && <bdi>{row.phone}</bdi>}</td>
+            <td className="adm-activity-numeric"><bdi>{money(row.balance_micros)}</bdi></td>
+            <td className="adm-activity-secondary"><time dateTime={row.created_at}>{formatTime(row.created_at)}</time></td>
+            <td><div className="adm-activity-row-actions">
+              <button type="button" className="adm-activity-button" aria-label={`تفاصيل ${row.display_name}`} onClick={() => setSelected({ row, action: "profile" })}>التفاصيل</button>
+              <button type="button" className="adm-activity-button" data-variant="accent" aria-label={`تعديل رصيد ${row.display_name}`} onClick={() => setSelected({ row, action: "wallet" })}>تعديل الرصيد</button>
+            </div></td>
+          </tr>)}</tbody>
+        </table></div> : <p className="adm-activity-empty">لا توجد حسابات مطابقة.</p>}
+        <Pager offset={offset} total={data.total} onChange={setOffset} />
+      </>}
+    </section>
+    {selected?.action === "profile" && <UserProfile id={selected.row.id} onClose={() => setSelected(null)} />}
+    {selected?.action === "wallet" && <WalletAdjustment row={selected.row} onClose={() => setSelected(null)} prepareOperation={fingerprint => {
+      operation.current = operationKey(operation.current, fingerprint);
+      return operation.current.key;
+    }} onSaved={balance => {
+      operation.current = null;
+      setSelected(null);
+      setNotice(`تم تسجيل تعديل رصيد ${selected.row.display_name}. الرصيد المتاح ${money(balance)}.`);
+      refresh();
+      onWalletChange?.();
+    }} />}
+  </div>;
+}
+
+function ActivityAmount({ row }: { row: Activity }) {
+  return <bdi className="adm-activity-numeric" data-sign={Math.sign(row.amount_micros)}>{amountLabel(row.amount_micros)}</bdi>;
+}
+
+function ActivityStatus({ row }: { row: Activity }) {
+  return <span className="adm-activity-pill" data-status={row.status}>{statusNames[row.status] ?? row.status}</span>;
+}
+
+function TransactionDetails({ row, onClose, onDecision }: { row: Activity; onClose: () => void; onDecision: (decision: WithdrawalDecision) => void }) {
+  const [decision, setDecision] = useState<WithdrawalDecision | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const pending = useRef(false);
+  const canDecide = row.source === "withdrawal" && row.mode === "demo" && row.status === "pending";
+
+  const submit = async () => {
+    if (!canDecide || !decision || pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await releaseRequest(`/api/admin/withdrawals/${encodeURIComponent(row.id)}`, { method: "PATCH", body: JSON.stringify({ decision }) });
+      onDecision(decision);
+    } catch (failure) {
+      setError(requestMessage(failure));
+    } finally {
+      setBusy(false);
+      pending.current = false;
+    }
+  };
+
+  return <Modal title={activityName(row)} onClose={onClose} busy={busy}>
+    <dl className="adm-activity-details">
+      <Detail label="المرجع"><bdi>{row.id}</bdi></Detail>
+      <Detail label="الحساب">{row.display_name ? <span dir="auto">{row.display_name} <bdi>{row.snk_id}</bdi></span> : "صندوق اللعبة"}</Detail>
+      <Detail label="المبلغ"><ActivityAmount row={row} /></Detail>
+      <Detail label="الحالة"><ActivityStatus row={row} /></Detail>
+      <Detail label="البيئة">{row.mode === "demo" ? "تجريبية" : "فعلية"}</Detail>
+      <Detail label="التاريخ"><time dateTime={row.created_at}>{formatTime(row.created_at)}</time></Detail>
+      {row.method && <Detail label="وسيلة الدفع">{methodNames[row.method] ?? row.method}</Detail>}
+      {!!row.fee_micros && <Detail label="الرسوم"><bdi>{money(row.fee_micros)}</bdi></Detail>}
+      {row.round_id && <Detail label="الجولة"><bdi>{row.round_id}</bdi></Detail>}
+      {row.reason && <Detail label="السبب"><span dir="auto">{row.reason}</span></Detail>}
+    </dl>
+    {canDecide && <div className="adm-activity-decision" aria-busy={busy}>
+      {decision ? <>
+        <strong>{decision === "approved" ? "تأكيد اعتماد السحب التجريبي" : "تأكيد رفض الطلب وإعادة المبلغ إلى رصيد اللاعب"}</strong>
+        <footer>
+          <button type="button" className="adm-activity-button" onClick={() => { setDecision(null); setError(""); }} disabled={busy}>رجوع</button>
+          <button type="button" className="adm-activity-button" data-variant={decision === "approved" ? "gold" : "danger"} onClick={() => void submit()} disabled={busy}>{busy ? "جارٍ الحفظ…" : "تأكيد القرار"}</button>
+        </footer>
+      </> : <footer>
+        <button type="button" className="adm-activity-button" data-variant="gold" onClick={() => setDecision("approved")}>اعتماد السحب التجريبي</button>
+        <button type="button" className="adm-activity-button" data-variant="danger" onClick={() => setDecision("rejected")}>رفض الطلب</button>
+      </footer>}
+      {error && <p className="adm-activity-error" role="alert">{error}</p>}
+    </div>}
+  </Modal>;
+}
+
+export function AdminTransactions({ onWalletChange }: AdminProps) {
+  const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
+  const [source, setSource] = useState("");
+  const [status, setStatus] = useState("");
+  const [mode, setMode] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [selected, setSelected] = useState<Activity | null>(null);
+  const [notice, setNotice] = useState("");
+  const searchParams = new URLSearchParams({ q: query, limit: String(PAGE_SIZE), offset: String(offset) });
+  if (source) searchParams.set("source", source);
+  if (status) searchParams.set("status", status);
+  if (mode) searchParams.set("mode", mode);
+  const { data, error, refresh } = useResource<ActivityPage>(`/api/admin/transactions?${searchParams}`);
+
+  return <div className="adm-activity">
+    <header className="adm-page-heading"><h1>المعاملات</h1></header>
+    <form className="adm-activity-tools adm-activity-transaction-tools" role="search" aria-label="بحث المعاملات" onSubmit={event => { event.preventDefault(); setQuery(search.trim()); setOffset(0); }}>
+      <SearchField value={search} onChange={setSearch} label="بحث معاملات المستخدم" />
+      <button type="submit" className="adm-activity-button" data-variant="gold">بحث</button>
+      <RefreshButton onClick={refresh} />
+      <div className="adm-activity-filters">
+        <select aria-label="نوع المعاملة" value={source} onChange={event => { setSource(event.target.value); setOffset(0); }}>
+          <option value="">كل الأنواع</option>
+          {Object.entries(sourceNames).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+        </select>
+        <select aria-label="حالة المعاملة" value={status} onChange={event => { setStatus(event.target.value); setOffset(0); }}>
+          <option value="">كل الحالات</option>
+          {Object.entries(statusNames).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+        </select>
+        <select aria-label="بيئة المعاملة" value={mode} onChange={event => { setMode(event.target.value); setOffset(0); }}>
+          <option value="">كل البيئات</option><option value="demo">تجريبية</option><option value="live">فعلية</option>
+        </select>
+      </div>
+    </form>
+    {notice && <p className="adm-activity-success" role="status">{notice}</p>}
+    <section className="adm-activity-card" aria-label="سجل المعاملات">
+      {!data ? <ResourceStatus error={error} onRetry={refresh} /> : <>
+        {data.transactions.length > 0 ? <div className="adm-activity-table-scroll"><table className="adm-activity-table adm-activity-transactions">
+          <caption className="sr-only">المعاملات</caption>
+          <thead><tr><th scope="col">المعاملة</th><th scope="col" className="adm-activity-secondary">الحساب</th><th scope="col">المبلغ</th><th scope="col">الحالة</th><th scope="col" className="adm-activity-secondary">التاريخ</th><th scope="col"><span className="sr-only">الإجراءات</span></th></tr></thead>
+          <tbody>{data.transactions.map(row => <tr key={`${row.source}:${row.id}`}>
+            <td><strong>{activityName(row)}</strong><small>{row.mode === "demo" ? "تجريبية" : "فعلية"}{row.method ? ` · ${methodNames[row.method] ?? row.method}` : ""}</small></td>
+            <td className="adm-activity-contact adm-activity-secondary"><bdi>{row.display_name ?? "صندوق اللعبة"}</bdi>{row.snk_id && <small><bdi>{row.snk_id}</bdi></small>}</td>
+            <td><ActivityAmount row={row} /></td>
+            <td><ActivityStatus row={row} /></td>
+            <td className="adm-activity-secondary"><time dateTime={row.created_at}>{formatTime(row.created_at)}</time></td>
+            <td><button type="button" className="adm-activity-button" aria-label={`تفاصيل ${activityName(row)}`} onClick={() => setSelected(row)}>التفاصيل</button></td>
+          </tr>)}</tbody>
+        </table></div> : <p className="adm-activity-empty">لا توجد معاملات مطابقة.</p>}
+        <Pager offset={offset} total={data.total} onChange={setOffset} />
+      </>}
+    </section>
+    {selected && <TransactionDetails row={selected} onClose={() => setSelected(null)} onDecision={decision => {
+      setSelected(null);
+      setNotice(decision === "approved" ? "تم اعتماد طلب السحب التجريبي." : "تم رفض الطلب وإعادة المبلغ إلى رصيد اللاعب.");
+      refresh();
+      onWalletChange?.();
+    }} />}
+  </div>;
+}

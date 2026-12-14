@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowDownToLine, ArrowUpFromLine, Coins, History, Home, List, Search, ShieldCheck, Users, Wallet, WalletCards } from "lucide-react";
-import { dollars, money, releaseRequest, requestMessage, type Account, type WalletData } from "@/lib/release-api";
+import { ArrowDownToLine, ArrowUpFromLine, Coins, History, Home, List, Wallet, WalletCards } from "lucide-react";
+import { amountInCents, dollars, operationKey, money, releaseRequest, requestMessage, type Account, type Operation, type WalletData } from "@/lib/release-api";
 
 type ScreenProps = { account: Account; onHome: () => void };
 type PaymentMethod = "coinpayments" | "shamcash" | "agent";
@@ -24,14 +24,7 @@ type DepositData = {
 };
 type LedgerRow = { id: string; kind: string; amount_micros: number; created_at: string };
 type WalletHistory = { wallet: WalletData; entries: LedgerRow[] };
-type AdminUser = Pick<Account, "id" | "snk_id" | "display_name" | "email" | "phone" | "role"> & {
-  balance_micros: number;
-  hosted_deposit_micros: number;
-};
-type AdminDeposit = DepositRow & { snk_id: string; display_name: string; provider_invoice_id: string | null };
-type MatchmakingConfig = { min_round_players: number };
 type Message = { text: string; tone?: "success" | "error" };
-type Operation = { fingerprint: string; key: string };
 
 const paymentMethods: PaymentMethod[] = ["coinpayments", "shamcash", "agent"];
 const methodNames = { coinpayments: "CoinPayments", shamcash: "ShamCash", agent: "تحويل عبر وكيل" };
@@ -49,19 +42,6 @@ const ledgerNames: Record<string, string> = {
 };
 
 const dateTime = new Intl.DateTimeFormat("ar", { dateStyle: "medium", timeStyle: "short" });
-const PAGE_SIZE = 10;
-
-function amountInCents(value: string) {
-  const normal = value.trim().replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) % 16)).replace("٫", ".");
-  const match = /^(\d{1,5})(?:\.(\d{1,2}))?$/.exec(normal);
-  if (!match) return 0;
-  const cents = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
-  return cents <= 1_000_000 ? cents : 0;
-}
-
-function operationKey(current: Operation | null, fingerprint: string): Operation {
-  return current?.fingerprint === fingerprint ? current : { key: crypto.randomUUID(), fingerprint };
-}
 
 function timestamp(value: string) {
   const date = new Date(value.includes("Z") || /[+-]\d\d:\d\d$/.test(value) ? value : value + "Z");
@@ -75,14 +55,6 @@ function signedMoney(value: number) {
 function Notice({ message }: { message: Message | null }) {
   if (!message) return null;
   return <p className={`funds-message ${message.tone ?? ""}`} role={message.tone === "error" ? "alert" : "status"}>{message.text}</p>;
-}
-
-function FundsHeader({ title, badge, onHome }: { title: string; badge?: string; onHome: () => void }) {
-  return <header className="funds-header">
-    <button className="funds-action dark funds-back" type="button" onClick={onHome} aria-label="العودة إلى الرئيسية"><Home /></button>
-    <h1>{title}</h1>
-    {badge && <span>{badge}</span>}
-  </header>;
 }
 
 function AmountInput({ value, onChange, children, disabled }: { value: string; onChange: (value: string) => void; children: ReactNode; disabled?: boolean }) {
@@ -293,245 +265,5 @@ export function ReleaseWallet({ account, onHome }: ScreenProps) {
         </>}
       </div>}
     </div>
-  </section>;
-}
-
-function Pagination({ offset, total, onChange }: { offset: number; total: number; onChange: (value: number) => void }) {
-  if (total <= PAGE_SIZE) return null;
-  return <div className="funds-admin-actions" aria-label="صفحات النتائج">
-    <button type="button" className="funds-action dark" disabled={offset === 0} onClick={() => onChange(Math.max(offset - PAGE_SIZE, 0))}>السابق</button>
-    <span className="funds-details"><bdi>{`${offset + 1}–${Math.min(offset + PAGE_SIZE, total)} / ${total}`}</bdi></span>
-    <button type="button" className="funds-action dark" disabled={offset + PAGE_SIZE >= total} onClick={() => onChange(offset + PAGE_SIZE)}>التالي</button>
-  </div>;
-}
-
-function AdminMatchmaking() {
-  const [minimum, setMinimum] = useState<number | null>(null);
-  const [draft, setDraft] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState<Message | null>(null);
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    const request = new AbortController();
-    void releaseRequest<MatchmakingConfig>("/api/admin/config/matchmaking", { signal: request.signal }).then(config => {
-      if (request.signal.aborted) return;
-      setMinimum(config.min_round_players);
-      setDraft(String(config.min_round_players));
-    }).catch(error => {
-      if (!request.signal.aborted) setMessage({ text: requestMessage(error), tone: "error" });
-    });
-    return () => request.abort();
-  }, [attempt]);
-
-  const save = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (minimum === null || saving) return;
-    const players = Number(draft);
-    if (!Number.isInteger(players) || players < 2 || players > 30) {
-      setMessage({ text: "أدخل عدداً صحيحاً من ٢ إلى ٣٠.", tone: "error" });
-      return;
-    }
-    if (players === minimum) return;
-
-    setSaving(true);
-    setMessage(null);
-    try {
-      const config = await releaseRequest<MatchmakingConfig>("/api/admin/config/matchmaking", {
-        method: "PATCH",
-        body: JSON.stringify({ min_round_players: players }),
-      });
-      setMinimum(config.min_round_players);
-      setDraft(String(config.min_round_players));
-      setMessage({ text: "تم حفظ الحد الأدنى.", tone: "success" });
-    } catch (error) {
-      setMessage({ text: requestMessage(error), tone: "error" });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return <section className="funds-card funds-matchmaking" aria-labelledby="admin-matchmaking-title">
-    <div>
-      <h2 id="admin-matchmaking-title"><Users aria-hidden="true" /> بدء الجولات</h2>
-      <p className="funds-message" id="admin-matchmaking-hint">تنتظر الجولة انضمام هذا العدد من اللاعبين الحقيقيين قبل أن تبدأ.</p>
-    </div>
-    {minimum !== null ? <form className="funds-inline-form" onSubmit={save} aria-busy={saving} noValidate>
-      <label className="funds-field">الحد الأدنى للاعبين الحقيقيين
-        <input type="number" min={2} max={30} step={1} required inputMode="numeric" dir="ltr"
-          value={draft} aria-describedby="admin-matchmaking-hint" disabled={saving}
-          onChange={event => { setDraft(event.target.value); setMessage(null); }} />
-      </label>
-      <button className="funds-action" type="submit" disabled={saving || Number(draft) === minimum}>{saving ? "جارٍ الحفظ…" : "حفظ العدد"}</button>
-    </form> : message ? <button className="funds-action dark funds-matchmaking-retry" type="button" onClick={() => {
-      setMessage(null);
-      setAttempt(current => current + 1);
-    }}>إعادة التحميل</button> : <p className="funds-message" role="status">جارٍ تحميل الإعداد…</p>}
-    <Notice message={message} />
-  </section>;
-}
-
-function AdminFunds({ onHome }: ScreenProps) {
-  const [search, setSearch] = useState("");
-  const [query, setQuery] = useState("");
-  const [userOffset, setUserOffset] = useState(0);
-  const [depositOffset, setDepositOffset] = useState(0);
-  const [depositStatus, setDepositStatus] = useState<DepositStatus | "">("");
-  const [selected, setSelected] = useState<AdminUser | null>(null);
-  const [userData, setUserData] = useState<{ users: AdminUser[]; total: number } | null>(null);
-  const [depositData, setDepositData] = useState<{ deposits: AdminDeposit[]; total: number } | null>(null);
-  const [userError, setUserError] = useState("");
-  const [depositError, setDepositError] = useState("");
-  const [reloadUsers, setReloadUsers] = useState(0);
-  const [reloadDeposits, setReloadDeposits] = useState(0);
-  const [amount, setAmount] = useState("");
-  const [reason, setReason] = useState("");
-  const [direction, setDirection] = useState<"credit" | "debit">("credit");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<Message | null>(null);
-  const adjustmentOperation = useRef<Operation | null>(null);
-
-  useEffect(() => {
-    const request = new AbortController();
-    const args = new URLSearchParams({ q: query, limit: String(PAGE_SIZE), offset: String(userOffset) });
-    void releaseRequest<{ users: AdminUser[]; total: number }>(`/api/admin/users?${args}`, { signal: request.signal }).then(data => {
-      if (request.signal.aborted) return;
-      setUserData(data);
-      setUserError("");
-    }).catch(error => { if (!request.signal.aborted) setUserError(requestMessage(error)); });
-    return () => request.abort();
-  }, [query, userOffset, reloadUsers]);
-
-  useEffect(() => {
-    const request = new AbortController();
-    const args = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(depositOffset) });
-    if (depositStatus) args.set("status", depositStatus);
-    void releaseRequest<{ deposits: AdminDeposit[]; total: number }>(`/api/admin/deposits?${args}`, { signal: request.signal }).then(data => {
-      if (request.signal.aborted) return;
-      setDepositData(data);
-      setDepositError("");
-    }).catch(error => { if (!request.signal.aborted) setDepositError(requestMessage(error)); });
-    return () => request.abort();
-  }, [depositStatus, depositOffset, reloadDeposits]);
-
-  const changeUser = (user: AdminUser) => {
-    setSelected(user);
-    setAmount("");
-    setReason("");
-    setMessage(null);
-  };
-
-  const adjustWallet = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!selected || busy) return;
-    const cents = amountInCents(amount) * (direction === "credit" ? 1 : -1);
-    if (!cents || reason.trim().length < 3) {
-      setMessage({ text: "أدخل مبلغاً صالحاً وسبباً من ثلاثة أحرف على الأقل.", tone: "error" });
-      return;
-    }
-    const cleanReason = reason.trim();
-    const target = selected.id;
-    setBusy(true);
-    setMessage(null);
-    try {
-      adjustmentOperation.current = operationKey(adjustmentOperation.current, JSON.stringify([target, cents, cleanReason]));
-      const result = await releaseRequest<{ balance_micros: number }>(`/api/admin/users/${encodeURIComponent(target)}/wallet/adjustments`, {
-        method: "POST",
-        body: JSON.stringify({ amount_cents: cents, reason: cleanReason, idempotency_key: adjustmentOperation.current.key }),
-      });
-      adjustmentOperation.current = null;
-      setSelected(current => current?.id === target ? { ...current, balance_micros: result.balance_micros } : current);
-      setAmount("");
-      setReason("");
-      setMessage({ text: `تم تسجيل التعديل. الرصيد التجريبي ${money(result.balance_micros)}.`, tone: "success" });
-      setReloadUsers(current => current + 1);
-    } catch (error) {
-      setMessage({ text: requestMessage(error), tone: "error" });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return <section className="funds-view" dir="rtl">
-    <FundsHeader title="لوحة الإدارة" badge="صلاحية الإدارة" onHome={onHome} />
-    <AdminMatchmaking />
-    <div className="funds-grid funds-admin-grid">
-      <div className="funds-stack">
-        <section className="funds-card">
-          <h2><Search /> حسابات اللاعبين</h2>
-          <form className="funds-inline-form" onSubmit={event => {
-            event.preventDefault(); setUserError(""); setUserData(null); setUserOffset(0); setQuery(search.trim()); setReloadUsers(current => current + 1);
-          }}>
-            <label className="funds-field">بحث
-              <input value={search} onChange={event => setSearch(event.target.value)} maxLength={100} placeholder="الاسم أو رقم SNK أو بيانات الاتصال" />
-            </label>
-            <button type="submit" className="funds-action dark">بحث</button>
-          </form>
-          {userError && <Notice message={{ text: userError, tone: "error" }} />}
-          {!userData && !userError && <p className="funds-message" role="status">جارٍ التحميل…</p>}
-          {userData?.users.length === 0 && <p className="funds-message">لا توجد حسابات مطابقة.</p>}
-          <ul className="funds-list">{userData?.users.map(user => <li key={user.id} className="funds-record">
-            <div>
-              <strong>{user.display_name} {user.role === "admin" && <span className="funds-status">مدير</span>}</strong>
-              <small><bdi>{user.snk_id}</bdi> · <bdi>{user.email ?? user.phone}</bdi></small>
-              <small>تجريبي <bdi>{money(user.balance_micros)}</bdi> · إيداعات <bdi>{money(user.hosted_deposit_micros)}</bdi></small>
-            </div>
-            <button type="button" className={`funds-action dark ${user.id === selected?.id ? "selected" : ""}`} aria-label={`تعديل رصيد ${user.display_name}`} aria-pressed={user.id === selected?.id} onClick={() => changeUser(user)} disabled={busy}>تعديل الرصيد</button>
-          </li>)}</ul>
-          {userData && <Pagination offset={userOffset} total={userData.total} onChange={value => { setUserData(null); setUserError(""); setUserOffset(value); }} />}
-        </section>
-        {selected && <section className="funds-card">
-          <h2><WalletCards /> تعديل الرصيد التجريبي</h2>
-          <p className="funds-message">{selected.display_name} · <bdi>{selected.snk_id}</bdi> · الرصيد <bdi>{money(selected.balance_micros)}</bdi></p>
-          <form className="funds-form" onSubmit={adjustWallet}>
-            <label className="funds-field">العملية
-              <select value={direction} onChange={event => setDirection(event.target.value as typeof direction)} disabled={busy}>
-                <option value="credit">إضافة إلى الرصيد</option><option value="debit">خصم من الرصيد</option>
-              </select>
-            </label>
-            <AmountInput value={amount} onChange={setAmount} disabled={busy}>المبلغ بالدولار</AmountInput>
-            <label className="funds-field">سبب التعديل
-              <input value={reason} onChange={event => setReason(event.target.value)} required minLength={3} maxLength={400} disabled={busy} />
-            </label>
-            <button type="submit" className={`funds-action ${direction === "debit" ? "danger" : ""}`} disabled={busy}>{busy ? "جارٍ التسجيل…" : direction === "credit" ? "تسجيل الإضافة" : "تسجيل الخصم"}</button>
-          </form>
-          <Notice message={message} />
-        </section>}
-      </div>
-      <section className="funds-card">
-        <h2><Coins /> متابعة الإيداعات</h2>
-        <div className="funds-inline-form">
-          <label className="funds-field">الحالة
-            <select value={depositStatus} onChange={event => {
-              setDepositData(null); setDepositError(""); setDepositOffset(0); setDepositStatus(event.target.value as typeof depositStatus);
-            }}>
-              <option value="">كل الحالات</option>
-              {Object.entries(statusNames).map(([status, name]) => <option key={status} value={status}>{name}</option>)}
-            </select>
-          </label>
-          <button type="button" className="funds-action dark" onClick={() => { setDepositData(null); setDepositError(""); setReloadDeposits(current => current + 1); }}>تحديث</button>
-        </div>
-        {depositError && <Notice message={{ text: depositError, tone: "error" }} />}
-        {!depositData && !depositError && <p className="funds-message" role="status">جارٍ التحميل…</p>}
-        {depositData?.deposits.length === 0 && <p className="funds-message">لا توجد إيداعات في هذه القائمة.</p>}
-        <ul className="funds-list">{depositData?.deposits.map(row => <li key={row.id} className="funds-record">
-          <div>
-            <strong>{row.display_name} · <bdi>{row.snk_id}</bdi></strong>
-            <small>{methodNames[row.method] ?? row.method} · {row.mode === "live" ? "حقيقي" : "تجريبي"} · {statusNames[row.status]}</small>
-            <small><time dateTime={row.created_at}>{timestamp(row.created_at)}</time>{row.provider_invoice_id && <> · <bdi>{row.provider_invoice_id}</bdi></>}</small>
-          </div>
-          <bdi>{money(row.amount_micros)}</bdi>
-        </li>)}</ul>
-        {depositData && <Pagination offset={depositOffset} total={depositData.total} onChange={value => { setDepositData(null); setDepositError(""); setDepositOffset(value); }} />}
-      </section>
-    </div>
-  </section>;
-}
-
-export function ReleaseAdmin(props: ScreenProps) {
-  if (props.account.role === "admin") return <AdminFunds {...props} />;
-  return <section className="funds-view" dir="rtl">
-    <FundsHeader title="لوحة الإدارة" onHome={props.onHome} />
-    <div className="funds-card"><h2><ShieldCheck /> صلاحية الإدارة مطلوبة</h2></div>
   </section>;
 }
