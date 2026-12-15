@@ -33,6 +33,7 @@ BASE_SPEED = 140
 BOOST_SPEED = 215
 BOOST_SECONDS = 5
 BODY_COLLISION_GRACE_SECONDS = 5
+LAST_SURVIVOR_COLLECTION_SECONDS = 10
 CASHOUT_SECONDS = 5
 WALL_MARGIN = 10
 SNK_COIN_MICROS = 30_000
@@ -121,6 +122,8 @@ class GameRoom:
         self.queue_changed = asyncio.Event()
         self.duration = get_settings().round_duration_seconds
         self.started_at = 0.0
+        self.collection_deadline: float | None = None
+        self.collection_survivor_id: str | None = None
         self.pickups: dict[str, Pickup] = {}
         self.last_coin_hour: int | None = None
         self._pending_deaths: set[str] = set()
@@ -448,10 +451,17 @@ class GameRoom:
         elif code == "camera":
             snake.camera_active = False
 
-    def _last_survivor_ends_round(self) -> bool:
-        return self._remaining_players() <= 1 and not any(
-            snake.alive and snake.cashout_deadline is not None for snake in self.snakes.values()
-        )
+    def _last_survivor_ends_round(self, now: float | None = None) -> bool:
+        survivors = [snake for snake in self.snakes.values() if snake.alive]
+        if not survivors:
+            return True
+        if len(survivors) != 1 or survivors[0].cashout_deadline is not None:
+            return False
+        now = time.monotonic() if now is None else now
+        if self.collection_deadline is None:
+            self.collection_survivor_id = survivors[0].id
+            self.collection_deadline = now + LAST_SURVIVOR_COLLECTION_SECONDS
+        return now >= self.collection_deadline
 
     async def _game_loop(self) -> None:
         tick = 0
@@ -460,21 +470,31 @@ class GameRoom:
             while self.state == "running":
                 before = time.monotonic()
                 elapsed = before - self.started_at
-                if elapsed >= self.duration:
+                if elapsed >= self.duration and self.collection_deadline is None:
                     await self._complete_cashouts(self.started_at + self.duration)
                     await self.finish(time_expired=True)
                     return
-                if self._last_survivor_ends_round():
+                had_collection = self.collection_deadline is not None
+                if self._last_survivor_ends_round(before):
                     break
-                await self._simulate(step, allow_body_collisions=elapsed >= BODY_COLLISION_GRACE_SECONDS)
+                if not had_collection and self.collection_deadline is not None:
+                    self._queue_snapshot(elapsed)
+                deadline = self.collection_deadline or self.started_at + self.duration
+                movement_step = min(step, max(0.0, deadline - before))
+                await self._simulate(movement_step, allow_body_collisions=elapsed >= BODY_COLLISION_GRACE_SECONDS)
                 # Resolve all collisions in the tick before approving departures or declaring a survivor.
                 await self._complete_cashouts(before)
+                had_collection = self.collection_deadline is not None
                 if self._last_survivor_ends_round():
                     break
+                if not had_collection and self.collection_deadline is not None:
+                    self._queue_snapshot(time.monotonic() - self.started_at)
                 tick += 1
                 if tick % 2 == 0:
                     self._queue_snapshot(elapsed)
-                await asyncio.sleep(max(0, step - (time.monotonic() - before)))
+                now = time.monotonic()
+                deadline = self.collection_deadline or self.started_at + self.duration
+                await asyncio.sleep(max(0, min(step - (now - before), deadline - now)))
             await self.finish()
         except Exception:
             logger.exception("Could not run or settle round %s", self.round_id)
@@ -618,6 +638,10 @@ class GameRoom:
             "server_time": time.time(),
             "remaining": remaining, "remaining_seconds": remaining,
             "opening_grace_remaining_seconds": max(0, math.ceil(BODY_COLLISION_GRACE_SECONDS - elapsed)),
+            "collection_remaining_seconds": (
+                max(0, math.ceil(self.collection_deadline - now)) if self.collection_deadline is not None else None
+            ),
+            "collection_survivor_id": self.collection_survivor_id,
             "cashout_available": self._cashout_open(elapsed),
             "alive_players": self._remaining_players(),
             "snakes": [self._snake_snapshot(snake, now) for snake in self.snakes.values()],

@@ -268,7 +268,8 @@ def round_settlements(monkeypatch):
     )
 
 
-async def test_last_survivor_ends_round_and_pays_only_collected_stars(round_settlements):
+async def test_last_survivor_ends_round_and_pays_only_collected_stars(monkeypatch, round_settlements):
+    monkeypatch.setattr(game, "LAST_SURVIVOR_COLLECTION_SECONDS", 0)
     room = GameRoom("round", 50)
     winner = room._new_snake("winner", "Winner", "u1")
     loser = room._new_snake("loser", "Loser", "u2")
@@ -352,6 +353,7 @@ async def test_simultaneous_collisions_eliminate_both_before_settling(monkeypatc
 
 
 async def test_last_survivor_cannot_buy_power_during_final_tick(monkeypatch, round_settlements):
+    monkeypatch.setattr(game, "LAST_SURVIVOR_COLLECTION_SECONDS", 0)
     room = GameRoom("round", 1)
     winner = room._new_snake("winner", "Winner", "u1")
     winner.x, winner.y, winner.angle = 250, 250, 0
@@ -475,6 +477,7 @@ async def test_cashout_locks_controls_and_pays_once_after_five_seconds(monkeypat
 
 @pytest.mark.parametrize("reason", ("wall", "snake"))
 async def test_cashout_crash_on_payout_tick_drops_stars_and_loses_coins(monkeypatch, round_settlements, cashout_room, reason):
+    monkeypatch.setattr(game, "LAST_SURVIVOR_COLLECTION_SECONDS", 0)
     room, player, opponent, clock = cashout_room
     clock.now += game.BODY_COLLISION_GRACE_SECONDS
     request_id = str(uuid4())
@@ -625,3 +628,124 @@ async def test_speed_tap_and_held_release_have_a_single_bounded_purchase(monkeyp
     with pytest.raises(HTTPException):
         await room.activate_power(snake.id, "speed", str(uuid4()), held=True)
     assert charges == {tap, held}
+
+
+@pytest.fixture
+def collection_round(monkeypatch, round_settlements):
+    clock = SimpleNamespace(now=100.0)
+    original_sleep = asyncio.sleep
+
+    async def advance(seconds):
+        clock.now += seconds
+        await original_sleep(0)
+
+    monkeypatch.setattr(game, "time", SimpleNamespace(monotonic=lambda: clock.now, time=lambda: clock.now))
+    monkeypatch.setattr(game.asyncio, "sleep", advance)
+    room = GameRoom("collection-round", 50)
+    room.state = "running"
+    room.started_at = clock.now
+    winner = room._new_snake("winner", "Winner", "u1")
+    winner.x, winner.y, winner.angle = 300, 500, 0
+    winner.body = [(winner.x, winner.y)]
+    winner.round_score_micros = 18_000
+    loser = room._new_snake("loser", "Loser", "u2")
+    loser.x, loser.y = 2000, 1100
+    loser.body = [(loser.x, loser.y)]
+    loser.alive = False
+    loser.death_reason = "snake"
+    room.snakes = {winner.id: winner, loser.id: loser}
+    room.websockets = {winner.id: Socket(), loser.id: Socket()}
+    return room, winner, loser, clock
+
+
+async def test_last_survivor_gets_ten_seconds_to_move_collect_and_bank_once(collection_round, round_settlements):
+    room, winner, _, clock = collection_round
+    started = clock.now
+    room.pickups["nearby"] = game.Pickup("nearby", "star", 475, 500, 7_000)
+    room.pickups["distant"] = game.Pickup("distant", "star", 2200, 1200, 9_000)
+    observed_scores = []
+    original_simulate = room._simulate
+
+    async def simulate(dt, **options):
+        assert round_settlements.survivors == []
+        assert clock.now < room.collection_deadline
+        await original_simulate(dt, **options)
+        observed_scores.append(winner.round_score_micros)
+
+    room._simulate = simulate
+    await asyncio.wait_for(room._game_loop(), 1)
+    await room.finish()
+
+    assert clock.now - started == pytest.approx(10, abs=.001)
+    assert room.collection_deadline == started + 10
+    assert winner.x > 1600 and winner.alive
+    assert observed_scores[0] == 18_000 and observed_scores[-1] == 25_000
+    assert "nearby" not in room.pickups and "distant" in room.pickups
+    assert round_settlements.survivors == [(winner.id, 25_000, True)]
+    assert round_settlements.fund == [room.round_id]
+    result = await room.websockets[winner.id].wait_for_event("round_complete", end_reason="last_survivor")
+    assert result["player"]["earnings_micros"] == 25_000
+    countdown = [event["collection_remaining_seconds"] for event in room.websockets[winner.id].messages
+                 if event["type"] == "snapshot"]
+    assert countdown[0] == 10 and countdown[-1] == 1
+    assert countdown == sorted(countdown, reverse=True)
+
+
+async def test_survivor_collection_extends_past_normal_round_timeout(collection_round, round_settlements):
+    room, winner, _, clock = collection_round
+    clock.now = room.started_at + room.duration - .5
+    started = clock.now
+    await asyncio.wait_for(room._game_loop(), 1)
+
+    assert clock.now == pytest.approx(started + 10, abs=.001)
+    assert clock.now > room.started_at + room.duration
+    assert room.state == "complete"
+    assert round_settlements.survivors == [(winner.id, 18_000, True)]
+    await room.websockets[winner.id].wait_for_event("round_complete", end_reason="last_survivor", winner_id=winner.id)
+
+
+async def test_wall_crash_during_collection_ends_without_awarding_lost_score(collection_round, round_settlements):
+    room, winner, _, clock = collection_round
+    winner.x = game.ARENA_WIDTH - game.WALL_MARGIN - game.BASE_SPEED * .2
+    winner.body = [(winner.x, winner.y)]
+    started = clock.now
+    await asyncio.wait_for(room._game_loop(), 1)
+
+    assert clock.now - started < 1
+    assert not winner.alive and winner.death_reason == "wall"
+    assert winner.round_score_micros == winner.earnings_micros == 0
+    assert round_settlements.survivors == []
+    assert round_settlements.drops == [(None, winner.id, winner.bounty_micros + 18_000)]
+    assert round_settlements.fund == [room.round_id]
+    await room.websockets[winner.id].wait_for_event("round_complete", end_reason="no_survivor", winner_id=None)
+
+
+async def test_expired_collection_cannot_collect_one_more_pickup(collection_round, round_settlements):
+    room, winner, _, clock = collection_round
+    room.collection_survivor_id = winner.id
+    room.collection_deadline = clock.now
+    room.pickups["too-late"] = game.Pickup("too-late", "star", winner.x, winner.y, 100_000)
+    before = winner.x
+    await asyncio.wait_for(room._game_loop(), 1)
+
+    assert winner.x == before
+    assert "too-late" in room.pickups
+    assert round_settlements.survivors == [(winner.id, 18_000, True)]
+
+
+async def test_new_cashout_or_power_purchase_is_blocked_during_survivor_collection(collection_round):
+    room, winner, _, clock = collection_round
+    assert not room._last_survivor_ends_round(clock.now)
+    assert room.snapshot(0)["collection_remaining_seconds"] == 10
+    assert room.snapshot(0)["collection_survivor_id"] == winner.id
+    assert not room.snapshot(0)["cashout_available"]
+    room.input(winner.id, math.pi / 2, 1)
+    assert winner.angle == math.pi / 2
+    with pytest.raises(HTTPException):
+        await room.request_cashout(winner.id, str(uuid4()))
+    with pytest.raises(HTTPException):
+        await room.activate_power(winner.id, "magnet", str(uuid4()), held=False)
+    clock.now += 3
+    assert not room._last_survivor_ends_round(clock.now)
+    assert room.collection_deadline == 110
+    assert room.snapshot(3)["collection_remaining_seconds"] == 7

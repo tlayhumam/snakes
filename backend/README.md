@@ -18,7 +18,7 @@ Local development uses simulated balances by default. Production selects the rea
 
 Rounds seat up to 30 human players. Matchmaking waits for at least five players of the same tier by default, then starts the countdown. A full room starts immediately. Administrators can adjust the minimum in the matchmaking settings.
 
-Players bank collected stars by surviving the five-second cash-out or becoming the last survivor before the round expires. At round closure, the game fund receives the portion of the bounty pool that was never banked.
+Players bank collected stars by surviving the five-second cash-out or becoming the last survivor before the round expires. The last survivor receives a ten-second collection countdown with normal movement and existing wall/disconnect rules. This countdown can extend beyond the normal round timer; completion banks only the stars actually collected. Pre-existing cash-outs finish through their original five-second path. At round closure, the game fund receives the portion of the bounty pool that was never banked.
 
 ## CoinPayments deposits
 

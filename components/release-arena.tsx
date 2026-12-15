@@ -45,6 +45,7 @@ type Snapshot = {
   snakes: ArenaSnake[];
   pickups: Pickup[];
   opening_grace_remaining_seconds?: number;
+  collection_remaining_seconds?: number | null;
   cashout_available?: boolean;
 };
 type Standings = {
@@ -237,6 +238,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
   const [cashoutRemaining, setCashoutRemaining] = useState<number | null>(null);
   const [openingGrace, setOpeningGrace] = useState(0);
   const [roundRemaining, setRoundRemaining] = useState<number | null>(null);
+  const [collectionRemaining, setCollectionRemaining] = useState<number | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [notice, setNotice] = useState<{ text: string; elimination: boolean; at: number; subject?: string } | null>(null);
   const [feedback, setFeedback] = useState("");
@@ -296,6 +298,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
       if (disposed || finished || failure) return;
       failure = true;
       setFeedback(message);
+      setCollectionRemaining(null);
       setPhase("error");
       setArenaMusic(null);
     };
@@ -314,6 +317,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
         case "queue.status":
           scene.playerId = payload.participant_id;
           setQueue(payload);
+          setCollectionRemaining(null);
           setPhase("queue");
           break;
         case "queue.cancelled":
@@ -329,6 +333,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
           setBalance(payload.balance_micros ?? null);
           setOpeningGrace(payload.body_collision_grace_seconds ?? 0);
           setRoundRemaining(payload.duration);
+          setCollectionRemaining(null);
           setPhase("running");
           setArenaMusic(null);
           arenaSound("start");
@@ -348,6 +353,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
           }
           setOpeningGrace(payload.opening_grace_remaining_seconds ?? 0);
           setRoundRemaining(payload.remaining);
+          setCollectionRemaining(payload.collection_remaining_seconds ?? null);
           setCashoutAvailable(payload.cashout_available === true);
           if (player) {
             if (!player.alive) setDead(true);
@@ -397,6 +403,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
           finished = true;
           cashoutRequestRef.current = null;
           setCashoutOutcome(payload);
+          setCollectionRemaining(null);
           setPhase("cashout-result");
           if (payload.type === "cashout.complete") arenaSound("win");
           socket.close();
@@ -405,6 +412,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
           if (finished) break;
           finished = true;
           setResult(payload);
+          setCollectionRemaining(null);
           setPhase("complete");
           if (payload.winner_id === payload.player?.participant_id) arenaSound("win");
           break;
@@ -697,13 +705,13 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
   };
 
   const tryPower = useCallback((code: Power, held = false) => {
-    if (phase !== "running" || controlsLocked || cashoutRequestRef.current || !prices || active[code] || pendingRef.current.has(code)) return;
+    if (phase !== "running" || controlsLocked || collectionRemaining !== null || cashoutRequestRef.current || !prices || active[code] || pendingRef.current.has(code)) return;
     const requestId = crypto.randomUUID();
     if (!transmit({ type: "power.activate", code, request_id: requestId, held })) return;
     pendingRef.current.set(code, requestId);
     setPending([...pendingRef.current.keys()]);
     return requestId;
-  }, [active, controlsLocked, phase, prices, transmit]);
+  }, [active, collectionRemaining, controlsLocked, phase, prices, transmit]);
 
   const releaseBoost = useCallback(() => {
     if (!keyboardBoost.current) return;
@@ -827,6 +835,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
     setCashoutOutcome(null);
     setOpeningGrace(0);
     setRoundRemaining(null);
+    setCollectionRemaining(null);
     setPhase("connecting");
     setAttempt(value => value + 1);
   };
@@ -838,7 +847,8 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
   const startsIn = queue?.starts_in ?? null;
   const waitingForPlayers = queue !== null && startsIn === null;
   const visibleSeats = Math.min(7, queueCapacity);
-  const finalCountdown = roundRemaining !== null && roundRemaining <= 15;
+  const collecting = collectionRemaining !== null;
+  const finalCountdown = !collecting && roundRemaining !== null && roundRemaining <= 15;
   const cashoutPrompt = cashoutPending || cashoutRemaining !== null ? "جارٍ السحب…"
     : roundRemaining !== null && roundRemaining <= 5 ? "أُغلق السحب"
     : !dead && cashoutAvailable && cashoutValue ? "اسحب الآن" : "نهاية الجولة";
@@ -858,9 +868,11 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
         </button>
       </div>
       <div className="rel-arena-time-hud" ref={timeHudRef}>
-        {roundRemaining !== null && <div className="rel-arena-clock" data-urgent={finalCountdown} role="timer" aria-label="الوقت المتبقي للجولة">
-          <bdi>{roundTime(roundRemaining)}</bdi>
-          {finalCountdown && <span>{cashoutPrompt}</span>}
+        {(collecting || roundRemaining !== null) && <div className="rel-arena-clock" data-urgent={finalCountdown} data-collection={collecting}
+          role="timer" aria-label={collecting ? "الوقت المتبقي لجمع النجوم" : "الوقت المتبقي للجولة"}>
+          <bdi>{collecting ? collectionRemaining : roundTime(roundRemaining ?? 0)}</bdi>
+          {collecting ? <span>{dead ? "الناجي الأخير يجمع النجوم" : "أنت آخر ناجٍ — اجمع النجوم"}</span>
+            : finalCountdown && <span>{cashoutPrompt}</span>}
         </div>}
         {openingGrace > 0 && <div className="rel-arena-grace" role="timer" aria-label="حماية بداية الجولة">
           <Shield aria-hidden="true" /><span>حماية البداية</span><bdi>{openingGrace}</bdi>
@@ -875,7 +887,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
             return <button type="button" key={code} data-power={code}
               aria-label={stoppingCamera ? "إيقاف الرؤية الواسعة" : `${label}${price ? ` · ${price} من ${live ? "المحفظة" : "الرصيد التجريبي"}` : ""}`}
               aria-pressed={active[code]} aria-busy={purchasing}
-              disabled={controlsLocked || !prices || purchasing || (active[code] && !stoppingCamera)}
+              disabled={controlsLocked || !prices || purchasing || (collecting && !stoppingCamera) || (active[code] && !stoppingCamera)}
               onClick={() => stoppingCamera ? transmit({ type: "power.release", code }) : tryPower(code)}>
               {code === "camera" ? <Camera aria-hidden="true" /> : <span className="rel-arena-power-art" aria-hidden="true" />}
               <span className="rel-arena-power-copy"><span>{text}</span><bdi>{purchasing ? "…" : stoppingCamera ? "إيقاف" : price}</bdi></span>

@@ -267,6 +267,23 @@
   font-size: clamp(10px, calc(.031 * var(--release-height)), 17px);
   font-weight: 850;
 }
+.rel-arena-clock[data-collection="true"] {
+  max-width: min(310px, calc(.78 * var(--release-height)));
+  padding: 6px 12px;
+  border-color: #f5d875;
+  background: linear-gradient(#293819f5, #10170ef5);
+  box-shadow: inset 0 0 12px #f4cf582b, 0 0 13px #d8be4455, 0 4px 14px #080611bb;
+}
+.rel-arena-clock[data-collection="true"] bdi {
+  color: #ffec98;
+  font-size: clamp(24px, calc(.075 * var(--release-height)), 44px);
+}
+.rel-arena-clock[data-collection="true"] span {
+  color: #e6f4ce;
+  font-size: clamp(10px, calc(.032 * var(--release-height)), 16px);
+  line-height: 1.3;
+  white-space: normal;
+}
 .rel-arena-grace {
   display: flex;
   align-items: center;
