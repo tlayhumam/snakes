@@ -62,3 +62,11 @@ Confirmation locks the owned quote and wallet in a transaction, reserving only t
 Existing manual withdrawal requests retain their original workflow: an administrator records the external payout reference to approve, or rejects to return the hold. Automatic requests cannot be manually approved or refunded through that workflow. Administrators can record a separate manual credit or debit with a mandatory reason. Every adjustment has an idempotency key and an audit record.
 
 ShamCash and agent options retain their existing demo behavior until corresponding live integrations are configured.
+
+## Dedicated administration domain
+
+Production sets `ADMIN_ORIGIN=https://admin.snakesgo.com` while retaining `FRONTEND_ORIGIN=https://snakesgo.com` for the game and payment callbacks. The administrator signs in at `https://admin.snakesgo.com/admin-login`; the admin host root redirects to `/admin`.
+
+The admin portal calls its own origin through `/api/admin-auth/login`, `/api/admin-auth/me`, `/api/admin-auth/logout`, and `/api/admin/*`. Production admin sessions use a separate Secure, HttpOnly, SameSite=Strict, host-only `__Host-snickz_admin_session` cookie and a namespaced session hash. Game sessions cannot authenticate admin requests, and admin sessions cannot authenticate game requests. Admin APIs verify the configured host and reject cross-origin requests for all methods. CORS remains restricted to the game origin.
+
+Nginx configuration templates are in `deploy/nginx/`: install `admin.snakesgo.com.conf` after issuing that host's certificate with the existing webroot, and include `game-admin-blocks.conf` in the game's HTTPS server before the game proxy snippet. The admin host allows only admin pages, admin APIs, and frontend assets. It rejects game routes, game WebSockets, and payment callbacks; the game host returns 404 for admin pages and APIs. Game PWA registration and caching are disabled on admin pages. Database administration at `db.snakesgo.com` keeps its existing separate protection.

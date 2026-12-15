@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowDownToLine, ArrowUpFromLine, ChevronLeft, ChevronRight, RefreshCw, Search, UserRound, X } from "lucide-react";
 import { useAdminMode } from "./release-admin";
-import { amountInCents, money, operationKey, releaseRequest, requestMessage, type Operation } from "@/lib/release-api";
+import { amountInCents, money, operationKey, adminRequest, requestMessage, type Operation } from "@/lib/release-api";
 import { payoutErrorMessage } from "@/lib/payout-display";
 
 type AdminProps = { onWalletChange?: () => void };
@@ -116,7 +116,7 @@ function useResource<T>(path: string) {
 
   useEffect(() => {
     const controller = new AbortController();
-    void releaseRequest<T>(path, { signal: controller.signal }).then(data => {
+    void adminRequest<T>(path, { signal: controller.signal }).then(data => {
       if (!controller.signal.aborted) setResult({ key, data });
     }).catch(error => {
       if (!controller.signal.aborted) setResult({ key, error: requestMessage(error) });
@@ -214,7 +214,7 @@ function WalletAdjustment({ row, onClose, onSaved, prepareOperation }: {
     setError("");
     try {
       const idempotencyKey = prepareOperation(JSON.stringify([row.id, cents, cleanReason]));
-      const result = await releaseRequest<{ balance_micros: number }>(`/api/admin/users/${encodeURIComponent(row.id)}/wallet/adjustments`, {
+      const result = await adminRequest<{ balance_micros: number }>(`/api/admin/users/${encodeURIComponent(row.id)}/wallet/adjustments`, {
         method: "POST",
         body: JSON.stringify({ amount_cents: cents, reason: cleanReason, idempotency_key: idempotencyKey }),
       });
@@ -387,7 +387,7 @@ function TransactionDetails({ row, onClose, onDecision }: { row: Activity; onClo
     setBusy(true);
     setError("");
     try {
-      await releaseRequest(`/api/admin/withdrawals/${encodeURIComponent(row.id)}`, { method: "PATCH", body: JSON.stringify({ decision, ...(row.mode === "live" && decision === "approved" ? { payout_reference: payoutReference.trim() } : {}) }) });
+      await adminRequest(`/api/admin/withdrawals/${encodeURIComponent(row.id)}`, { method: "PATCH", body: JSON.stringify({ decision, ...(row.mode === "live" && decision === "approved" ? { payout_reference: payoutReference.trim() } : {}) }) });
       onDecision(decision);
     } catch (failure) {
       setError(requestMessage(failure));

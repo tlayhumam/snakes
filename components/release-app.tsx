@@ -20,7 +20,7 @@ const ReleaseSettings = dynamic(() => import("./release-social-settings").then(m
 const ReleaseRoulette = dynamic(() => import("./release-roulette").then(module => module.ReleaseRoulette));
 const ReleaseChallenges = dynamic(() => import("./release-challenges").then(module => module.ReleaseChallenges));
 const extras = new Set(["/leaderboard", "/referrals", "/roulette", "/snake", "/vs-plus"]);
-const validDestinations = new Set(["/", "/profile", "/settings", "/wallet", "/game", "/admin", "/admin/users", "/admin/transactions", ...extras]);
+const validDestinations = new Set(["/", "/profile", "/settings", "/wallet", "/game", ...extras]);
 type GoldPage = "profile" | "settings" | "leaderboard" | "referrals" | "roulette" | "vs-plus" | "snake";
 type View = GoldPage | "lobby" | "wallet" | "game" | "register" | "login";
 

@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Activity, ArrowDownToLine, ArrowUpFromLine, Banknote, CalendarDays, Coins, RefreshCw, SlidersHorizontal, Users, Wallet } from "lucide-react";
-import { money, releaseRequest, requestMessage } from "@/lib/release-api";
+import { money, adminRequest, requestMessage } from "@/lib/release-api";
 
 const periods = { week: "هذا الأسبوع", month: "هذا الشهر", all: "كل الوقت" } as const;
 type Period = keyof typeof periods;
@@ -90,7 +90,7 @@ function AdminMatchmaking() {
 
   useEffect(() => {
     const controller = new AbortController();
-    releaseRequest<MatchmakingConfig>("/api/admin/config/matchmaking", { signal: controller.signal }).then(config => {
+    adminRequest<MatchmakingConfig>("/api/admin/config/matchmaking", { signal: controller.signal }).then(config => {
       if (controller.signal.aborted) return;
       setMinimum(config.min_round_players);
       setDraft(String(config.min_round_players));
@@ -110,7 +110,7 @@ function AdminMatchmaking() {
     setMessage(null);
     setSaving(true);
     try {
-      const config = await releaseRequest<MatchmakingConfig>("/api/admin/config/matchmaking", {
+      const config = await adminRequest<MatchmakingConfig>("/api/admin/config/matchmaking", {
         method: "PATCH", body: JSON.stringify({ min_round_players: players }),
       });
       setMinimum(config.min_round_players);
@@ -143,7 +143,7 @@ export function AdminOverview() {
 
   useEffect(() => {
     const controller = new AbortController();
-    releaseRequest<OverviewData>("/api/admin/overview?" + new URLSearchParams({ period }), { signal: controller.signal }).then(data => {
+    adminRequest<OverviewData>("/api/admin/overview?" + new URLSearchParams({ period }), { signal: controller.signal }).then(data => {
       if (!controller.signal.aborted) setOverview(data);
     }).catch(error => {
       if (!controller.signal.aborted) setError(requestMessage(error));

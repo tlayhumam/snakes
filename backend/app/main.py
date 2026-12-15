@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .admin_activity import router as admin_activity_router
 from .admin_reporting import router as admin_reporting_router
+from .admin_access import is_admin_host, is_admin_path, request_origin, require_admin_host
 from .config import configured_min_round_players, get_settings
 from .database import SessionLocal, get_db
 from .domain import MICROS_PER_CENT, display_money
@@ -42,7 +43,7 @@ from .schemas import (
     WithdrawalDecision, WithdrawalInput,
 )
 from .security import (
-    COOKIE_NAME, admin_user, clear_session, create_session, current_user,
+    COOKIE_NAME, admin_cookie_name, admin_user, clear_session, create_session, current_user,
     hash_password, verify_password, websocket_user,
 )
 from .round_recovery import recover_interrupted_rounds
@@ -81,17 +82,28 @@ auth_attempts: dict[str, deque[float]] = defaultdict(deque)
 
 @app.middleware("http")
 async def browser_security(request: Request, call_next):
+    admin_request = is_admin_path(request.url.path)
+    if settings.admin_origin:
+        on_admin_host = is_admin_host(request)
+        if (admin_request and not on_admin_host) or (on_admin_host and request.url.path.startswith("/api/") and not admin_request):
+            return JSONResponse({"detail": "not found"}, status_code=404, headers={"Cache-Control": "no-store"})
+        if on_admin_host and request.headers.get("origin") not in {None, settings.admin_origin}:
+            return JSONResponse({"detail": "origin not allowed"}, status_code=403, headers={"Cache-Control": "no-store"})
     signed_callbacks = {"/api/deposits/coinpayments/ipn", "/api/deposits/coinpayments/webhook", payouts.IPN_PATH}
     if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.url.path not in signed_callbacks:
         origin = request.headers.get("origin")
-        if origin and origin != settings.frontend_origin:
+        if origin and origin != request_origin(request):
             return JSONResponse({"detail": "origin not allowed"}, status_code=403)
-    if request.url.path in {"/api/auth/register", "/api/auth/login"}:
-        key = request.client.host if request.client else "unknown"; now = time.monotonic(); bucket = auth_attempts[key]
+    if request.url.path in {"/api/auth/register", "/api/auth/login", "/api/admin-auth/login"}:
+        key = (request.client.host if request.client else "unknown") + (":admin" if admin_request else ":game")
+        now = time.monotonic(); bucket = auth_attempts[key]
         while bucket and now - bucket[0] > 60: bucket.popleft()
         if len(bucket) >= 10: return JSONResponse({"detail": "محاولات كثيرة، حاول بعد دقيقة"}, status_code=429)
         bucket.append(now)
-    return await call_next(request)
+    response = await call_next(request)
+    if admin_request:
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.get("/health")
@@ -107,7 +119,7 @@ async def public_status(response: Response) -> dict:
 
 @app.exception_handler(RequestValidationError)
 async def auth_validation_error(request: Request, error: RequestValidationError) -> Response:
-    if request.url.path not in {"/api/auth/register", "/api/auth/login"}:
+    if request.url.path not in {"/api/auth/register", "/api/auth/login", "/api/admin-auth/login"}:
         return await request_validation_exception_handler(request, error)
     details = [{key: item[key] for key in ("loc", "msg", "type")} for item in error.errors()]
     return JSONResponse({"detail": details}, status_code=422, headers={"Cache-Control": "no-store"})
@@ -176,6 +188,32 @@ async def me(response: Response, user: User = Depends(current_user), db: AsyncSe
     response.headers["Cache-Control"] = "no-store"
     wallet = await db.get(Wallet, user.id)
     return user_payload(user, wallet)
+
+
+@app.post("/api/admin-auth/login")
+async def admin_login(payload: LoginInput, request: Request, response: Response, db: AsyncSession = Depends(get_db)) -> dict:
+    require_admin_host(request)
+    identity_filter = User.email == payload.email if payload.email is not None else User.phone == payload.phone
+    user = await db.scalar(select(User).where(identity_filter))
+    if not user or not verify_password(user.password_hash, payload.password) or user.role != "admin":
+        raise HTTPException(401, "بيانات حساب الإدارة غير صحيحة")
+    await create_session(db, user.id, response, admin=True)
+    await db.commit()
+    return identity_payload(user)
+
+
+@app.get("/api/admin-auth/me")
+async def admin_me(user: User = Depends(admin_user), db: AsyncSession = Depends(get_db)) -> dict:
+    return user_payload(user, await db.get(Wallet, user.id))
+
+
+@app.post("/api/admin-auth/logout", status_code=204)
+async def admin_logout(request: Request, db: AsyncSession = Depends(get_db)) -> Response:
+    require_admin_host(request)
+    response = Response(status_code=204)
+    await clear_session(db, response, request.cookies.get(admin_cookie_name()), admin=True)
+    await db.commit()
+    return response
 
 
 def identity_payload(user: User) -> dict:

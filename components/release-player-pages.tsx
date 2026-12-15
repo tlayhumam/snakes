@@ -2,7 +2,7 @@
 
 import {
   BarChart3, Check, ChevronLeft, Clock3, Coins, Copy, Crown, Gem, Gift, History,
-  Mail, Palette, Phone, Shield, Skull, Star, Swords, Target, Ticket, Trophy, UserRound, type LucideIcon,
+  Mail, Palette, Phone, Skull, Star, Swords, Target, Ticket, Trophy, UserRound, type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { balanceNotice, dollars, money, releaseRequest, requestMessage, type Account } from "@/lib/release-api";
@@ -210,7 +210,6 @@ export function ReleasePlayerProfile({ account, onOpen }: PlayerPageProps) {
     </button>
     <div id="rel-profile-actions" className="rel-profile-actions rel-player-metal" dir="rtl" hidden={!detailsOpen}>
       <button className="rel-player-action" type="button" onClick={() => onOpen("/snake")}><Palette aria-hidden="true" /> تصميم الثعبان</button>
-      {account.role === "admin" && <button className="rel-player-action" type="button" onClick={() => onOpen("/admin")}><Shield aria-hidden="true" /> لوحة الإدارة</button>}
       <button className="rel-player-action" type="button" onClick={() => onOpen("/settings")}><UserRound aria-hidden="true" /> إعدادات الحساب</button>
     </div>
     <div className="rel-profile-tabs rel-player-metal" role="group" aria-label="أقسام الملف الشخصي">

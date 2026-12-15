@@ -6,6 +6,8 @@ import "../release-admin-activity.css";
 export const metadata: Metadata = {
   title: "لوحة الإدارة | SNICKZ",
   robots: { index: false, follow: false },
+  manifest: null,
+  appleWebApp: { capable: false },
 };
 
 export default function Layout({ children }: { children: React.ReactNode }) {

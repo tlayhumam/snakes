@@ -310,3 +310,28 @@ body:has(.adm-shell) .pwa-install { display: none; }
   .adm-metric h2 { font-size: .75rem; }
   .adm-periods button { padding-inline: 8px; }
 }
+
+.adm-session-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-width: 0; }
+.adm-session-actions .adm-identity { max-width: 230px; }
+.adm-session-actions .adm-button { min-height: 34px; font-size: .76rem; }
+.adm-login .adm-card { gap: 23px; padding: clamp(24px, 5vw, 38px); }
+.adm-login-mark { display: grid; place-items: center; width: 58px; height: 58px; border: 1px solid #977b42; border-radius: 17px; color: var(--adm-gold); background: #332b1b; }
+.adm-login-mark svg { width: 30px; height: 30px; }
+.adm-login-heading > span { display: block; margin-block-end: 8px; color: var(--adm-gold); font-size: .72rem; letter-spacing: .15em; font-weight: 850; }
+.adm-login-heading h1 { font-size: clamp(24px, 4vw, 30px); }
+.adm-login-heading p { margin-block-start: 10px; font-size: .84rem; line-height: 1.7; }
+.adm-login-form { display: grid; gap: 18px; width: 100%; text-align: start; }
+.adm-login-field { display: grid; gap: 8px; color: var(--adm-text); font-size: .86rem; font-weight: 700; }
+.adm-login-field input { width: 100%; min-height: 46px; padding: 10px 12px; border: 1px solid var(--adm-border); border-radius: 9px; background: var(--adm-bg); color: var(--adm-text); font-size: 16px; }
+.adm-login-field input:disabled { opacity: .6; }
+.adm-login-form .adm-button { min-height: 46px; }
+.adm-login-error { padding: 10px 12px; border: 1px solid #734c4a; border-radius: 8px; background: #3a2323; color: var(--adm-danger) !important; font-size: .84rem; line-height: 1.7; }
+.adm-login-footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; width: 100%; border-block-start: 1px solid var(--adm-border); padding-block-start: 18px; font-size: .75rem; color: var(--adm-muted); }
+.adm-login-footer :is(span,a) { display: inline-flex; align-items: center; gap: 5px; }
+.adm-login-footer a { color: var(--adm-gold); text-decoration: none; }
+.adm-login-footer a:hover { text-decoration: underline; }
+.adm-login-footer svg { width: 14px; height: 14px; }
+@media (max-width: 450px) {
+  .adm-session-actions { gap: 7px; }
+  .adm-session-actions .adm-identity { max-width: 135px; }
+}

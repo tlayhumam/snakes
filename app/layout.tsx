@@ -46,9 +46,6 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="ar" dir="rtl">
-      <head>
-        <meta name="apple-mobile-web-app-capable" content="yes" />
-      </head>
       <body className="antialiased">
         {children}
         <PwaInstallPrompt />

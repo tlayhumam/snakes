@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { Download, Share2, X } from "lucide-react";
 
 type InstallPromptEvent = Event & {
@@ -19,11 +20,21 @@ function isInstalled() {
 }
 
 export function PwaInstallPrompt() {
+  const pathname = usePathname();
+  const administrative = pathname === "/admin-login" || pathname === "/admin" || pathname?.startsWith("/admin/") === true;
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
   const [ios, setIos] = useState(false);
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
+    if (administrative) {
+      if ("serviceWorker" in navigator) {
+        void navigator.serviceWorker.getRegistrations().then(registrations => {
+          for (const registration of registrations) void registration.unregister();
+        }).catch(() => undefined);
+      }
+      return;
+    }
     if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) {
       void navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
     }
@@ -58,7 +69,7 @@ export function PwaInstallPrompt() {
       window.removeEventListener("beforeinstallprompt", handleInstallPrompt);
       window.removeEventListener("appinstalled", handleInstalled);
     };
-  }, []);
+  }, [administrative]);
 
   const dismiss = () => {
     window.localStorage.setItem(DISMISS_KEY, String(Date.now()));
@@ -73,7 +84,7 @@ export function PwaInstallPrompt() {
     setInstallPrompt(null);
   };
 
-  if (!visible) return null;
+  if (administrative || !visible) return null;
 
   return <aside className="pwa-install" aria-label="تثبيت لعبة سنيكس">
     <span className="pwa-install-icon">S</span>

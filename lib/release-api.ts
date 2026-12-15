@@ -7,9 +7,19 @@ export class RequestError extends Error {
 }
 
 export async function releaseRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  return request<T>(configuredOrigin, path, init);
+}
+
+// Administration stays on its own host and cookie scope, even when the game API
+// is configured with an absolute production URL.
+export async function adminRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  return request<T>("", path, init);
+}
+
+async function request<T>(origin: string, path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body) headers.set("Content-Type", "application/json");
-  const response = await fetch(configuredOrigin + path, { ...init, headers, credentials: "include", cache: "no-store" });
+  const response = await fetch(origin + path, { ...init, headers, credentials: "include", cache: "no-store" });
   if (response.status === 204) return undefined as T;
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
