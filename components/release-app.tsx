@@ -334,7 +334,7 @@ export function ReleaseApp({ view }: { view: View }) {
   }, [view, authPage, attempt, router]);
   useEffect(() => {
     if (view !== "lobby" && !authPage) return;
-    setArenaMusic(intro ? "loading" : "menu");
+    setArenaMusic(intro ? "loading" : view === "lobby" ? "lobby" : "menu");
     return () => setArenaMusic(null);
   }, [view, intro, authPage]);
   const open = (path: string) => {
@@ -366,7 +366,8 @@ export function ReleaseApp({ view }: { view: View }) {
   else if (view === "wallet") page = <ReleaseWallet account={account} onHome={goHome} />;
   else if (view === "game") page = validTier ? <Arena key={tier} tier={tier} mode={account.mode} onHome={goHome} /> : <Panel title="الساحة" icon={<Trophy />} onHome={goHome}><Status>الفئة المطلوبة غير متاحة.</Status></Panel>;
   else page = <Status>جارٍ تجهيز الصفحة…</Status>;
-  return <main className="release" data-release-view={view} data-gold-page={goldPage} data-auto-rotate={rotateArena} onPointerDown={() => void unlockArenaAudio()}>
+  return <main className="release" data-release-view={view} data-gold-page={goldPage} data-auto-rotate={rotateArena}
+    onPointerDown={() => void unlockArenaAudio()} onClick={view === "lobby" ? () => void unlockArenaAudio() : undefined}>
     <div className="release-stage">{page}</div>
   </main>;
 }

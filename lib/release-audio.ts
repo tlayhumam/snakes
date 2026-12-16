@@ -1,8 +1,9 @@
 type AudioPreferences = { sound: boolean; music: boolean; notifications: boolean };
 const defaults: AudioPreferences = { sound: true, music: true, notifications: true };
 let audio: AudioContext | undefined;
+let lobbyMusic: HTMLAudioElement | undefined;
 let sequence: ReturnType<typeof setInterval> | undefined;
-let mood: "menu" | "loading" | null = null;
+let mood: "lobby" | "menu" | "loading" | null = null;
 let step = 0;
 
 export function readAudioPreferences(): AudioPreferences {
@@ -68,9 +69,32 @@ function playMenuStep(index: number) {
   }
 }
 
+function syncLobbyMusic() {
+  if (mood !== "lobby" || !audio || !readAudioPreferences().music || document.hidden) {
+    lobbyMusic?.pause();
+    return;
+  }
+
+  if (!lobbyMusic) {
+    const track = new Audio();
+    track.preload = "none";
+    track.loop = true;
+    // The MP3 was mastered to one quarter of the previous lobby level.
+    track.src = "/snickz-lobby-music.mp3";
+    lobbyMusic = track;
+    document.addEventListener("visibilitychange", syncLobbyMusic);
+    window.addEventListener("pagehide", () => track.pause());
+    window.addEventListener("pageshow", syncLobbyMusic);
+  }
+
+  if (lobbyMusic.paused) void lobbyMusic.play().catch(() => undefined);
+}
+
 function scheduleMusic() {
   if (sequence) clearInterval(sequence);
   sequence = undefined;
+  syncLobbyMusic();
+  if (mood === "lobby") return;
   if (!mood || !audio || !readAudioPreferences().music) return;
   const playingMood = mood;
   const beat = () => {
@@ -89,8 +113,10 @@ function scheduleMusic() {
 export async function unlockArenaAudio() {
   try {
     audio ??= new AudioContext();
+    // Start playback inside the gesture, before waiting for the audio context.
+    if (mood === "lobby") syncLobbyMusic();
     if (audio.state === "suspended") await audio.resume();
-    if (!sequence) scheduleMusic();
+    if (!sequence && mood !== "lobby") scheduleMusic();
   } catch {
     // Audio is optional when the browser blocks it.
   }
