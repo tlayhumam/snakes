@@ -316,6 +316,7 @@ export function ReleaseApp({ view }: { view: View }) {
   const updateWallet = useCallback((wallet: WalletData) => setAccount(current => current ? { ...current, wallet } : current), []);
   const finishIntro = useCallback(() => setIntro(false), []);
   const authPage = view === "login" || view === "register";
+  const musicMood = view === "game" ? null : intro ? "loading" : "menu";
   useEffect(() => {
     if (authPage) return;
     const controller = new AbortController();
@@ -333,10 +334,10 @@ export function ReleaseApp({ view }: { view: View }) {
     return () => controller.abort();
   }, [view, authPage, attempt, router]);
   useEffect(() => {
-    if (view !== "lobby" && !authPage) return;
-    setArenaMusic(intro ? "loading" : view === "lobby" ? "lobby" : "menu");
+    if (!musicMood) return;
+    setArenaMusic(musicMood);
     return () => setArenaMusic(null);
-  }, [view, intro, authPage]);
+  }, [musicMood]);
   const open = (path: string) => {
     void unlockArenaAudio();
     arenaSound("tap");
@@ -367,7 +368,7 @@ export function ReleaseApp({ view }: { view: View }) {
   else if (view === "game") page = validTier ? <Arena key={tier} tier={tier} mode={account.mode} onHome={goHome} /> : <Panel title="الساحة" icon={<Trophy />} onHome={goHome}><Status>الفئة المطلوبة غير متاحة.</Status></Panel>;
   else page = <Status>جارٍ تجهيز الصفحة…</Status>;
   return <main className="release" data-release-view={view} data-gold-page={goldPage} data-auto-rotate={rotateArena}
-    onPointerDown={() => void unlockArenaAudio()} onClick={view === "lobby" ? () => void unlockArenaAudio() : undefined}>
+    onPointerDown={() => void unlockArenaAudio()} onClick={musicMood ? () => void unlockArenaAudio() : undefined}>
     <div className="release-stage">{page}</div>
   </main>;
 }
