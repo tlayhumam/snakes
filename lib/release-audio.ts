@@ -52,7 +52,7 @@ function syncMenuMusic() {
     track.preload = "none";
     track.loop = true;
     // The encoded level applies equally on desktop and mobile.
-    track.src = "/snickz-lobby-music.mp3?v=2";
+    track.src = "/snickz-lobby-music.mp3?v=3";
     menuMusic = track;
     document.addEventListener("visibilitychange", syncMenuMusic);
     window.addEventListener("pagehide", () => track.pause());
