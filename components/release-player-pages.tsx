@@ -237,7 +237,7 @@ function StandingAvatar({ row }: { row: RankingRow }) {
 
 export function ReleaseWinners({ account }: { account: Account }) {
   const { data, error, retry } = usePageData<{ rows: RankingRow[] }>("/api/leaderboard");
-  const rows = data?.rows.slice(0, 10);
+  const rows = data?.rows.slice(0, 5);
 
   return <section className="rel-player-page rel-winners-page" aria-labelledby="rel-winners-title">
     <header className="rel-winners-heading" dir="rtl">

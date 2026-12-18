@@ -301,7 +301,7 @@ async def leaderboard(_: User = Depends(current_user), db: AsyncSession = Depend
         .join(totals, totals.c.user_id == User.id)
         .outerjoin(SnakeProfile, SnakeProfile.user_id == User.id)
         .order_by(totals.c.earnings.desc(), totals.c.kills.desc(), User.id)
-        .limit(10)
+        .limit(5)
     )).all()
     return {"rows": [
         {
