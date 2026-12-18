@@ -42,7 +42,7 @@ function RankDetails({ player, isOwnPlayer, onLeaderboard }: { player: Challenge
       <p>مكاسب الجولات التجريبية <bdi>{money(player.earnings_micros)}</bdi></p>
       <small>{demoNotice}</small>
     </div>
-    <button className="rel-celebrity-full-ranking" type="button" onClick={onLeaderboard}>الترتيب الكامل<ArrowUpRight aria-hidden="true" /></button>
+    <button className="rel-celebrity-full-ranking" type="button" onClick={onLeaderboard}>عرض المتصدرين<ArrowUpRight aria-hidden="true" /></button>
   </aside>;
 }
 

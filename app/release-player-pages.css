@@ -327,7 +327,6 @@
   gap: .4em;
   text-align: center;
 }
-.rel-winners-footer button { position: relative; width: 100%; min-height: max(28px, 7.5cqh); }
 .rel-winners-footer p { padding: .16em .5em; border-radius: 999px; background: #110d08e8; color: #f2d89a; font-size: .77em; }
 
 @container (max-width: 600px) {
@@ -339,5 +338,4 @@
   .rel-winners-table { padding-inline: .55em; }
   .rel-winners-table :is(th, td) { padding-inline: .25em; }
   .rel-winners-name { gap: .34em; }
-  .rel-winners-footer button { padding-inline: .62em; }
 }

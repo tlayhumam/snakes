@@ -237,9 +237,7 @@ function StandingAvatar({ row }: { row: RankingRow }) {
 
 export function ReleaseWinners({ account }: { account: Account }) {
   const { data, error, retry } = usePageData<{ rows: RankingRow[] }>("/api/leaderboard");
-  const [showAll, setShowAll] = useState(false);
-  const rows = data?.rows;
-  const displayRows = showAll ? rows : rows?.slice(0, 5);
+  const rows = data?.rows.slice(0, 10);
 
   return <section className="rel-player-page rel-winners-page" aria-labelledby="rel-winners-title">
     <header className="rel-winners-heading" dir="rtl">
@@ -256,10 +254,10 @@ export function ReleaseWinners({ account }: { account: Account }) {
         </li>;
       })}
     </ol>}
-    <div className="rel-winners-table rel-player-metal" id="rel-winners-results" dir="rtl">
-      {!rows ? <PageStatus error={error} retry={retry}>جارٍ تحميل الترتيب…</PageStatus> : !displayRows?.length ? <div className="rel-player-page-status"><Trophy aria-hidden="true" /> تظهر النتائج بعد انتهاء أول جولة.</div> : <table>
+    <div className="rel-winners-table rel-player-metal" dir="rtl" tabIndex={0} role="region" aria-label="جدول المتصدرين">
+      {!rows ? <PageStatus error={error} retry={retry}>جارٍ تحميل الترتيب…</PageStatus> : !rows.length ? <div className="rel-player-page-status"><Trophy aria-hidden="true" /> تظهر النتائج بعد انتهاء أول جولة.</div> : <table>
         <thead><tr><th scope="col" aria-label="الترتيب">#</th><th scope="col">اللاعب</th><th scope="col">الإقصاءات</th><th scope="col">المكاسب</th></tr></thead>
-        <tbody>{displayRows.map((row, index) => {
+        <tbody>{rows.map((row, index) => {
           const rank = row.rank ?? index + 1;
           return <tr key={row.snk_id} data-own={row.snk_id === account.snk_id}>
             <td><span className="rel-winners-rank" data-rank={rank}>{rank <= 3 && <Crown aria-hidden="true" />}<bdi>{rank}</bdi></span></td>
@@ -271,9 +269,6 @@ export function ReleaseWinners({ account }: { account: Account }) {
       </table>}
     </div>
     <div className="rel-winners-footer" dir="rtl">
-      {!!rows && rows.length > 5 && <button className="rel-player-action rel-player-metal" type="button" aria-expanded={showAll} aria-controls="rel-winners-results" onClick={() => setShowAll(value => !value)}>
-        <ChevronLeft aria-hidden="true" /><BarChart3 aria-hidden="true" />{showAll ? "أول خمسة متصدرين" : "قائمة المتصدرين الكاملة"}
-      </button>}
       <p>{balanceNotice(account.mode)}</p>
     </div>
   </section>;
