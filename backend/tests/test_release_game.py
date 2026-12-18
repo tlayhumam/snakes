@@ -268,6 +268,59 @@ def round_settlements(monkeypatch):
     )
 
 
+async def test_crowded_round_keeps_steering_when_one_connection_stalls(round_settlements):
+    class PausedSocket(Socket):
+        def __init__(self):
+            super().__init__()
+            self.started = asyncio.Event()
+            self.ready = asyncio.Event()
+
+        async def send_text(self, message):
+            self.started.set()
+            await self.ready.wait()
+            await super().send_text(message)
+
+    room = GameRoom("round", 1)
+    room.state = "running"
+    room.started_at = game.time.monotonic()
+    for index in range(30):
+        pid = f"p{index}"
+        room.snakes[pid] = room._new_snake(pid, pid, f"u{index}")
+        room.websockets[pid] = Socket()
+    for index in range(4):
+        snake = room.snakes[f"p{index}"]
+        snake.x, snake.y, snake.angle = 1, 150 + index * 75, math.pi
+    slow = room.websockets["p29"] = PausedSocket()
+    fast = room.websockets["p28"]
+
+    room._queue_snapshot(0)
+    await asyncio.wait_for(slow.started.wait(), 1)
+    try:
+        # A blocked snapshot must not hold up the simulation when deaths occur.
+        await asyncio.wait_for(room._simulate(0.05, allow_body_collisions=False), 0.25)
+        if delivery := room._event_deliveries.get(fast):
+            await asyncio.wait_for(delivery.task, 1)
+        assert fast.messages[-1]["victim_id"] == "p3"
+        assert len(round_settlements.drops) == 4
+        assert not slow.messages
+
+        room.input("p28", math.pi / 2, 1)
+        player = room.snakes["p28"]
+        before = player.y
+        await room._simulate(0.05, allow_body_collisions=False)
+        assert player.y == pytest.approx(before + game.BASE_SPEED * 0.05)
+        room._queue_snapshot(0.1)
+        await asyncio.wait_for(room._snapshot_sends[fast], 1)
+        assert fast.messages[-1]["alive_players"] == 26
+        assert not slow.messages
+    finally:
+        slow.ready.set()
+        await room.broadcast({"type": "round_complete"})
+    assert [message["type"] for message in slow.messages] == [
+        "snapshot", "elimination", "elimination", "elimination", "elimination", "round_complete",
+    ]
+
+
 async def test_last_survivor_ends_round_and_pays_only_collected_stars(monkeypatch, round_settlements):
     monkeypatch.setattr(game, "LAST_SURVIVOR_COLLECTION_SECONDS", 0)
     room = GameRoom("round", 50)
@@ -364,15 +417,18 @@ async def test_last_survivor_cannot_buy_power_during_final_tick(monkeypatch, rou
         room.snakes[pid] = snake
     purchase_blocked = []
 
-    async def broadcast(event):
-        if event["type"] == "elimination" and event["victim_id"] == "loser1":
+    eliminate = room._eliminate
+
+    async def settle(victim, killer, *, reason):
+        await eliminate(victim, killer, reason=reason)
+        if victim.id == "loser1":
             assert room.snakes["loser2"].alive
             with pytest.raises(HTTPException) as rejection:
                 await room.activate_power(winner.id, "speed", str(uuid4()), held=False)
             assert rejection.value.status_code == 409
             purchase_blocked.append(True)
 
-    monkeypatch.setattr(room, "broadcast", broadcast)
+    monkeypatch.setattr(room, "_eliminate", settle)
     room.state = "running"
     room.started_at = game.time.monotonic()
 

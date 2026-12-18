@@ -284,6 +284,9 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
     let disposed = false;
     let finished = false;
     let failure = false;
+    let playing = false;
+    let lastAngle: number | null = null;
+    let sequence = 0;
     sceneRef.current = frameState();
     pendingRef.current.clear();
     cashoutRequestRef.current = null;
@@ -294,6 +297,14 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
     setArenaMusic("loading");
     const socket = releaseSocket(tier);
     socketRef.current = socket;
+    // Keep steering independent of canvas rendering and number turns for this connection.
+    const steeringTimer = setInterval(() => {
+      const angle = angleRef.current;
+      if (!playing || finished || failure || angle === null || angle === lastAngle ||
+        socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 0) return;
+      socket.send(JSON.stringify({ type: "input", angle, sequence: ++sequence }));
+      lastAngle = angle;
+    }, 35);
     const reportFailure = (message: string) => {
       if (disposed || finished || failure) return;
       failure = true;
@@ -325,6 +336,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
           homeRef.current();
           break;
         case "match.start":
+          playing = true;
           scene.playerId = payload.participant_id;
           scene.width = payload.arena_width;
           scene.height = payload.arena_height;
@@ -444,6 +456,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
     return () => {
       disposed = true;
       clearTimeout(openTimeout);
+      clearInterval(steeringTimer);
       if (noticeTimer.current) clearTimeout(noticeTimer.current);
       socket.close();
       socketRef.current = null;
@@ -496,9 +509,6 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
     let lastFrameAt = 0;
     let nextMapAt = 0;
     let playAt = 0;
-    let nextInputAt = 0;
-    let lastAngle: number | null = null;
-    let sequence = 0;
     let camera: Point | null = null;
     let zoom = 0;
     let width = 0, height = 0, dpr = 1;
@@ -557,11 +567,6 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
     const render = (now: number) => {
       animation = requestAnimationFrame(render);
       if (!width || !height) return;
-      const angle = angleRef.current;
-      if (angle !== null && angle !== lastAngle && now >= nextInputAt) {
-        if (transmit({ type: "input", angle, sequence: ++sequence })) lastAngle = angle;
-        nextInputAt = now + 35;
-      }
       const scene = sceneRef.current;
       const { frames } = scene;
       if (!frames.length || !scene.width || !scene.height) return;
@@ -687,7 +692,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
       observer.disconnect();
       face.onload = null;
     };
-  }, [phase, preferences, transmit]);
+  }, [phase, preferences]);
 
   const controlsLocked = dead || cashoutPending || cashoutRemaining !== null;
 
