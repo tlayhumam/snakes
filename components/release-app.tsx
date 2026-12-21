@@ -10,6 +10,7 @@ import { arenaSound, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio
 import { ReleaseSnakeDesigner } from "./release-extras";
 import { ReleaseChallengeSetup } from "./release-challenge-setup";
 import { readArenaPreferences } from "@/lib/arena-preferences";
+import { useSignupVerification } from "./signup-turnstile";
 
 const Arena = dynamic(() => import("./release-arena").then(module => module.ReleaseArena), { loading: () => <Status>جارٍ تجهيز الساحة…</Status> });
 const ReleaseWallet = dynamic(() => import("./release-funds").then(module => module.ReleaseWallet), { loading: () => <Status>جارٍ تحميل المحفظة…</Status> });
@@ -257,23 +258,33 @@ function Auth({ register, next, gated, referral, onOpen }: { register: boolean; 
   const [contact, setContact] = useState<"email" | "phone">("email");
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
+  const signupVerification = useSignupVerification(register);
+  const signupInFlight = useRef(false);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (register && signupInFlight.current) return;
     const data = new FormData(event.currentTarget);
     const identity = String(data.get("identity") || "").trim();
     const displayName = String(data.get("display_name") || "").trim();
     if (register && displayName.length < 2) { setNotice("أدخل اسمك الكامل."); return; }
+    const turnstileToken = signupVerification.submissionToken();
+    if (turnstileToken === false) return;
+    if (register) signupInFlight.current = true;
     setPending(true);
     setNotice("");
     try {
       await releaseRequest(register ? "/api/auth/register" : "/api/auth/login", {
         method: "POST",
         body: JSON.stringify(register
-          ? { display_name: displayName, [contact]: identity, password: data.get("password"), referral_code: referral || undefined }
+          ? { display_name: displayName, [contact]: identity, password: data.get("password"), referral_code: referral || undefined, turnstile_token: turnstileToken }
           : { identifier: identity, password: data.get("password") }),
       });
       window.location.replace(next);
     } catch (error) {
+      if (register) {
+        signupVerification.reset();
+        signupInFlight.current = false;
+      }
       setNotice(requestMessage(error));
       setPending(false);
     }
@@ -293,8 +304,9 @@ function Auth({ register, next, gated, referral, onOpen }: { register: boolean; 
           <input key={contact} name="identity" type={register ? contact === "email" ? "email" : "tel" : "text"} dir="ltr" autoComplete={register ? contact === "email" ? "email" : "tel" : "username"} maxLength={254} required />
         </label>
         <label>كلمة المرور<input name="password" dir="ltr" type="password" autoComplete={register ? "new-password" : "current-password"} minLength={register ? 8 : 1} maxLength={128} required /></label>
+        {signupVerification.control}
         {notice && <p role="alert" className="release-inline-notice">{notice}</p>}
-        <button className="release-gold-button" disabled={pending}>{pending ? "جارٍ الإرسال…" : register ? "إنشاء الحساب" : "دخول"}</button>
+        <button className="release-gold-button" disabled={pending || !signupVerification.canSubmit}>{pending ? "جارٍ الإرسال…" : register ? "إنشاء الحساب" : "دخول"}</button>
       </form>
       <button className="release-text-button" onClick={() => onOpen((register ? "/login" : "/register") + "?" + new URLSearchParams({ next, ...(gated ? { required: "1" } : {}), ...(referral ? { ref: referral } : {}) }))}>
         {register ? "لديّ حساب" : "إنشاء حساب جديد"}

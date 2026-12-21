@@ -1,16 +1,19 @@
 from functools import lru_cache
+from typing import Self
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore", env_ignore_empty=True)
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", env_ignore_empty=True, hide_input_in_errors=True)
 
     database_url: str = "mysql+asyncmy://snakes:snakes@127.0.0.1:3307/snakes?charset=utf8mb4"
     frontend_origin: str = "http://localhost:5173"
     admin_origin: str | None = None
+    turnstile_site_key: str | None = None
+    turnstile_secret_key: SecretStr | None = None
     session_cookie_secure: bool = False
     session_ttl_hours: int = 168
     round_duration_seconds: int = 300
@@ -42,6 +45,18 @@ class Settings(BaseSettings):
             or parsed.path not in {"", "/"} or parsed.query or parsed.fragment or parsed.port not in {None, 443}):
             raise ValueError("ADMIN_ORIGIN must be an HTTPS origin")
         return f"https://{parsed.hostname.lower()}"
+
+    @model_validator(mode="after")
+    def validate_turnstile_keys(self) -> Self:
+        site_key = self.turnstile_site_key
+        secret_key = self.turnstile_secret_key
+        if site_key is None and secret_key is None:
+            return self
+        if not site_key or not site_key.strip() or secret_key is None or not secret_key.get_secret_value().strip():
+            raise ValueError("Set both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY to enable signup verification")
+        if not urlsplit(self.frontend_origin).hostname:
+            raise ValueError("FRONTEND_ORIGIN must include a hostname when Turnstile is enabled")
+        return self
 
 
 def configured_min_round_players(value: object) -> int:

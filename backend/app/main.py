@@ -48,6 +48,7 @@ from .security import (
 )
 from .round_recovery import recover_interrupted_rounds
 from .transactions import run_transaction
+from .turnstile import verify_signup_token
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -125,8 +126,15 @@ async def auth_validation_error(request: Request, error: RequestValidationError)
     return JSONResponse({"detail": details}, status_code=422, headers={"Cache-Control": "no-store"})
 
 
+@app.get("/api/auth/signup-config")
+async def signup_config(response: Response) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    return {"turnstile_site_key": settings.turnstile_site_key}
+
+
 @app.post("/api/auth/register", status_code=201)
 async def register(payload: RegisterInput, response: Response, db: AsyncSession = Depends(get_db)) -> dict:
+    await verify_signup_token(settings, payload.turnstile_token)
     identity_filter = User.email == payload.email if payload.email is not None else User.phone == payload.phone
     if (await db.execute(select(User.id).where(identity_filter))).scalar_one_or_none():
         raise HTTPException(409, "بيانات التسجيل مستخدمة بالفعل")

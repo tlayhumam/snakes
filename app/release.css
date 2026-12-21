@@ -98,6 +98,23 @@
 .release-auth-body { max-width: 510px; width: 100%; margin: auto; }
 .release-auth-form { display: grid; gap: clamp(6px, 1.7cqh, 12px); }
 .release-auth-form label { display: grid; gap: 4px; font-size: clamp(12px, 3cqh, 17px); font-weight: 730; }
+.release[data-release-view="register"] .release-panel:has(.release-signup-verification) {
+  width: min(610px, max(53%, 370px), calc(100% - 2 * (var(--release-safe-inline) + 10px)));
+}
+.release-signup-verification { grid-column: 1 / -1; display: grid; gap: 3px; min-width: 0; }
+.release-signup-widget { display: grid; justify-items: center; min-width: 0; }
+.release-signup-verification-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 8px;
+  color: var(--rel-pale);
+  font-size: clamp(11px, 2.8cqh, 14px);
+  text-align: center;
+}
+.release-signup-verification-status p { margin: 0; }
+.release-signup-verification-status button { min-height: 36px; }
 .release input, .release select { width: 100%; min-width: 0; border-radius: 7px; border: 1px solid #90724094; color: var(--rel-text); background: #0c0913; min-height: 35px; padding: .36rem .62rem; }
 .release-contact-select { display: grid; grid-template-columns: repeat(2,1fr); gap: 5px; }
 .release-contact-select button { font-size: .82rem; padding: .36rem; border: 1px solid #97704282; border-radius: 7px; background: #211a2b; color: var(--rel-muted); }

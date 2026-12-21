@@ -20,6 +20,10 @@ Rounds seat up to 30 human players. Matchmaking waits for at least five players 
 
 Players bank collected stars by surviving the five-second cash-out or becoming the last survivor before the round expires. The last survivor receives a ten-second collection countdown with normal movement and existing wall/disconnect rules. This countdown can extend beyond the normal round timer; completion banks only the stars actually collected. Pre-existing cash-outs finish through their original five-second path. At round closure, the game fund receives the portion of the bounty pool that was never banked.
 
+## Signup verification
+
+Create a Cloudflare Turnstile widget for the hostname in `FRONTEND_ORIGIN`. Set `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` together in the API environment, then restart the API. The signup form uses the `signup` action. The API verifies that action and hostname with Siteverify before it creates an account or grants any rewards. Keep the secret key on the server. Leave both keys unset for local development without verification.
+
 ## CoinPayments deposits
 
 The production wallet accepts confirmed CoinPayments deposits and uses that balance for game entries, purchases, and withdrawal requests. All monetary values use integer millionths of a dollar. The dashboard identifies each transaction as live or demo.

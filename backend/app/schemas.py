@@ -40,6 +40,7 @@ class RegisterInput(ContactInput):
     password: str = Field(min_length=8, max_length=128)
     display_name: str | None = Field(default=None, min_length=2, max_length=60)
     referral_code: str | None = Field(default=None, max_length=24)
+    turnstile_token: str | None = Field(default=None, max_length=2048, repr=False)
 
     @field_validator("display_name", mode="before")
     @classmethod
