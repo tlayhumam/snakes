@@ -21,7 +21,6 @@ type TurnstileOptions = {
   "unsupported-callback": () => void;
 };
 type Turnstile = {
-  ready: (callback: () => void) => void;
   render: (container: HTMLElement, options: TurnstileOptions) => string | undefined;
   reset: (id: string) => void;
   remove: (id: string) => void;
@@ -49,10 +48,8 @@ function loadTurnstile() {
     script.onload = () => {
       const { turnstile } = window as Window & { turnstile?: Turnstile };
       if (!turnstile) { fail(); return; }
-      turnstile.ready(() => {
-        clearTimeout(timeout);
-        resolve(turnstile);
-      });
+      clearTimeout(timeout);
+      resolve(turnstile);
     };
     document.head.appendChild(script);
   }).catch((error: unknown) => {
