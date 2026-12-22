@@ -116,6 +116,16 @@ body:has(.adm-shell) .pwa-install { display: none; }
   line-height: 1.6;
 }
 .adm-page-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.adm-report-warning {
+  padding: 10px 12px;
+  border: 1px solid #735b37;
+  border-radius: 8px;
+  background: #2e281b;
+  color: var(--adm-gold);
+  font-size: .84rem;
+  line-height: 1.65;
+}
+.adm-overview-note { margin-block-start: 9px; color: var(--adm-muted); font-size: .82rem; line-height: 1.65; }
 .adm-button {
   display: inline-flex;
   justify-content: center;

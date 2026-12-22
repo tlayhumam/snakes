@@ -6,6 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Response
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from .database import get_db
 from .economy import wallet_mode
@@ -16,7 +17,9 @@ from .security import admin_user
 router = APIRouter(prefix="/api/admin")
 Period = Literal["week", "month", "all"]
 
-PLATFORM_PROMOTIONS = ("ticket_bounty_funding", "demo_ticket_bounty_funding", "demo_treasury_bot_bounty", "referral_commission_cost")
+TICKET_FUNDING = ("ticket_bounty_funding", "demo_ticket_bounty_funding")
+PLATFORM_PROMOTIONS = (*TICKET_FUNDING, "demo_treasury_bot_bounty", "referral_commission_cost")
+GAME_FUND = ("round_fund", "unclaimed_bounty")
 WALLET_PROMOTIONS = ("registration_bonus", "roulette_reward")
 PLAYER_PAYOUTS = ("round_winner_payout", "round_cashout", "kill_reward", "bot_kill_reward", "survivor_refund")
 SHOP_PURCHASES = ("store_purchase", "arena_power_purchase")
@@ -51,23 +54,69 @@ async def aggregate(db: AsyncSession, columns: dict, *filters) -> dict[str, int]
     return {key: int(value) for key, value in row.items()}
 
 
+def refunded_debit_kind():
+    # Void refunds reference the exact original debit even across period boundaries.
+    prefix = "void-refund:"
+    debit = aliased(LedgerEntry)
+    return select(debit.kind).where(
+        LedgerEntry.idempotency_key.startswith(prefix),
+        debit.id == func.substr(LedgerEntry.idempotency_key, len(prefix) + 1),
+        debit.user_id == LedgerEntry.user_id,
+        debit.round_id == LedgerEntry.round_id,
+        debit.mode == LedgerEntry.mode,
+        debit.amount_micros < 0,
+    ).correlate(LedgerEntry).scalar_subquery()
+
+
+def detached_seat(prefix: str):
+    return select(Participant.id).where(
+        LedgerEntry.idempotency_key.startswith(prefix),
+        Participant.id == func.substr(LedgerEntry.idempotency_key, len(prefix) + 1),
+        Participant.round_id == LedgerEntry.round_id,
+        Participant.user_id.is_(None),
+        Participant.is_bot.is_(False),
+    ).correlate(LedgerEntry).exists()
+
+
 def ledger_metrics() -> dict:
     platform = LedgerEntry.user_id.is_(None)
     wallet = LedgerEntry.user_id.is_not(None)
     kind, amount = LedgerEntry.kind, LedgerEntry.amount_micros
-    shop_revenue = sum_if(wallet & kind.in_(SHOP_PURCHASES) & (amount < 0), -amount)
+    refund = wallet & (kind == "round_void_refund") & (amount > 0)
+    refunded_kind = refunded_debit_kind()
+    shop_revenue = (
+        sum_if(wallet & kind.in_(SHOP_PURCHASES) & (amount < 0), -amount)
+        - sum_if(refund & refunded_kind.in_(SHOP_PURCHASES), amount)
+    )
+    paid_entry = wallet & (kind == "round_entry") & (amount < 0)
+    entry_refund = refund & (refunded_kind == "round_entry")
     promo_credits = sum_if(wallet & kind.in_(WALLET_PROMOTIONS) & (amount > 0), amount)
+    promo_cost = kind.in_(PLATFORM_PROMOTIONS) & (amount < 0)
     manual = wallet & (kind == "admin_wallet_adjustment")
+    entry_share = kind == "platform_entry_share"
+    ticket_funding = kind.in_(TICKET_FUNDING) & (amount < 0)
+    game_fund = kind.in_(GAME_FUND)
+    withdrawal_fee = kind == "withdrawal_fee"
+    void_adjustment = kind == "round_void_reconciliation"
+    displayed_platform = entry_share | game_fund | withdrawal_fee | promo_cost | void_adjustment
     return {
         "revenue_micros": sum_if(platform, amount) + shop_revenue - promo_credits,
-        "entry_share_micros": sum_if(platform & (kind == "platform_entry_share"), amount),
-        "game_fund_micros": sum_if(platform & kind.in_(["round_fund", "unclaimed_bounty"]), amount),
+        "entry_share_micros": sum_if(platform & entry_share, amount),
+        "game_fund_micros": sum_if(platform & game_fund, amount),
         "shop_revenue_micros": shop_revenue,
-        "withdrawal_fees_micros": sum_if(platform & (kind == "withdrawal_fee"), amount),
-        "promo_cost_micros": sum_if(platform & kind.in_(PLATFORM_PROMOTIONS) & (amount < 0), -amount) + promo_credits,
+        "withdrawal_fees_micros": sum_if(platform & withdrawal_fee, amount),
+        "promo_cost_micros": sum_if(platform & promo_cost, -amount) + promo_credits,
+        "round_void_adjustment_micros": sum_if(platform & void_adjustment, amount),
+        "other_revenue_adjustment_micros": sum_if(platform & ~displayed_platform, amount),
+        "archived_entry_share_micros": sum_if(platform & entry_share & (amount > 0) & detached_seat("platform-entry:"), amount),
+        "archived_ticket_funding_micros": sum_if(platform & ticket_funding & detached_seat("ticket-bounty:"), -amount),
         "player_payouts_micros": sum_if(wallet & kind.in_(PLAYER_PAYOUTS) & (amount > 0), amount),
         "manual_credits_micros": sum_if(manual & (amount > 0), amount),
         "manual_debits_micros": sum_if(manual & (amount < 0), -amount),
+        "paid_entries_count": count_if(paid_entry),
+        "paid_entries_gross_micros": sum_if(paid_entry, -amount),
+        "paid_entries_refund_count": count_if(entry_refund),
+        "paid_entries_refund_micros": sum_if(entry_refund, amount),
     }
 
 
@@ -161,14 +210,17 @@ async def overview(db: AsyncSession, period: Period, now: datetime) -> dict:
     active_rounds_count = rounds.pop("active_rounds_count")
     totals.update(rounds)
 
-    paid = Participant.entry_source == "cash"
     entries = select(
-        func.count(Participant.id), count_if(paid), sum_if(paid, Participant.platform_micros + Participant.bounty_micros),
+        count_if(Participant.user_id.is_not(None)), count_if(Participant.user_id.is_(None)),
     ).join(Round, Round.id == Participant.round_id).where(
         Participant.is_bot.is_(False), within(Round.started_at, start, end), Round.mode == mode,
     )
-    entry_count, paid_count, paid_volume = (await db.execute(entries)).one()
-    totals.update(entries_count=int(entry_count), paid_entries_count=int(paid_count), paid_entries_micros=int(paid_volume))
+    entry_count, archived_entry_count = (await db.execute(entries)).one()
+    totals.update(
+        entries_count=int(entry_count),
+        archived_entries_count=int(archived_entry_count),
+        paid_entries_micros=totals["paid_entries_gross_micros"] - totals["paid_entries_refund_micros"],
+    )
 
     trend_start = start or end.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=29)
     return {

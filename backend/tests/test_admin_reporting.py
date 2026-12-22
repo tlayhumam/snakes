@@ -30,8 +30,8 @@ def reporting_db():
     engine.dispose()
 
 
-def ledger(key, kind, amount, at=WEEK, user_id=None):
-    return LedgerEntry(idempotency_key=key, kind=kind, amount_micros=amount, user_id=user_id, created_at=at)
+def ledger(key, kind, amount, at=WEEK, user_id=None, **fields):
+    return LedgerEntry(idempotency_key=key, kind=kind, amount_micros=amount, user_id=user_id, created_at=at, **fields)
 
 
 async def test_dates_and_funds_are_reconciled_without_combining_with_hosted_funds(reporting_db):
@@ -49,6 +49,9 @@ async def test_dates_and_funds_are_reconciled_without_combining_with_hosted_fund
         ledger("winner", "round_winner_payout", 1_071, user_id="player"),
         ledger("manual-credit", "admin_wallet_adjustment", 50_010_000, user_id="player"),
         ledger("manual-debit", "admin_wallet_adjustment", -12_080_000, user_id="player"),
+        ledger("entry:ongoing", "round_entry", -10_000, user_id="player", round_id="ongoing"),
+        ledger("entry:complete", "round_entry", -10_000, MONTH, user_id="player", round_id="complete"),
+        ledger("entry:future", "round_entry", -10_000, FUTURE, user_id="player", round_id="future"),
         ledger("old", "platform_entry_share", 25_001, NOVEMBER),
         ledger("earlier", "platform_entry_share", 100_010, MONTH),
         ledger("future", "platform_entry_share", 234_000_000, FUTURE),
@@ -90,13 +93,15 @@ async def test_dates_and_funds_are_reconciled_without_combining_with_hosted_fund
     }
     assert weekly["totals"] == {
         "revenue_micros": 42_500, "entry_share_micros": 5_000, "game_fund_micros": 2_500, "shop_revenue_micros": 50_000,
-        "withdrawal_fees_micros": 0,
+        "withdrawal_fees_micros": 0, "round_void_adjustment_micros": 0, "other_revenue_adjustment_micros": 0,
+        "archived_entries_count": 0, "archived_entry_share_micros": 0, "archived_ticket_funding_micros": 0,
         "promo_cost_micros": 15_000, "player_payouts_micros": 1_071, "manual_credits_micros": 50_010_000,
         "manual_debits_micros": 12_080_000, "demo_deposits_count": 1, "demo_deposits_micros": 90_010_000,
         "hosted_deposits_count": 1, "hosted_deposits_micros": 140_020_000,
         "approved_withdrawals_count": 1, "approved_withdrawals_micros": 54_000_000, "withdrawal_requests_count": 1,
         "new_users_count": 1, "rounds_count": 1, "completed_rounds_count": 1, "entries_count": 2,
-        "paid_entries_count": 1, "paid_entries_micros": 10_000,
+        "paid_entries_count": 1, "paid_entries_micros": 10_000, "paid_entries_gross_micros": 10_000,
+        "paid_entries_refund_count": 0, "paid_entries_refund_micros": 0,
     }
     assert monthly["totals"]["paid_entries_micros"] == 20_000
     assert lifetime["totals"]["hosted_deposits_micros"] == 190_020_000
@@ -108,6 +113,93 @@ async def test_dates_and_funds_are_reconciled_without_combining_with_hosted_fund
         {"date": "2026-12-16", "revenue_micros": 0, "player_payouts_micros": 0},
     ]
     assert len(lifetime["trend"]) == 30
+
+
+async def test_retained_detached_seats_keep_platform_settlements_separate_from_wallet_activity(reporting_db):
+    database, db = reporting_db
+    database.add_all([
+        User(id="player", display_name="Test player", password_hash="hash", referral_code="PLAYER"),
+        Round(id="mixed", tier_cents=50, state="complete", started_at=WEEK, ended_at=WEEK),
+        Participant(
+            id="linked", round_id="mixed", user_id="player", display_name="Test player",
+            entry_source="cash", platform_micros=250_000, bounty_micros=250_000,
+        ),
+        Participant(
+            id="detached-paid", round_id="mixed", display_name="Archived",
+            entry_source="cash", platform_micros=250_000, bounty_micros=250_000, earnings_micros=100_000,
+        ),
+        Participant(
+            id="detached-ticket", round_id="mixed", display_name="Archived",
+            entry_source="ticket", platform_micros=0, bounty_micros=250_000,
+        ),
+        Participant(
+            id="bot", round_id="mixed", display_name="Bot", is_bot=True,
+            entry_source="ticket", platform_micros=0, bounty_micros=250_000,
+        ),
+        ledger("entry:linked", "round_entry", -500_000, user_id="player", round_id="mixed"),
+        ledger("platform-entry:linked", "platform_entry_share", 250_000, round_id="mixed"),
+        ledger("platform-entry:detached-paid", "platform_entry_share", 250_000, round_id="mixed"),
+        ledger("ticket-bounty:detached-ticket", "demo_ticket_bounty_funding", -250_000, round_id="mixed"),
+        ledger("ticket-bounty:bot", "demo_ticket_bounty_funding", -250_000, round_id="mixed"),
+        ledger("round-fund:mixed", "round_fund", 600_000, round_id="mixed"),
+        ledger("round_winner_payout:linked", "round_winner_payout", 50_000, user_id="player", round_id="mixed"),
+    ])
+    database.commit()
+
+    totals = (await overview(db, "week", NOW))["totals"]
+
+    assert totals["entries_count"] == 1
+    assert totals["archived_entries_count"] == 2
+    assert totals["paid_entries_count"] == 1
+    assert totals["paid_entries_micros"] == 500_000
+    assert totals["player_payouts_micros"] == 50_000
+    assert totals["entry_share_micros"] == 500_000
+    assert totals["archived_entry_share_micros"] == 250_000
+    assert totals["promo_cost_micros"] == 500_000
+    assert totals["archived_ticket_funding_micros"] == 250_000
+    assert totals["game_fund_micros"] == 600_000
+    assert totals["revenue_micros"] == 600_000
+
+
+async def test_void_refunds_reduce_the_correct_revenue_and_entry_totals_on_refund_date(reporting_db):
+    database, db = reporting_db
+    database.add_all([
+        User(id="player", display_name="Test player", password_hash="hash", referral_code="PLAYER"),
+        Round(id="void", tier_cents=100, state="voided", started_at=NOVEMBER, ended_at=WEEK),
+        ledger("entry:charged", "round_entry", -1_000_000, NOVEMBER, "player", id="entry", round_id="void"),
+        ledger("platform-entry:charged", "platform_entry_share", 500_000, NOVEMBER, round_id="void"),
+        ledger("power:charged", "arena_power_purchase", -50_000, NOVEMBER, "player", id="power", round_id="void"),
+        ledger("void-refund:entry", "round_void_refund", 1_000_000, user_id="player", round_id="void"),
+        ledger("void-refund:power", "round_void_refund", 50_000, user_id="player", round_id="void"),
+        ledger("void-refund:unmatched", "round_void_refund", 1_000, user_id="player", round_id="void"),
+        ledger("void-fund:void", "round_void_reconciliation", -500_000, round_id="void"),
+        ledger("withdrawal-fee:paid", "withdrawal_fee", 5_000),
+        ledger("other:adjustment", "other_platform_reconciliation", 30_000),
+    ])
+    database.commit()
+
+    report = await overview(db, "week", NOW)
+    weekly = report["totals"]
+    lifetime = (await overview(db, "all", NOW))["totals"]
+
+    assert weekly["paid_entries_count"] == 0
+    assert weekly["paid_entries_refund_count"] == 1
+    assert weekly["paid_entries_gross_micros"] == 0
+    assert weekly["paid_entries_refund_micros"] == 1_000_000
+    assert weekly["paid_entries_micros"] == -1_000_000
+    assert weekly["shop_revenue_micros"] == -50_000
+    assert weekly["round_void_adjustment_micros"] == -500_000
+    assert weekly["other_revenue_adjustment_micros"] == 30_000
+    assert weekly["revenue_micros"] == -515_000
+    assert report["trend"][0]["revenue_micros"] == weekly["revenue_micros"]
+    assert weekly["revenue_micros"] == (
+        weekly["entry_share_micros"] + weekly["game_fund_micros"] + weekly["shop_revenue_micros"]
+        + weekly["withdrawal_fees_micros"] - weekly["promo_cost_micros"] + weekly["round_void_adjustment_micros"]
+        + weekly["other_revenue_adjustment_micros"]
+    )
+    assert lifetime["paid_entries_count"] == lifetime["paid_entries_refund_count"] == 1
+    assert lifetime["paid_entries_micros"] == lifetime["shop_revenue_micros"] == 0
+    assert lifetime["revenue_micros"] == 35_000
 
 
 async def test_overview_requires_admin_and_empty_reporting_returns_zero(reporting_db):

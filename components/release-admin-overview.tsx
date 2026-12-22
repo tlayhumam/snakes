@@ -9,7 +9,10 @@ type Period = keyof typeof periods;
 type Amounts = {
   revenue_micros: number; entry_share_micros: number; game_fund_micros: number; shop_revenue_micros: number;
   promo_cost_micros: number; player_payouts_micros: number; paid_entries_micros: number; withdrawal_fees_micros: number;
+  archived_entry_share_micros: number; archived_ticket_funding_micros: number;
+  round_void_adjustment_micros: number; other_revenue_adjustment_micros: number;
   entries_count: number; paid_entries_count: number; demo_deposits_micros: number; demo_deposits_count: number;
+  archived_entries_count: number; paid_entries_gross_micros: number; paid_entries_refund_micros: number;
   hosted_deposits_micros: number; hosted_deposits_count: number; approved_withdrawals_micros: number;
   approved_withdrawals_count: number; withdrawal_requests_count: number; new_users_count: number;
   rounds_count: number; completed_rounds_count: number; manual_credits_micros: number; manual_debits_micros: number;
@@ -25,11 +28,19 @@ type OverviewData = {
   active: { users_count: number; rounds_count: number; pending_withdrawals_count: number; pending_withdrawals_micros: number };
   trend: Movement[];
 };
+type OverviewResult = { data?: OverviewData; error?: string };
 
 const number = new Intl.NumberFormat("ar");
 const dateFormat = new Intl.DateTimeFormat("ar", { day: "numeric", month: "short", timeZone: "UTC", calendar: "gregory" });
+const reportTime = new Intl.DateTimeFormat("ar", {
+  day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit",
+  timeZone: "UTC", calendar: "gregory", hourCycle: "h23",
+});
 const amount = (micros: number) => micros < 0 ? "−" + money(-micros) : money(micros);
+const signedAmount = (micros: number) => micros > 0 ? "+" + amount(micros) : amount(micros);
 const dateLabel = (datetime: string) => dateFormat.format(new Date(datetime));
+const REFRESH_INTERVAL_MS = 30_000;
+const REQUEST_TIMEOUT_MS = 12_000;
 
 function Metric({ label, value, note, icon, tone }: {
   label: string; value: string; note: string; icon: ReactNode; tone?: "gold" | "green" | "blue" | "pink";
@@ -137,40 +148,85 @@ function AdminMatchmaking() {
 
 export function AdminOverview() {
   const [period, setPeriod] = useState<Period>("month");
-  const [overview, setOverview] = useState<OverviewData | null>(null);
-  const [error, setError] = useState("");
+  const [reports, setReports] = useState<Partial<Record<Period, OverviewResult>>>({});
   const [attempt, setAttempt] = useState(0);
+  const { data: overview, error } = reports[period] ?? {};
 
   useEffect(() => {
-    const controller = new AbortController();
-    adminRequest<OverviewData>("/api/admin/overview?" + new URLSearchParams({ period }), { signal: controller.signal }).then(data => {
-      if (!controller.signal.aborted) setOverview(data);
-    }).catch(error => {
-      if (!controller.signal.aborted) setError(requestMessage(error));
-    });
-    return () => controller.abort();
+    const path = "/api/admin/overview?" + new URLSearchParams({ period });
+    let activeRequest: AbortController | undefined;
+
+    async function load() {
+      if (document.hidden || activeRequest) return;
+      const request = new AbortController();
+      activeRequest = request;
+      let timedOut = false;
+      const timeout = window.setTimeout(() => {
+        timedOut = true;
+        request.abort();
+      }, REQUEST_TIMEOUT_MS);
+
+      try {
+        const data = await adminRequest<OverviewData>(path, { signal: request.signal });
+        if (activeRequest !== request) return;
+        if (timedOut) throw new Error("Report request timed out.");
+        if (data.period !== period) throw new Error("Unexpected report period.");
+        setReports(previous => ({ ...previous, [period]: { data } }));
+      } catch (failure) {
+        if (activeRequest !== request) return;
+        const error = timedOut ? "انتهت مهلة الاتصال بالخادم." : requestMessage(failure);
+        setReports(previous => ({ ...previous, [period]: { data: previous[period]?.data, error } }));
+      } finally {
+        window.clearTimeout(timeout);
+        if (activeRequest === request) activeRequest = undefined;
+      }
+    }
+
+    function cancel() {
+      const request = activeRequest;
+      activeRequest = undefined;
+      request?.abort();
+    }
+
+    function visibilityChanged() {
+      if (document.hidden) cancel();
+      else void load();
+    }
+
+    void load();
+    const interval = window.setInterval(() => void load(), REFRESH_INTERVAL_MS);
+    document.addEventListener("visibilitychange", visibilityChanged);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", visibilityChanged);
+      cancel();
+    };
   }, [period, attempt]);
 
-  const refresh = () => { setOverview(null); setError(""); setAttempt(value => value + 1); };
+  const refresh = () => setAttempt(value => value + 1);
 
   return <>
     <div className="adm-page-heading">
-      <div><h1>نظرة عامة</h1><p>{overview?.period_start
-        ? <><time dateTime={overview.period_start}>{dateLabel(overview.period_start)}</time> – <time dateTime={overview.period_end}>{dateLabel(overview.period_end)}</time> · UTC</>
-        : period === "all" ? "منذ بدء تشغيل اللعبة" : "الأرصدة والإيرادات ونشاط الجولات"}</p></div>
+      <div>
+        <h1>نظرة عامة</h1>
+        <p>{overview?.period_start
+          ? <><time dateTime={overview.period_start}>{dateLabel(overview.period_start)}</time> – <time dateTime={overview.period_end}>{dateLabel(overview.period_end)}</time></>
+          : period === "all" ? "منذ بدء تشغيل اللعبة" : "الأرصدة والإيرادات ونشاط الجولات"}
+          {overview && <> · آخر تحديث <time dateTime={overview.period_end}>{reportTime.format(new Date(overview.period_end))} UTC</time></>}
+        </p>
+      </div>
       <div className="adm-page-actions">
         <div className="adm-periods" role="group" aria-label="فترة التقرير">
-          {Object.entries(periods).map(([key, title]) => <button key={key} type="button" aria-pressed={period === key} onClick={() => {
-            if (period === key) return;
-            setOverview(null); setError(""); setPeriod(key as Period);
-          }}>{title}</button>)}
+          {Object.entries(periods).map(([key, title]) => <button key={key} type="button" aria-pressed={period === key} onClick={() => setPeriod(key as Period)}>{title}</button>)}
         </div>
         <button type="button" className="adm-button adm-icon-button" onClick={refresh} disabled={!overview && !error} aria-label="تحديث التقرير" title="تحديث التقرير"><RefreshCw aria-hidden="true" /></button>
       </div>
     </div>
-    {error ? <div className="adm-card adm-report-state" role="alert">{error}<button type="button" className="adm-button" onClick={refresh}>إعادة المحاولة</button></div>
-      : !overview ? <div className="adm-card adm-report-state" role="status">جارٍ تحميل التقرير…</div>
-      : <OverviewReport data={overview} />}
+    {overview ? <>
+      {error && <p className="adm-report-warning" role="status">الأرقام من آخر تحديث ناجح. {error}</p>}
+      <OverviewReport data={overview} />
+    </> : error ? <div className="adm-card adm-report-state" role="alert">{error}<button type="button" className="adm-button" onClick={refresh}>إعادة المحاولة</button></div>
+      : <div className="adm-card adm-report-state" role="status">جارٍ تحميل التقرير…</div>}
     <AdminMatchmaking />
   </>;
 }
@@ -180,10 +236,16 @@ function OverviewReport({ data }: { data: OverviewData }) {
   const live = data.mode === "live";
   const deposits = live ? totals.hosted_deposits_micros : totals.demo_deposits_micros;
   const depositCount = live ? totals.hosted_deposits_count : totals.demo_deposits_count;
+  const {
+    archived_entries_count: archivedEntries = 0, archived_entry_share_micros: archivedEntryShare = 0,
+    archived_ticket_funding_micros: archivedTicketFunding = 0, round_void_adjustment_micros: voidAdjustment = 0,
+    other_revenue_adjustment_micros: otherAdjustment = 0, paid_entries_refund_micros: entryRefunds = 0,
+  } = totals;
+  const hasArchivedActivity = archivedEntries > 0 || archivedEntryShare !== 0 || archivedTicketFunding !== 0;
   return <div className="adm-overview">
     <div className="adm-metrics">
       <Metric label={live ? "أرصدة محافظ اللاعبين" : "رأس المال التجريبي"} value={amount(capital.demo_wallet_micros)} note="أرصدة المحافظ الحالية، بما فيها المحجوز" icon={<Wallet />} tone="gold" />
-      <Metric label="صافي إيراد اللعبة" value={amount(totals.revenue_micros)} note="للفترة المحددة، بعد تكاليف المكافآت" icon={<Coins />} tone="green" />
+      <Metric label="صافي إيراد اللعبة" value={amount(totals.revenue_micros)} note="للفترة المحددة، شاملاً التسويات وتكاليف المكافآت" icon={<Coins />} tone="green" />
       <Metric label="أرباح اللاعبين" value={amount(totals.player_payouts_micros)} note="أرباح الجولات المضافة للمحافظ" icon={<Banknote />} tone="blue" />
       <Metric label={live ? "إيداعات CoinPayments" : "الإيداعات التجريبية"} value={amount(deposits)} note={number.format(depositCount) + " إيداعات مكتملة"} icon={<ArrowDownToLine />} tone="pink" />
     </div>
@@ -192,11 +254,15 @@ function OverviewReport({ data }: { data: OverviewData }) {
       <section className="adm-card" aria-labelledby="admin-revenue-title">
         <div className="adm-section-heading"><div><h2 id="admin-revenue-title">مصادر الإيراد</h2><p>{periods[period]}</p></div><Coins aria-hidden="true" /></div>
         <Rows rows={[
-          { label: "حصة رسوم الدخول", value: amount(totals.entry_share_micros) },
+          { label: "حصة رسوم الدخول", value: amount(totals.entry_share_micros - archivedEntryShare) },
+          ...(archivedEntryShare ? [{ label: "حصة رسوم الدخول للمشاركات المؤرشفة", value: signedAmount(archivedEntryShare) }] : []),
           { label: "عائد صندوق اللعبة", value: amount(totals.game_fund_micros) },
           { label: "مشتريات المتجر والحلبة", value: amount(totals.shop_revenue_micros) },
           { label: "رسوم السحب", value: amount(totals.withdrawal_fees_micros ?? 0) },
-          { label: "تكاليف التخفيضات والمكافآت", value: amount(-totals.promo_cost_micros) },
+          { label: "تكاليف التخفيضات والمكافآت", value: amount(archivedTicketFunding - totals.promo_cost_micros) },
+          ...(archivedTicketFunding ? [{ label: "تمويل تذاكر المشاركات المؤرشفة", value: signedAmount(-archivedTicketFunding) }] : []),
+          ...(voidAdjustment ? [{ label: "تسويات الجولات الملغاة", value: signedAmount(voidAdjustment) }] : []),
+          ...(otherAdjustment ? [{ label: "تسويات إيراد أخرى", value: signedAmount(otherAdjustment) }] : []),
           { label: "صافي الإيراد المسجل", value: amount(totals.revenue_micros), bold: true },
         ]} />
       </section>
@@ -230,9 +296,13 @@ function OverviewReport({ data }: { data: OverviewData }) {
         { label: "الجولات الجارية الآن", value: number.format(active.rounds_count) },
         { label: "الجولات التي بدأت خلال الفترة", value: number.format(totals.rounds_count) },
         { label: "الجولات المكتملة خلال الفترة", value: number.format(totals.completed_rounds_count) },
-        { label: "مرات الدخول إلى الجولات خلال الفترة", value: number.format(totals.entries_count) },
-        { label: "رسوم الدخول المدفوعة خلال الفترة", value: amount(totals.paid_entries_micros) },
+        { label: "مشاركات حسابات اللاعبين الحالية", value: number.format(totals.entries_count) },
+        { label: "المشاركات المؤرشفة", value: number.format(archivedEntries) },
+        { label: "رسوم الدخول المخصومة من المحافظ", value: amount(totals.paid_entries_gross_micros ?? totals.paid_entries_micros) },
+        { label: "رسوم الدخول المعادة إلى المحافظ", value: amount(entryRefunds) },
+        { label: "صافي رسوم الدخول من سجل المحافظ", value: amount(totals.paid_entries_micros) },
       ]} />
+      {hasArchivedActivity && <p className="adm-overview-note">يحتفظ التقرير بتسويات صندوق الجولات المشتركة بعد حذف الحسابات. وتظهر حصة الدخول وتكاليف التذاكر المؤرشفة ضمن صافي الإيراد.</p>}
       <a className="adm-card-link" href="/admin/users">عرض المستخدمين</a>
     </section>
   </div>;
