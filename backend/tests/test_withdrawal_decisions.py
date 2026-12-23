@@ -51,3 +51,35 @@ async def test_live_approval_requires_reference_and_records_one_fee_across_retry
             assert wallet.balance_micros == 5_000_000
     finally:
         engine.dispose()
+
+
+async def test_manual_rejection_restores_cash_once_and_preserves_play_credit(monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine, expire_on_commit=False) as database:
+            db = AsyncMock(spec=AsyncSession, wraps=database)
+            admin = User(id="admin", display_name="admin", role="admin", password_hash="hash", referral_code="admin")
+            player = User(id="player", display_name="player", password_hash="hash", referral_code="player")
+            wallet = Wallet(user_id="player", balance_micros=0, bonus_balance_micros=2_000_000, locked_micros=5_000_000)
+            row = Withdrawal(id="withdrawal", user_id="player", amount_micros=5_000_000,
+                             method="coinpayments", mode="live", status="pending")
+            database.add_all([admin, player, wallet, row])
+            database.flush()
+
+            async def transaction(work):
+                result = await work(db)
+                database.flush()
+                return result
+
+            monkeypatch.setattr(main, "run_transaction", transaction)
+            decision = WithdrawalDecision(decision="rejected")
+            assert (await main.decide_withdrawal(row.id, decision, admin))["status"] == "rejected"
+            assert (await main.decide_withdrawal(row.id, decision, admin))["status"] == "rejected"
+            assert (wallet.balance_micros, wallet.bonus_balance_micros, wallet.locked_micros) == (5_000_000, 2_000_000, 0)
+            refund = database.scalars(select(LedgerEntry)).one()
+            assert (refund.kind, refund.amount_micros, refund.bonus_amount_micros) == ("withdrawal_refund", 5_000_000, 0)
+            assert refund.idempotency_key == "withdrawal-refund:withdrawal"
+            assert len(database.scalars(select(AuditEvent)).all()) == 1
+    finally:
+        engine.dispose()

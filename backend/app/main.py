@@ -652,6 +652,11 @@ async def decide_withdrawal(withdrawal_id: str, payload: WithdrawalDecision, adm
         wallet.locked_micros -= row.amount_micros
         if payload.decision == "rejected":
             wallet.balance_micros += row.amount_micros
+            add_ledger(
+                db, user_id=row.user_id, kind="withdrawal_refund", amount_micros=row.amount_micros,
+                key=f"withdrawal-refund:{row.id}", mode=row.mode,
+                details={"withdrawal_id": row.id, "reason": "admin_rejected"},
+            )
         elif row.fee_micros:
             add_ledger(
                 db, user_id=None, kind="withdrawal_fee", amount_micros=row.fee_micros,
