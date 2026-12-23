@@ -32,12 +32,14 @@ def create_player(database, identity, *, role="player", tickets=0, balance=100_0
     return user, wallet
 
 
-async def test_paid_and_ticket_bounties_conserve_round_value(economy_session):
+async def test_legacy_paid_and_ticket_bounties_conserve_each_funding_source(economy_session):
     database, db = economy_session
     alice, alice_wallet = create_player(database, "alice", tickets=50, balance=0)
     bob, bob_wallet = create_player(database, "bob", bonus=3_001)
     clara, clara_wallet = create_player(database, "clara")
-    database.add_all([Tier(cents=1, label_ar="مبتدئ"), Round(id="round", tier_cents=1, state="running")])
+    database.add_all([
+        Tier(cents=1, label_ar="مبتدئ"), Round(id="round", tier_cents=1, state="running", cash_star_rewards=False),
+    ])
     database.flush()
     a = await economy.reserve_entry(db, alice, "round", 1, participant_id="a")
     b = await economy.reserve_entry(db, bob, "round", 1, participant_id="b")
@@ -82,11 +84,13 @@ async def test_paid_and_ticket_bounties_conserve_round_value(economy_session):
     assert sum(row.bonus_amount_micros for row in rows) == 0
 
 
-async def test_ticket_prizes_stay_promotional_and_cannot_turn_into_withdrawable_cash(economy_session):
+async def test_legacy_ticket_prizes_stay_promotional(economy_session):
     database, db = economy_session
     user, wallet = create_player(database, "player", tickets=1, balance=0)
     opponent, _ = create_player(database, "opponent", tickets=1, balance=0)
-    database.add_all([Tier(cents=1, label_ar="مبتدئ"), Round(id="round", tier_cents=1, state="running")])
+    database.add_all([
+        Tier(cents=1, label_ar="مبتدئ"), Round(id="round", tier_cents=1, state="running", cash_star_rewards=False),
+    ])
     database.flush()
     participant = await economy.reserve_entry(db, user, "round", 1, participant_id="p")
     other = await economy.reserve_entry(db, opponent, "round", 1, participant_id="o")
@@ -106,6 +110,73 @@ async def test_ticket_prizes_stay_promotional_and_cannot_turn_into_withdrawable_
         await economy.create_withdrawal(db, user, 500, "coinpayments")
     assert unavailable.value.status_code == 409
     assert wallet.bonus_balance_micros == 10_000_000 and wallet.locked_micros == 0
+
+
+async def test_new_ticket_round_sponsors_real_prizes_without_creating_revenue(economy_session):
+    database, db = economy_session
+    player, wallet = create_player(database, "player", tickets=1, balance=0)
+    opponent, _ = create_player(database, "other", tickets=1, balance=0)
+    round_row = Round(id="cash-stars", tier_cents=1, state="running")
+    database.add_all([Tier(cents=1, label_ar="مبتدئ"), round_row])
+    database.flush()
+    assert round_row.cash_star_rewards
+
+    participant = await economy.reserve_entry(db, player, round_row.id, 1, participant_id="p")
+    other = await economy.reserve_entry(db, opponent, round_row.id, 1, participant_id="o")
+    assert participant.bonus_bounty_micros == other.bonus_bounty_micros == 5_000
+    with pytest.raises(RuntimeError, match="Invalid bounty drop"):
+        await economy.record_star_drop(db, round_row.id, participant.id, other.id, 5_000, bonus_dropped_micros=5_000)
+    assert await economy.record_star_drop(db, round_row.id, participant.id, other.id, 5_000)
+    with pytest.raises(RuntimeError, match="Invalid bounty payout"):
+        await economy.settle_cashout(db, participant.id, 2_500, 4, 0, 1, bonus_round_score_micros=2_500)
+
+    payout = await economy.settle_cashout(db, participant.id, 2_500, 4, 0, 1)
+    assert payout == await economy.settle_cashout(db, participant.id, 2_500, 4, 0, 1)
+    assert payout.payout_micros == wallet.balance_micros == 2_500
+    assert payout.bonus_payout_micros == wallet.bonus_balance_micros == 0
+    assert await economy.settle_round_fund(db, round_row.id) == 7_500
+    assert await economy.settle_round_fund(db, round_row.id) == 7_500
+    entries = database.scalars(select(LedgerEntry).where(LedgerEntry.round_id == round_row.id)).all()
+    assert {row.idempotency_key: row.amount_micros for row in entries} == {
+        "ticket-bounty:p": -5_000, "ticket-bounty:o": -5_000,
+        "round_cashout:p": 2_500, "round-fund:cash-stars": 7_500,
+    }
+    assert all(row.bonus_amount_micros == 0 for row in entries)
+    assert sum(row.amount_micros for row in entries if row.user_id is None) == -2_500
+
+
+async def test_new_mixed_round_cash_sponsorship_conserves_real_funds(economy_session):
+    database, db = economy_session
+    paid, paid_wallet = create_player(database, "paid", balance=10_000)
+    mixed, mixed_wallet = create_player(database, "mixed", balance=7_000, bonus=3_001)
+    promo, promo_wallet = create_player(database, "promo", balance=0, bonus=10_000)
+    free, free_wallet = create_player(database, "free", balance=0, tickets=1)
+    round_row = Round(id="mixed-stars", tier_cents=1, state="running", cash_star_rewards=True)
+    database.add_all([Tier(cents=1, label_ar="مبتدئ"), round_row])
+    database.flush()
+    for player in (paid, mixed, promo, free):
+        await economy.reserve_entry(db, player, round_row.id, 1, participant_id=player.id)
+
+    assert (paid_wallet.balance_micros, mixed_wallet.balance_micros, mixed_wallet.bonus_balance_micros) == (0, 1, 0)
+    assert (promo_wallet.balance_micros, promo_wallet.bonus_balance_micros, free_wallet.tickets_1) == (0, 0, 0)
+    await economy.record_star_drop(db, round_row.id, free.id, promo.id, 5_000)
+    await economy.record_star_drop(db, round_row.id, mixed.id, paid.id, 5_000)
+    assert (await economy.settle_cashout(db, free.id, 4_000, 6, 0, 1)).bonus_payout_micros == 0
+    assert await economy.settle_round_survivor(db, mixed.id, 2_500, 4, 0, 1, payout=True) == 2_500
+    assert (free_wallet.balance_micros, mixed_wallet.balance_micros) == (4_000, 2_501)
+    assert await economy.settle_round_fund(db, round_row.id) == 13_500
+
+    entries = {row.idempotency_key: row for row in database.scalars(
+        select(LedgerEntry).where(LedgerEntry.round_id == round_row.id),
+    ).all()}
+    assert entries["cash-star-sponsor:mixed"].amount_micros == -1_501
+    assert entries["cash-star-sponsor:promo"].amount_micros == -5_000
+    assert entries["cash-star-retire:mixed"].bonus_amount_micros == 1_501
+    assert entries["cash-star-retire:promo"].bonus_amount_micros == 5_000
+    assert entries["round-fund:mixed-stars"].bonus_amount_micros == 0
+    assert sum(row.bonus_amount_micros for row in entries.values()) == 0
+    assert sum(row.amount_micros - row.bonus_amount_micros for row in entries.values()) == 0
+    assert sum(row.amount_micros - row.bonus_amount_micros for row in entries.values() if row.user_id is None) == 10_499
 
 
 async def test_store_spends_promotional_credit_before_real_balance(economy_session):

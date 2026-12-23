@@ -267,6 +267,30 @@ async def test_promotional_ledger_movements_stay_out_of_cash_reporting(reporting
     assert report["trend"][0]["revenue_micros"] == 14_500
 
 
+@pytest.mark.parametrize("payout", [0, 2_500])
+async def test_promotional_entry_and_ticket_cash_sponsorship_offset_the_round_fund(reporting_db, payout):
+    database, db = reporting_db
+    database.add_all([
+        User(id="player", display_name="Test player", password_hash="hash", referral_code="PLAYER"),
+        ledger("entry:bonus", "round_entry", -10_000, user_id="player", bonus_amount_micros=-10_000),
+        ledger("platform-entry:bonus", "platform_entry_share", 5_000, bonus_amount_micros=5_000),
+        ledger("cash-star-sponsor:bonus", "cash_star_promo_funding", -5_000),
+        ledger("cash-star-retire:bonus", "cash_star_bonus_retirement", 5_000, bonus_amount_micros=5_000),
+        ledger("ticket-bounty:ticket", "demo_ticket_bounty_funding", -5_000),
+        ledger("round-fund", "round_fund", 10_000 - payout),
+        ledger("round-payout", "round_cashout", payout, user_id="player"),
+    ])
+    database.commit()
+
+    totals = (await overview(db, "week", NOW))["totals"]
+    assert totals["promo_cost_micros"] == 10_000
+    assert totals["game_fund_micros"] == 10_000 - payout
+    assert totals["revenue_micros"] == -payout
+    assert totals["player_payouts_micros"] == payout
+    assert totals["promo_entries_micros"] == 10_000
+    assert totals["paid_entries_micros"] == totals["promo_game_fund_micros"] == totals["promo_player_payouts_micros"] == 0
+
+
 async def test_overview_requires_admin_and_empty_reporting_returns_zero(reporting_db):
     _, db = reporting_db
     app = FastAPI()

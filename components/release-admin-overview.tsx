@@ -261,7 +261,7 @@ function OverviewReport({ data }: { data: OverviewData }) {
           { label: "عائد صندوق اللعبة", value: amount(totals.game_fund_micros) },
           { label: "مشتريات المتجر والحلبة", value: amount(totals.shop_revenue_micros) },
           { label: "رسوم السحب", value: amount(totals.withdrawal_fees_micros ?? 0) },
-          { label: "التكاليف النقدية للمكافآت", value: amount(archivedTicketFunding - totals.promo_cost_micros) },
+          { label: "تمويل جوائز الجولات المجانية ورصيد اللعب", value: amount(archivedTicketFunding - totals.promo_cost_micros) },
           ...(archivedTicketFunding ? [{ label: "تمويل تذاكر المشاركات المؤرشفة", value: signedAmount(-archivedTicketFunding) }] : []),
           ...(voidAdjustment ? [{ label: "تسويات الجولات الملغاة", value: signedAmount(voidAdjustment) }] : []),
           ...(otherAdjustment ? [{ label: "تسويات إيراد أخرى", value: signedAmount(otherAdjustment) }] : []),
@@ -279,7 +279,7 @@ function OverviewReport({ data }: { data: OverviewData }) {
         ]} />
       </section>
       <section className="adm-card" aria-labelledby="admin-promo-title">
-        <div className="adm-section-heading"><div><h2 id="admin-promo-title">رصيد اللعب الترويجي</h2><p>قيم لعب غير قابلة للسحب، منفصلة عن رأس المال والإيراد النقدي</p></div><Coins aria-hidden="true" /></div>
+        <div className="adm-section-heading"><div><h2 id="admin-promo-title">رصيد اللعب الترويجي</h2><p>الرصيد الترويجي غير قابل للسحب مباشرة؛ تمويل الجوائز النقدية الناتجة عنه محسوب ضمن تكاليف المكافآت</p></div><Coins aria-hidden="true" /></div>
         <Rows rows={[
           { label: "الرصيد الترويجي الحالي", value: amount(capital.bonus_available_micros ?? 0), bold: true },
           { label: "إضافات ترويجية يدوية", value: amount(totals.promo_manual_credits_micros ?? 0) },

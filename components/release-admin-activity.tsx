@@ -88,6 +88,8 @@ const statusNames: Record<string, string> = {
   submitting: "جارٍ إرسال التحويل", submitted: "بانتظار تأكيد التحويل",
 };
 const activityNames: Record<string, string> = {
+  cash_star_promo_funding: "تمويل جوائز رصيد اللعب",
+  cash_star_bonus_retirement: "تسوية رصيد اللعب المستخدم في الجوائز",
   admin_wallet_adjustment: "تعديل يدوي", round_entry: "دخول جولة", coinpayments_deposit: "إيداع CoinPayments",
   withdrawal_refund: "إعادة رصيد السحب",
   platform_entry_share: "حصة اللعبة من الدخول", round_fund: "صندوق اللعبة",
@@ -249,7 +251,7 @@ function WalletAdjustment({ row, onClose, onSaved, prepareOperation }: {
       <label>نوع الرصيد<select required value={balanceType} onChange={event => setBalanceType(event.target.value as BalanceType | "")} disabled={pending}>
         <option value="" disabled>اختر نوع الرصيد</option><option value="cash">نقدي قابل للسحب</option><option value="bonus">رصيد لعب غير قابل للسحب</option>
       </select></label>
-      {balanceType === "bonus" && <p className="adm-activity-muted">رصيد ترويجي للجولات والمزايا، لا يمكن سحبه نقداً ولا يفتح الفئات التي تتطلب إيداعاً فعلياً.</p>}
+      {balanceType === "bonus" && <p className="adm-activity-muted">رصيد ترويجي للجولات والمزايا، لا يُسحب مباشرة ولا يفتح الفئات التي تتطلب إيداعاً فعلياً. نجوم الجولات الجديدة تُموَّل كجوائز نقدية حتى عند الدخول بهذا الرصيد.</p>}
       <fieldset disabled={pending}>
         <legend>العملية</legend>
         <div className="adm-activity-adjustment-buttons">

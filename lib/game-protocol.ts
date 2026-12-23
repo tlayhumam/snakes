@@ -69,7 +69,7 @@ export type CashoutOutcome =
   | { type: "cashout.failed"; request_id: string; reason: string };
 export type Queue = { type: "queue.status"; participant_id: string; players: number; capacity: number; minimum: number; starts_in: number | null };
 export type ArenaEvent = Queue | Snapshot | RoundResult | CashoutOutcome
-  | { type: "match.start"; participant_id: string; duration: number; arena_width: number; arena_height: number; players: number; human_players: number; power_prices_micros?: PowerPrices; balance_micros?: number; bonus_balance_micros?: number; body_collision_grace_seconds?: number; snake_designs?: Record<string, SnakeDesign> }
+  | { type: "match.start"; participant_id: string; duration: number; arena_width: number; arena_height: number; players: number; human_players: number; power_prices_micros?: PowerPrices; cash_star_rewards?: boolean; balance_micros?: number; bonus_balance_micros?: number; body_collision_grace_seconds?: number; snake_designs?: Record<string, SnakeDesign> }
   | { type: "elimination"; victim_id: string; victim_name: string; killer_id: string | null; killer_name: string | null; reason: string }
   | { type: "power.activated"; code: Power; request_id: string; consumed: boolean; price_micros: number; balance_micros: number | null; bonus_balance_micros?: number | null }
   | { type: "cashout.started"; request_id: string; duration_seconds: number; remaining_seconds: number }

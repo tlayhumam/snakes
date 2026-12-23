@@ -353,7 +353,7 @@ export function ReleaseWallet({ account, onHome }: ScreenProps) {
           <div><dt>رصيد لعب غير قابل للسحب</dt><dd><bdi>{money(balances.bonus)}</bdi></dd></div>
           <div><dt>إجمالي المتاح للعب</dt><dd><bdi>{money(balances.playable)}</bdi></dd></div>
         </dl>
-        <p className="funds-credit-note">يُستخدم رصيد اللعب للجولات والمزايا، ولا يمكن تحويله إلى نقد أو سحبه. فتح الفئات الأعلى يتطلب إيداعاً فعلياً.</p>
+        <p className="funds-credit-note">رصيد اللعب نفسه غير قابل للسحب ويُستخدم للدخول والمزايا. نجوم الجولات الجديدة تمنح مكاسب نقدية عند الفوز كآخر ناجٍ أو إتمام سحب الحلبة، حتى عند الدخول بتذكرة أو رصيد لعب. فتح الفئات الأعلى يتطلب إيداعاً فعلياً.</p>
         <div className="funds-shortcuts" aria-label="إجراءات المحفظة">
           <button type="button" className={`funds-action blue ${panel === "history" ? "selected" : ""}`} aria-pressed={panel === "history"} onClick={() => openPanel("history")}><List aria-hidden="true" /> سجل المعاملات</button>
           <button type="button" className={`funds-action green ${panel === "withdraw" ? "selected" : ""}`} aria-pressed={panel === "withdraw"} onClick={() => openPanel("withdraw")}><Wallet aria-hidden="true" /> سحب الرصيد</button>
@@ -385,7 +385,7 @@ export function ReleaseWallet({ account, onHome }: ScreenProps) {
         </section>}
         {panel === "withdraw" && <section className="funds-card">
           <h2><ArrowUpFromLine /> سحب الرصيد النقدي</h2>
-          <p className="funds-message">القابل للسحب <bdi>{money(balance)}</bdi>. رصيد اللعب <bdi>{money(balances.bonus)}</bdi> غير قابل للسحب.</p>
+          <p className="funds-message">القابل للسحب <bdi>{money(balance)}</bdi>. رصيد اللعب <bdi>{money(balances.bonus)}</bdi> غير قابل للسحب مباشرة. تُضاف مكاسب النجوم إلى النقد بعد حفظها في الحلبة.</p>
           {loading && <p className="funds-message" role="status">جارٍ تحميل الطرق…</p>}
           {live && payoutOptionsError && <div className="funds-stack">
             <p className="funds-message error" role="alert">{payoutOptionsError}</p>

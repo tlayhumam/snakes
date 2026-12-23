@@ -123,6 +123,8 @@ async def _build_plan(db: AsyncSession, *, expected_cash_micros: int | None, loc
     users = await ordered_rows(db, User, User.id, lock=lock)
     wallets = await ordered_rows(db, Wallet, Wallet.user_id, lock=lock)
     rounds = await ordered_rows(db, Round, Round.id, lock=lock)
+    if any(row.cash_star_rewards for row in rounds):
+        raise MigrationBlocked("Cash-star rounds cannot be reclassified as legacy promotional winnings")
     if any(row.state in ACTIVE_ROUND_STATES for row in rounds):
         raise MigrationBlocked("Active legacy rounds must finish or be reconciled before the backfill")
     withdrawals = await ordered_rows(db, Withdrawal, Withdrawal.id, lock=lock)

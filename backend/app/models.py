@@ -104,6 +104,9 @@ class Round(Base):
     tier_cents: Mapped[int] = mapped_column(Integer, index=True)
     state: Mapped[str] = mapped_column(String(20), default="waiting", index=True)
     mode: Mapped[str] = mapped_column(String(12), default="demo", server_default="demo", index=True)
+    # New rounds pay cash stars. The database default keeps historical and
+    # older application rows on their original source-preserving policy.
+    cash_star_rewards: Mapped[bool] = mapped_column(Boolean, default=True, server_default="0")
     duration_seconds: Mapped[int] = mapped_column(Integer, default=300)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

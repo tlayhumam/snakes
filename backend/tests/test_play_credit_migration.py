@@ -61,7 +61,7 @@ def snapshot():
             }),
             AuditEvent(action="deposit.hosted_settlement", target_type="deposit", target_id="removed-test-deposit"),
             Withdrawal(id="rejected", user_id="bonus", status="rejected", mode="live", method="coinpayments", amount_micros=50_000),
-            Round(id="history", tier_cents=1, state="complete"),
+            Round(id="history", tier_cents=1, state="complete", cash_star_rewards=False),
             Participant(
                 id="winner", user_id="cash", round_id="history", display_name="Real funds", state="survived",
                 entry_source="ticket", bounty_micros=5_000, platform_micros=0, earnings_micros=6_875, round_score_micros=6_875,
@@ -149,6 +149,7 @@ async def test_apply_refuses_to_change_data_after_plan_drift(snapshot):
 
 
 @pytest.mark.parametrize(("scenario", "error"), [
+    ("cash_star_round", "Cash-star rounds cannot be reclassified"),
     ("waiting_round", "Active legacy rounds"),
     ("running_round", "Active legacy rounds"),
     ("pending_withdrawal", "Legacy withdrawal .* is pending"),
@@ -168,7 +169,9 @@ async def test_apply_refuses_to_change_data_after_plan_drift(snapshot):
 async def test_plan_blocks_unreconciled_legacy_states(snapshot, scenario, error):
     database, db = snapshot
     wallet = database.get(Wallet, "bonus")
-    if scenario in {"waiting_round", "running_round"}:
+    if scenario == "cash_star_round":
+        database.get(Round, "history").cash_star_rewards = True
+    elif scenario in {"waiting_round", "running_round"}:
         database.get(Round, "history").state = scenario.removesuffix("_round")
     elif scenario in {"pending_withdrawal", "approved_withdrawal"}:
         database.get(Withdrawal, "rejected").status = scenario.removesuffix("_withdrawal")

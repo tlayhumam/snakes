@@ -170,7 +170,7 @@ export function ReleaseRoulette({ account, onWalletUpdate }: { account: Account;
       </header>
       <div className="rel-roulette-info">
         <p><span className="release-reward-art" data-art="gift" aria-hidden="true" />جوائز عجلة المكافآت</p>
-        <p className="rel-roulette-credit-note">جوائز الرصيد مخصصة للعب ولا تُسحب نقداً.</p>
+        <p className="rel-roulette-credit-note">جوائز الرصيد تُضاف رصيد لعب غير قابل للسحب مباشرة. نجوم الجولات التي تلعبها تمنح مكاسب نقدية عند حفظها بالفوز كآخر ناجٍ أو سحب الحلبة.</p>
         <div className="rel-roulette-count"><span>اللفات المجانية المتاحة</span><strong>{spins}</strong></div>
         <div className="rel-roulette-status" role="status" aria-live="polite">
           {catalogError || spinError || (won ? <><span>جائزتك</span> <b>{won.label} {won.detail && <bdi>{won.detail}</bdi>}</b></> :

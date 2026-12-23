@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api/admin")
 Period = Literal["week", "month", "all"]
 
 TICKET_FUNDING = ("ticket_bounty_funding", "demo_ticket_bounty_funding")
-PLATFORM_PROMOTIONS = (*TICKET_FUNDING, "demo_treasury_bot_bounty", "referral_commission_cost")
+PLATFORM_PROMOTIONS = (*TICKET_FUNDING, "cash_star_promo_funding", "demo_treasury_bot_bounty", "referral_commission_cost")
 GAME_FUND = ("round_fund", "unclaimed_bounty")
 WALLET_PROMOTIONS = ("registration_bonus", "roulette_reward")
 PLAYER_PAYOUTS = ("round_winner_payout", "round_cashout", "kill_reward", "bot_kill_reward", "survivor_refund")

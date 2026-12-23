@@ -67,7 +67,7 @@ export function ReleaseReferrals({ account }: { account: Account }) {
           <div dir="rtl"><span className="release-reward-art" data-art="crown" aria-hidden="true" /><strong>٢٠٪ عمولة رصيد لعب</strong><small>من حصة سنيكس المؤهّلة · غير قابلة للسحب</small></div>
         </div>
       </div>
-      <p className="rel-referrals-notice" role="status">{notice}</p>
+      <p className="rel-referrals-notice" role="status">{notice || "مكافآت الإحالة مخصصة للعب ولا تُسحب مباشرة. مكاسب نجوم الجولات الجديدة نقدية عند حفظها بالفوز كآخر ناجٍ أو سحب الحلبة."}</p>
     </div>
     <div className="rel-page-panel rel-referrals-stats">
       <h2><ChartNoAxesColumnIncreasing aria-hidden="true" />إحصائيات الإحالات</h2>

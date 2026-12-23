@@ -907,3 +907,5 @@
 .rel-arena-money-legend i { width: 7px; height: 7px; background: #ffce58; border-radius: 50%; }
 .rel-arena-money-legend [data-fund="bonus"] { background: #65d8ff; }
 .rel-arena-money-legend [data-fund="mixed"] { background: linear-gradient(90deg, #ffce58 50%, #65d8ff 50%); }
+.rel-arena-money-legend[data-cash-stars="true"] { flex-direction: column; align-items: flex-end; gap: 2px; }
+.rel-arena-money-legend[data-cash-stars="true"] small { color: #e7d4a0; font-size: .9em; }

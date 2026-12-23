@@ -178,6 +178,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
   const [cashoutOutcome, setCashoutOutcome] = useState<CashoutOutcome | null>(null);
   const [cashoutValue, setCashoutValue] = useState<number | null>(null);
   const [cashoutBonus, setCashoutBonus] = useState(0);
+  const [cashStarRewards, setCashStarRewards] = useState(false);
   const [cashoutAvailable, setCashoutAvailable] = useState(false);
   const [cashoutPending, setCashoutPending] = useState(false);
   const [cashoutRemaining, setCashoutRemaining] = useState<number | null>(null);
@@ -288,6 +289,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
           scene.height = payload.arena_height;
           scene.designs = payload.snake_designs ?? {};
           setPrices(payload.power_prices_micros ?? null);
+          setCashStarRewards(payload.cash_star_rewards === true);
           setBalance(payload.balance_micros ?? null);
           setBonusBalance(payload.bonus_balance_micros ?? 0);
           setOpeningGrace(payload.body_collision_grace_seconds ?? 0);
@@ -794,6 +796,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
     setBalance(null);
     setBonusBalance(0);
     setCashoutBonus(0);
+    setCashStarRewards(false);
     setActive(inactivePowers);
     setCashoutValue(null);
     setCashoutAvailable(false);
@@ -826,9 +829,9 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
     {phase === "running" && <>
       <canvas ref={canvasRef} className="rel-arena-canvas" aria-label="ميدان اللعب" />
       <div className="rel-snake-cashout" ref={cashoutBadgeRef} dir="ltr">
-        <div className="rel-snake-money" aria-label="مكاسب الثعبان: النقد ورصيد اللعب منفصلان">
+        <div className="rel-snake-money" aria-label={cashStarRewards ? "مكاسب النجوم النقدية، تُحفظ عند الفوز كآخر ناجٍ أو إتمام السحب" : "مكاسب الثعبان: النقد ورصيد اللعب منفصلان"}>
           <span>أنت</span><div><span>نقدي</span> <bdi>{cashoutValue === null ? "—" : money(collected.cash)}</bdi></div>
-          <div className="rel-bonus-value"><span>رصيد لعب</span> <bdi>{cashoutValue === null ? "—" : money(collected.bonus)}</bdi></div>
+          {(!cashStarRewards || collected.bonus > 0) && <div className="rel-bonus-value"><span>رصيد لعب</span> <bdi>{cashoutValue === null ? "—" : money(collected.bonus)}</bdi></div>}
         </div>
         <button type="button" dir="rtl" disabled={controlsLocked || !cashoutAvailable || !cashoutValue}
           aria-label={live ? "سحب قيمة الثعبان إلى المحفظة" : "سحب قيمة الثعبان إلى المحفظة التجريبية"} aria-busy={cashoutPending || cashoutRemaining !== null}
@@ -874,8 +877,9 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
         {balance !== null && <div className="rel-arena-wallet" aria-label={live ? "رصيد المحفظة" : "رصيد المحفظة التجريبي"} dir="rtl">
           <Coins aria-hidden="true" /><div><span>نقدي <bdi>{money(balance)}</bdi></span><span className="rel-bonus-value">رصيد لعب <bdi>{money(bonusBalance)}</bdi></span></div>
         </div>}
-        <div className="rel-arena-money-legend" aria-label="النجوم: الذهبي نقدي، الأزرق رصيد لعب، واللونان مختلط">
-          <span><i data-fund="cash" aria-hidden="true" />نقدي</span><span><i data-fund="bonus" aria-hidden="true" />رصيد لعب</span><span><i data-fund="mixed" aria-hidden="true" />مختلط</span>
+        <div className="rel-arena-money-legend" data-cash-stars={cashStarRewards} aria-label={cashStarRewards ? "النجوم الذهبية مكاسب نقدية تُحفظ عند الفوز كآخر ناجٍ أو إتمام السحب" : "النجوم: الذهبي نقدي، الأزرق رصيد لعب، واللونان مختلط"}>
+          <span><i data-fund="cash" aria-hidden="true" />{cashStarRewards ? "نجوم نقدية" : "نقدي"}</span>
+          {cashStarRewards ? <small>تُحفظ بالفوز أو السحب</small> : <><span><i data-fund="bonus" aria-hidden="true" />رصيد لعب</span><span><i data-fund="mixed" aria-hidden="true" />مختلط</span></>}
         </div>
         <canvas ref={minimapRef} className="rel-arena-mini" role="img" aria-label="خريطة الساحة · موقعك بالنقطة البيضاء" />
       </div>
@@ -941,7 +945,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
       <div className="rel-cashout-result-icon" aria-hidden="true">{cashoutOutcome.type === "cashout.complete" ? <Coins /> : <Skull />}</div>
       <h1 id="cashout-result-title">{cashoutOutcome.type === "cashout.complete" ? "تم السحب بنجاح" : "انتهت محاولة السحب"}</h1>
       {cashoutOutcome.type === "cashout.complete"
-        ? <div className="rel-cashout-balance-split"><p>أُضيف نقدي <bdi>{money(splitRoundValue(cashoutOutcome.payout_micros, cashoutOutcome.bonus_payout_micros).cash)}</bdi> ورصيد لعب <bdi>{money(cashoutOutcome.bonus_payout_micros ?? 0)}</bdi>.</p><p>رصيدك النقدي <bdi>{money(cashoutOutcome.balance_micros)}</bdi> · رصيد اللعب <bdi>{money(cashoutOutcome.bonus_balance_micros ?? 0)}</bdi>.</p><small>رصيد اللعب مخصص للجولات والمزايا ولا يمكن سحبه نقداً.</small></div>
+        ? <div className="rel-cashout-balance-split"><p>أُضيف نقدي <bdi>{money(splitRoundValue(cashoutOutcome.payout_micros, cashoutOutcome.bonus_payout_micros).cash)}</bdi> {(cashoutOutcome.bonus_payout_micros ?? 0) > 0 && <> ورصيد لعب <bdi>{money(cashoutOutcome.bonus_payout_micros ?? 0)}</bdi></>}.</p><p>رصيدك النقدي <bdi>{money(cashoutOutcome.balance_micros)}</bdi> · رصيد اللعب <bdi>{money(cashoutOutcome.bonus_balance_micros ?? 0)}</bdi>.</p><small>{cashStarRewards ? "مكاسب النجوم أُضيفت إلى رصيدك النقدي. رصيد اللعب نفسه يبقى مخصصاً للجولات والمزايا." : "رصيد اللعب مخصص للجولات والمزايا ولا يمكن سحبه نقداً."}</small></div>
         : <p>{cashoutOutcome.reason === "wall" ? "اصطدمت بحافة الساحة أثناء السحب." : cashoutOutcome.reason === "disconnect" ? "انقطع الاتصال أثناء السحب." : cashoutOutcome.reason === "time_limit" ? "انتهى وقت الجولة أثناء السحب." : "أُقصيت أثناء السحب."} قيمة السحب <bdi>{money(0)}</bdi>.</p>}
       <div className="rel-arena-actions"><button type="button" onClick={onHome}>العودة إلى الرئيسية</button></div>
     </section>}
@@ -959,7 +963,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
         </li>)}
       </ol>
       {result.player && <dl className="rel-arena-stats">
-        <div><dt><Coins aria-hidden="true" /> مكاسبك النقدية</dt><dd><bdi>{money(splitRoundValue(result.player.earnings_micros, result.player.bonus_earnings_micros).cash)}</bdi></dd><small className="rel-bonus-value">رصيد لعب غير قابل للسحب <bdi>{money(result.player.bonus_earnings_micros ?? 0)}</bdi></small>
+        <div><dt><Coins aria-hidden="true" /> مكاسبك النقدية</dt><dd><bdi>{money(splitRoundValue(result.player.earnings_micros, result.player.bonus_earnings_micros).cash)}</bdi></dd>{(result.player.bonus_earnings_micros ?? 0) > 0 && <small className="rel-bonus-value">رصيد لعب غير قابل للسحب <bdi>{money(result.player.bonus_earnings_micros ?? 0)}</bdi></small>}
           {result.end_reason === "time_limit" && <small>القيمة غير المسحوبة لصندوق اللعبة</small>}</div>
         <div><dt><Trophy aria-hidden="true" /> ترتيبك</dt><dd>#{result.player.rank}</dd><small>نقاط الجولة <bdi>{scoreText(result.player.round_score_micros)}</bdi></small></div>
         <div><dt><ChartNoAxesColumn aria-hidden="true" /> حجم الثعبان</dt><dd>{result.player.segments} جزءاً</dd></div>

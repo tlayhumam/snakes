@@ -24,3 +24,4 @@ def test_mysql_upgrade_accepts_percent_encoded_credentials_and_socket(monkeypatc
     assert "ALTER TABLE ledger_entries ADD COLUMN bonus_amount_micros" in sql
     assert "ALTER TABLE participants ADD COLUMN bonus_bounty_micros" in sql
     assert "ALTER TABLE kills ADD COLUMN bonus_bounty_micros" in sql
+    assert "ALTER TABLE rounds ADD COLUMN cash_star_rewards" in sql

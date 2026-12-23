@@ -115,10 +115,13 @@ class EventDelivery:
 
 
 class GameRoom:
-    def __init__(self, round_id: str, tier_cents: int, minimum: int | None = None):
+    def __init__(
+        self, round_id: str, tier_cents: int, minimum: int | None = None, *, cash_star_rewards: bool = True,
+    ):
         self.round_id = round_id
         self.mode = "live" if get_settings().live_payments_enabled else "demo"
         self.tier_cents = tier_cents
+        self.cash_star_rewards = cash_star_rewards
         self.state = "waiting"
         self.capacity = get_settings().round_capacity
         self.minimum = min(self.capacity, minimum if minimum is not None else configured_min_round_players(None))
@@ -267,7 +270,7 @@ class GameRoom:
             for participant, profile, balance_micros, bonus_balance_micros in accepted:
                 snake = self._new_snake(participant.id, participant.display_name, participant.user_id)
                 snake.bounty_micros = participant.bounty_micros
-                snake.bonus_bounty_micros = participant.bonus_bounty_micros
+                snake.bonus_bounty_micros = 0 if self.cash_star_rewards else participant.bonus_bounty_micros
                 if profile:
                     snake.color = profile.primary_color
                     snake.accent = profile.secondary_color
@@ -302,6 +305,7 @@ class GameRoom:
         start_event = {
             "type": "match.start", "round_id": self.round_id, "duration": self.duration,
             "players": human_players, "human_players": human_players, "mode": self.mode,
+            "cash_star_rewards": self.cash_star_rewards,
             "arena_width": ARENA_WIDTH, "arena_height": ARENA_HEIGHT,
             "body_collision_grace_seconds": BODY_COLLISION_GRACE_SECONDS,
             "cashout_duration_seconds": CASHOUT_SECONDS,
@@ -325,7 +329,10 @@ class GameRoom:
         duration = self.duration
         if isinstance(configured_duration, int) and 60 <= configured_duration <= 1800:
             duration = configured_duration
-        row = Round(id=self.round_id, tier_cents=self.tier_cents, duration_seconds=duration, mode=self.mode)
+        row = Round(
+            id=self.round_id, tier_cents=self.tier_cents, duration_seconds=duration, mode=self.mode,
+            cash_star_rewards=self.cash_star_rewards,
+        )
         db.add(row)
         await db.flush()
         accepted = []
@@ -601,7 +608,8 @@ class GameRoom:
                 continue
             if pickup.kind == "star":
                 snake.round_score_micros += pickup.value_micros
-                snake.bonus_round_score_micros += pickup.bonus_value_micros
+                if not self.cash_star_rewards:
+                    snake.bonus_round_score_micros += pickup.bonus_value_micros
                 snake.collected_stars += 1
             else:
                 snake.collected_snk_coins += 1
@@ -625,7 +633,9 @@ class GameRoom:
                     "payout_micros": 0, "bonus_payout_micros": 0,
                 }
             dropped_micros = victim.bounty_micros + victim.round_score_micros
-            bonus_dropped_micros = victim.bonus_bounty_micros + victim.bonus_round_score_micros
+            bonus_dropped_micros = (
+                0 if self.cash_star_rewards else victim.bonus_bounty_micros + victim.bonus_round_score_micros
+            )
             values = split_star_value(dropped_micros, STAR_COUNT)
             trail = victim.body[::max(1, len(victim.body) // STAR_COUNT)] or [(victim.x, victim.y)]
             distributed_value = distributed_bonus = 0
@@ -682,7 +692,8 @@ class GameRoom:
             "snakes": [self._snake_snapshot(snake, now) for snake in self.snakes.values()],
             "pickups": [
                 {"id": pickup.id, "kind": pickup.kind, "x": round(pickup.x, 2), "y": round(pickup.y, 2),
-                 "value_micros": pickup.value_micros, "bonus_value_micros": pickup.bonus_value_micros,
+                 "value_micros": pickup.value_micros,
+                 "bonus_value_micros": 0 if self.cash_star_rewards else pickup.bonus_value_micros,
                  "label": "SNK 0.03" if pickup.kind == "snk_coin" else None}
                 for pickup in self.pickups.values()
             ],
@@ -912,7 +923,7 @@ class GameHub:
             entrant = QueuedPlayer(id=str(uuid.uuid4()), user_id=user_id)
             room = self.waiting.get(tier_cents)
             if not room or not await room.enqueue(websocket, entrant):
-                room = GameRoom(str(uuid.uuid4()), tier_cents, minimum)
+                room = GameRoom(str(uuid.uuid4()), tier_cents, minimum, cash_star_rewards=True)
                 self.waiting[tier_cents] = room
                 await room.enqueue(websocket, entrant)
             self.memberships[user_id] = (room, entrant.id)

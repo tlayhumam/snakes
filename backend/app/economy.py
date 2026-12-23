@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .config import get_settings
 from .domain import EntrySplit, MICROS_PER_CENT
 from .models import (
-    AppSetting, AuditEvent, Deposit, Kill, LedgerEntry, Participant, ReferralReward,
+    AppSetting, AuditEvent, Deposit, Kill, LedgerEntry, Participant, ReferralReward, Round,
     RouletteReward, ShopPurchase, Tier, User, Wallet, Withdrawal, WithdrawalQuote,
 )
 
@@ -56,6 +56,13 @@ def spend_play_funds(wallet: Wallet, amount_micros: int) -> int:
     wallet.balance_micros -= cash_spent
     wallet.bonus_balance_micros -= bonus_spent
     return bonus_spent
+
+
+async def round_pays_cash_stars(db: AsyncSession, round_id: str) -> bool:
+    cash_stars = await db.scalar(select(Round.cash_star_rewards).where(Round.id == round_id))
+    if cash_stars is None:
+        raise RuntimeError(f"Unknown round {round_id}")
+    return cash_stars
 
 
 async def activate_funded_account(db: AsyncSession, user: User, amount_micros: int) -> bool:
@@ -208,6 +215,7 @@ async def reserve_entry(db: AsyncSession, user: User, round_id: str, tier_cents:
         raise HTTPException(404, "الفئة غير موجودة")
     if tier_cents > 1 and not user.has_funded:
         raise HTTPException(403, "أودع $10 أولاً لفتح هذه الفئة")
+    cash_stars = await round_pays_cash_stars(db, round_id)
     wallet = await locked_wallet(db, user.id)
     split = EntrySplit.for_tier(tier_cents)
     ticket_field = f"tickets_{tier_cents}"
@@ -241,13 +249,24 @@ async def reserve_entry(db: AsyncSession, user: User, round_id: str, tier_cents:
     if source == "ticket":
         add_ledger(
             db, user_id=None, kind="ticket_bounty_funding" if wallet_mode() == "live" else "demo_ticket_bounty_funding", amount_micros=-split.bounty_micros,
-            bonus_amount_micros=-bonus_bounty, key=f"ticket-bounty:{participant.id}", round_id=round_id,
+            bonus_amount_micros=0 if cash_stars else -bonus_bounty,
+            key=f"ticket-bounty:{participant.id}", round_id=round_id,
         )
     else:
         add_ledger(
             db, user_id=None, kind="platform_entry_share", amount_micros=platform_micros,
             bonus_amount_micros=bonus_platform, key=f"platform-entry:{participant.id}", round_id=round_id,
         )
+        if cash_stars and bonus_bounty:
+            # Retire the promotional stake allocated to prizes and replace it with cash.
+            add_ledger(
+                db, user_id=None, kind="cash_star_promo_funding", amount_micros=-bonus_bounty,
+                key=f"cash-star-sponsor:{participant.id}", round_id=round_id,
+            )
+            add_ledger(
+                db, user_id=None, kind="cash_star_bonus_retirement", amount_micros=bonus_bounty,
+                bonus_amount_micros=bonus_bounty, key=f"cash-star-retire:{participant.id}", round_id=round_id,
+            )
     return participant
 
 
@@ -259,7 +278,8 @@ async def record_star_drop(
     victim = (await db.execute(select(Participant).where(Participant.id == victim_id).with_for_update())).scalar_one()
     if victim.state != "alive":
         return None
-    if not 0 <= bonus_dropped_micros <= dropped_micros:
+    if (not 0 <= bonus_dropped_micros <= dropped_micros
+            or (bonus_dropped_micros and await round_pays_cash_stars(db, round_id))):
         raise RuntimeError(f"Invalid bounty drop for participant {victim_id}")
     killer = None
     if killer_id:
@@ -295,6 +315,7 @@ async def bank_round_progress(db: AsyncSession, participant_id: str, round_score
 
 async def unclaimed_round_bounty(db: AsyncSession, round_id: str) -> tuple[int, int]:
     """Return the remaining cash and promotional components of the bounty pool."""
+    cash_stars = await round_pays_cash_stars(db, round_id)
     bounty, awarded, bonus_bounty, bonus_awarded = (await db.execute(
         select(
             func.coalesce(func.sum(Participant.bounty_micros), 0),
@@ -303,7 +324,9 @@ async def unclaimed_round_bounty(db: AsyncSession, round_id: str) -> tuple[int, 
             func.coalesce(func.sum(Participant.bonus_earnings_micros), 0),
         ).where(Participant.round_id == round_id, Participant.is_bot.is_(False))
     )).one()
-    bonus_remaining = int(bonus_bounty - bonus_awarded)
+    if cash_stars and bonus_awarded:
+        raise RuntimeError(f"Cash star round {round_id} has promotional payouts")
+    bonus_remaining = 0 if cash_stars else int(bonus_bounty - bonus_awarded)
     cash_remaining = int(bounty - awarded) - bonus_remaining
     if min(cash_remaining, bonus_remaining) < 0:
         raise RuntimeError(f"Bounty awards exceed reserved funds for round {round_id}")

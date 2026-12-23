@@ -2,14 +2,20 @@ import asyncio
 import json
 import math
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import create_engine, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from app import economy, game
 from app.config import Settings
+from app.database import Base
 from app.game import GameRoom, QueuedPlayer
+from app.models import Kill, LedgerEntry, Participant, Round, Tier, User, Wallet
 
 
 class Socket:
@@ -100,7 +106,7 @@ async def test_round_uses_stable_player_id_and_authoritative_results(monkeypatch
     monkeypatch.setattr("app.game.run_transaction", start_reservation)
     monkeypatch.setattr(GameRoom, "_game_loop", hold_simulation)
     room_settings(monkeypatch, capacity)
-    room = GameRoom("round", 50)
+    room = GameRoom("round", 50, cash_star_rewards=False)
     for index in range(1, entrants + 1):
         assert await room.enqueue(Socket(), QueuedPlayer(f"p{index}", f"u{index}"))
     socket = room.websockets["p1"]
@@ -112,6 +118,7 @@ async def test_round_uses_stable_player_id_and_authoritative_results(monkeypatch
     assert start["duration"] == 60
     assert start["body_collision_grace_seconds"] == 5
     assert start["cashout_duration_seconds"] == 5
+    assert start["cash_star_rewards"] is False
     assert start["power_prices_micros"] == {"magnet": 250_000, "speed": 50_000, "camera": 500_000}
     assert start["balance_micros"] == 1_000_000
     assert start["bonus_balance_micros"] == 30_000
@@ -373,7 +380,7 @@ async def test_crowded_round_keeps_steering_when_one_connection_stalls(round_set
 
 async def test_last_survivor_ends_round_and_pays_only_collected_stars(monkeypatch, round_settlements):
     monkeypatch.setattr(game, "LAST_SURVIVOR_COLLECTION_SECONDS", 0)
-    room = GameRoom("round", 50)
+    room = GameRoom("round", 50, cash_star_rewards=False)
     winner = room._new_snake("winner", "Winner", "u1")
     loser = room._new_snake("loser", "Loser", "u2")
     winner.x, winner.y, winner.angle = 250, 250, 0
@@ -405,14 +412,15 @@ async def test_last_survivor_ends_round_and_pays_only_collected_stars(monkeypatc
     assert round_settlements.fund == [room.round_id]
 
 
-async def test_time_cap_forfeits_all_unsettled_values(round_settlements):
-    room = GameRoom("round", 50)
+@pytest.mark.parametrize("cash_star_rewards", (False, True))
+async def test_time_cap_forfeits_all_unsettled_values(round_settlements, cash_star_rewards):
+    room = GameRoom("round", 50, cash_star_rewards=cash_star_rewards)
     room.state = "running"
     room.started_at = game.time.monotonic() - room.duration
     for pid in ("p1", "p2"):
         snake = room._new_snake(pid, pid, "u" + pid)
         snake.round_score_micros = 75_000
-        snake.bonus_round_score_micros = 65_000
+        snake.bonus_round_score_micros = 0 if cash_star_rewards else 65_000
         room.snakes[pid] = snake
         room.websockets[pid] = Socket()
 
@@ -429,7 +437,7 @@ async def test_time_cap_forfeits_all_unsettled_values(round_settlements):
 
 async def test_simultaneous_collisions_eliminate_both_before_settling(monkeypatch, round_settlements):
     monkeypatch.setattr(game, "BODY_COLLISION_GRACE_SECONDS", 0)
-    room = GameRoom("round", 1)
+    room = GameRoom("round", 1, cash_star_rewards=False)
     first = room._new_snake("p1", "First", "u1")
     second = room._new_snake("p2", "Second", "u2")
     first.x, first.y, first.angle = 150, 150, 0
@@ -471,7 +479,7 @@ async def test_simultaneous_collisions_eliminate_both_before_settling(monkeypatc
 @pytest.mark.parametrize("initial_bonus", (0, 3_319, 5_003))
 async def test_drop_collection_and_redrop_preserve_cash_and_bonus_to_the_micro(monkeypatch, round_settlements, initial_bonus):
     monkeypatch.setattr(game.random, "uniform", lambda *_: 0)
-    room = GameRoom("round", 1)
+    room = GameRoom("round", 1, cash_star_rewards=False)
     room.state = "running"
     first = room._new_snake("p1", "First", "u1")
     second = room._new_snake("p2", "Second", "u2")
@@ -513,6 +521,117 @@ async def test_drop_collection_and_redrop_preserve_cash_and_bonus_to_the_micro(m
     assert cash == first.bounty_micros + second.bounty_micros - bonus
 
 
+async def test_ticket_and_play_credit_stars_can_be_collected_redropped_and_withdrawn_as_cash(monkeypatch):
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(game, "time", SimpleNamespace(monotonic=lambda: clock.now, time=lambda: clock.now))
+    monkeypatch.setattr(game.random, "uniform", lambda *_: 0)
+    settings = Settings(round_capacity=4, live_payments_enabled=True, auto_withdrawals_enabled=False)
+    monkeypatch.setattr(game, "get_settings", lambda: settings)
+    monkeypatch.setattr(economy, "get_settings", lambda: settings)
+
+    async def hold_simulation(room):
+        return
+
+    monkeypatch.setattr(GameRoom, "_game_loop", hold_simulation)
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine, expire_on_commit=False) as database:
+            db = AsyncMock(spec=AsyncSession, wraps=database)
+
+            async def transaction(callback):
+                result = await callback(db)
+                database.commit()
+                return result
+
+            monkeypatch.setattr(game, "run_transaction", transaction)
+            room = GameRoom("cash-round", 1)
+            database.add(Tier(cents=1, label_ar="مبتدئ"))
+            for identity, cash, bonus, tickets in (
+                ("ticket", 0, 0, 1),
+                ("credit", 0, 10_000, 0),
+                ("collector", 4_990_000, 25_000, 1),
+                ("opponent", 0, 0, 1),
+            ):
+                user = User(id=identity, display_name=identity, password_hash="test", referral_code=identity)
+                database.add_all([user, Wallet(
+                    user_id=identity, balance_micros=cash, bonus_balance_micros=bonus, tickets_1=tickets,
+                )])
+                room.queued[identity] = QueuedPlayer(identity, identity)
+                room.websockets[identity] = Socket()
+            database.commit()
+            room.queue_deadline = 0
+            await room._start()
+            await room.game_task
+            await asyncio.gather(*room._snapshot_sends.values())
+            assert database.get(Round, room.round_id).cash_star_rewards
+            start = await room.websockets["collector"].wait_for_event("match.start")
+            assert start["cash_star_rewards"] is True
+            ticket, credit, collector = (room.snakes[name] for name in ("ticket", "credit", "collector"))
+            assert database.get(Participant, ticket.id).bonus_bounty_micros == 5_000
+            assert database.get(Participant, credit.id).bonus_bounty_micros == 5_000
+            assert all(snake["bonus_bounty_micros"] == 0 for snake in room.snapshot(0)["snakes"])
+            assert database.get(Wallet, credit.user_id).bonus_balance_micros == 0
+            ticket.body = [(100 + 50 * index, 100) for index in range(game.STAR_COUNT)]
+            credit.body = [(100 + 50 * index, 300) for index in range(game.STAR_COUNT)]
+
+            await room._eliminate(ticket, credit, reason="snake")
+            first_star = next(iter(room.pickups.values()))
+            credit.x, credit.y = first_star.x, first_star.y
+            room._collect_pickups(credit)
+            assert credit.round_score_micros == first_star.value_micros
+            assert credit.bonus_round_score_micros == 0
+            credit.x, credit.y = credit.body[-1]
+            await room._eliminate(credit, collector, reason="snake")
+            assert credit.round_score_micros == credit.earnings_micros == 0
+            assert all(kill.bonus_bounty_micros == 0 for kill in database.scalars(select(Kill)))
+            assert len(room.pickups) == 2 * game.STAR_COUNT - 1
+            assert sum(pickup.value_micros for pickup in room.pickups.values()) == 10_000
+            assert all(pickup["bonus_value_micros"] == 0 for pickup in room.snapshot(0)["pickups"])
+
+            for pickup in tuple(room.pickups.values()):
+                collector.x, collector.y = pickup.x, pickup.y
+                room._collect_pickups(collector)
+            assert not room.pickups
+            assert collector.round_score_micros == 10_000
+            assert collector.bonus_round_score_micros == 0
+            clock.now += game.BODY_COLLISION_GRACE_SECONDS
+            request_id = str(uuid4())
+            await room.request_cashout(collector.id, request_id)
+            clock.now += game.CASHOUT_SECONDS
+            await room._complete_cashouts(clock.now)
+            receipt = await room.websockets[collector.id].wait_for_event("cashout.complete")
+            assert receipt["payout_micros"] == 10_000
+            assert receipt["bonus_payout_micros"] == 0
+            assert receipt["bonus_balance_micros"] == 25_000
+            assert receipt["balance_micros"] == 5_000_000
+            assert await room.request_cashout(collector.id, request_id) == receipt
+            payout, = database.scalars(select(LedgerEntry).where(LedgerEntry.kind == "round_cashout"))
+            assert (payout.amount_micros, payout.bonus_amount_micros) == (10_000, 0)
+
+            # The arena payout qualifies for the same server-side withdrawal hold as deposited cash.
+            user = database.get(User, collector.user_id)
+            pending = await economy.create_withdrawal(
+                db, user, 500, "coinpayments", destination="test-destination", request_key=str(uuid4()),
+            )
+            assert pending.status == "pending"
+            assert database.get(Wallet, collector.user_id).locked_micros == 5_000_000
+            assert database.get(Wallet, collector.user_id).bonus_balance_micros == 25_000
+    finally:
+        engine.dispose()
+
+
+def test_new_round_normalizes_legacy_pickup_tags_to_cash():
+    room = GameRoom("round", 1)
+    player = room._new_snake("p1", "Player", "u1")
+    room.pickups["old"] = game.Pickup("old", "star", player.x, player.y, 3_000, bonus_value_micros=2_001)
+
+    assert room.snapshot(0)["pickups"][0]["bonus_value_micros"] == 0
+    room._collect_pickups(player)
+    assert player.round_score_micros == 3_000
+    assert player.bonus_round_score_micros == 0
+
+
 async def test_last_survivor_cannot_buy_power_during_final_tick(monkeypatch, round_settlements):
     monkeypatch.setattr(game, "LAST_SURVIVOR_COLLECTION_SECONDS", 0)
     room = GameRoom("round", 1)
@@ -551,7 +670,7 @@ async def test_last_survivor_cannot_buy_power_during_final_tick(monkeypatch, rou
 def cashout_room(monkeypatch, round_settlements):
     clock = SimpleNamespace(now=100.0)
     monkeypatch.setattr(game, "time", SimpleNamespace(monotonic=lambda: clock.now, time=lambda: clock.now))
-    room = GameRoom("cashout-round", 50)
+    room = GameRoom("cashout-round", 50, cash_star_rewards=False)
     room.state = "running"
     room.started_at = clock.now
     player = room._new_snake("p1", "Player", "u1")
@@ -703,6 +822,9 @@ async def test_cashout_settlement_credits_each_source_and_deduplicates(monkeypat
 
         async def execute(self, query):
             return SimpleNamespace(one=lambda: (250_000, 0, 180_000, 0))
+
+        async def scalar(self, query):
+            return False
 
         def add(self, entry):
             ledger.append(entry)
