@@ -32,6 +32,7 @@ def activity_selection(
             Deposit.id, Deposit.user_id, literal("deposit").label("source"),
             case((Deposit.mode == "live", "hosted_deposit"), else_="demo_deposit").label("kind"),
             Deposit.status, Deposit.mode, Deposit.method, Deposit.amount_micros,
+            literal(0).label("bonus_amount_micros"),
             literal(0).label("fee_micros"), Deposit.created_at, literal(None).label("reason"),
             literal(None).label("round_id"),
             literal(None).label("destination"), literal(None).label("payout_reference"),
@@ -53,6 +54,7 @@ def activity_selection(
             Withdrawal.id, Withdrawal.user_id, literal("withdrawal").label("source"),
             literal("withdrawal").label("kind"), Withdrawal.status, Withdrawal.mode,
             Withdrawal.method, (-Withdrawal.amount_micros).label("amount_micros"),
+            literal(0).label("bonus_amount_micros"),
             Withdrawal.fee_micros, Withdrawal.created_at, literal(None).label("reason"),
             literal(None).label("round_id"),
             Withdrawal.destination, Withdrawal.payout_reference,
@@ -84,7 +86,7 @@ def activity_selection(
         ledger = select(
             LedgerEntry.id, LedgerEntry.user_id, literal("ledger").label("source"),
             LedgerEntry.kind, literal("completed").label("status"), LedgerEntry.mode,
-            literal(None).label("method"), LedgerEntry.amount_micros,
+            literal(None).label("method"), LedgerEntry.amount_micros, LedgerEntry.bonus_amount_micros,
             literal(0).label("fee_micros"), LedgerEntry.created_at,
             case((
                 LedgerEntry.kind == "admin_wallet_adjustment", LedgerEntry.details["reason"].as_string(),
@@ -117,6 +119,18 @@ def utc_date(value):
     return value.astimezone(timezone.utc)
 
 
+def activity_payload(row) -> dict:
+    bonus = row["bonus_amount_micros"]
+    cash = row["amount_micros"] - bonus
+    balance_type = "mixed" if cash and bonus else "bonus" if bonus else "cash"
+    payout_amount_units = row["payout_amount_units"]
+    return {
+        **row, "created_at": utc_date(row["created_at"]),
+        "cash_amount_micros": cash, "balance_type": balance_type,
+        "payout_amount": format_coin_amount(payout_amount_units) if payout_amount_units is not None else None,
+    }
+
+
 async def activity_page(
     db: AsyncSession, *, source: ActivitySource | None = None, status: str | None = None,
     mode: ActivityMode | None = None, user_id: str | None = None, q: str = "", limit: int, offset: int = 0,
@@ -139,10 +153,7 @@ async def activity_page(
         query.order_by(activity.c.created_at.desc(), activity.c.source, activity.c.id.desc()).offset(offset).limit(limit)
     )).mappings()
     return {
-        "transactions": [{
-            **row, "created_at": utc_date(row["created_at"]),
-            "payout_amount": format_coin_amount(row["payout_amount_units"]) if row["payout_amount_units"] is not None else None,
-        } for row in rows],
+        "transactions": [activity_payload(row) for row in rows],
         "total": total,
     }
 
@@ -178,16 +189,19 @@ async def user_lifetime_stats(db: AsyncSession, user_id: str) -> dict:
         amount_total(Withdrawal.status == "approved", Withdrawal.amount_micros, "approved_withdrawals_micros"),
         amount_total(Withdrawal.status.in_(["pending", "queued", "submitting", "submitted", "needs_review"]), Withdrawal.amount_micros, "pending_withdrawals_micros"),
     ).where(Withdrawal.user_id == user_id, Withdrawal.mode == mode))).mappings().one()
+    amount, bonus = LedgerEntry.amount_micros, LedgerEntry.bonus_amount_micros
+    cash = amount - bonus
+    manual = LedgerEntry.kind == "admin_wallet_adjustment"
+    credit = manual & (amount > 0)
+    debit = manual & (amount < 0)
+    payout = LedgerEntry.kind.in_(GAME_PAYOUT_KINDS)
     ledger_totals = (await db.execute(select(
-        amount_total(
-            (LedgerEntry.kind == "admin_wallet_adjustment") & (LedgerEntry.amount_micros > 0),
-            LedgerEntry.amount_micros, "manual_credits_micros",
-        ),
-        amount_total(
-            (LedgerEntry.kind == "admin_wallet_adjustment") & (LedgerEntry.amount_micros < 0),
-            -LedgerEntry.amount_micros, "manual_debits_micros",
-        ),
-        amount_total(LedgerEntry.kind.in_(GAME_PAYOUT_KINDS), LedgerEntry.amount_micros, "player_payouts_micros"),
+        amount_total(credit, cash, "manual_credits_micros"),
+        amount_total(debit, -cash, "manual_debits_micros"),
+        amount_total(payout, cash, "player_payouts_micros"),
+        amount_total(credit, bonus, "promo_manual_credits_micros"),
+        amount_total(debit, -bonus, "promo_manual_debits_micros"),
+        amount_total(payout, bonus, "promo_player_payouts_micros"),
     ).where(LedgerEntry.user_id == user_id, LedgerEntry.mode == mode))).mappings().one()
     game_totals = (await db.execute(select(
         func.count(Participant.id).label("rounds_played"),
@@ -223,7 +237,7 @@ async def admin_user_detail(
     user, wallet = result
     response.headers["Cache-Control"] = "no-store"
     wallet_fields = (
-        "balance_micros", "locked_micros", "hosted_deposit_micros", "spins",
+        "balance_micros", "bonus_balance_micros", "locked_micros", "hosted_deposit_micros", "spins",
         "store_vouchers", "snk_coin_micros", "permanent_score_micros",
     )
     stats = await user_lifetime_stats(db, user.id)

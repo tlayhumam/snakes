@@ -31,10 +31,31 @@ def wallet_mode() -> str:
     return "live" if get_settings().live_payments_enabled else "demo"
 
 
-def add_ledger(db: AsyncSession, *, user_id: str | None, kind: str, amount_micros: int, key: str, round_id: str | None = None, details: dict | None = None, mode: str | None = None) -> None:
+def add_ledger(
+    db: AsyncSession, *, user_id: str | None, kind: str, amount_micros: int, key: str,
+    bonus_amount_micros: int = 0, round_id: str | None = None, details: dict | None = None, mode: str | None = None,
+) -> None:
+    if not min(0, amount_micros) <= bonus_amount_micros <= max(0, amount_micros):
+        raise ValueError(f"Ledger bonus amount does not match the total for {kind}")
     if amount_micros == 0:
         return
-    db.add(LedgerEntry(user_id=user_id, kind=kind, mode=mode or wallet_mode(), amount_micros=amount_micros, idempotency_key=key, round_id=round_id, details=details))
+    db.add(LedgerEntry(
+        user_id=user_id, kind=kind, mode=mode or wallet_mode(), amount_micros=amount_micros,
+        bonus_amount_micros=bonus_amount_micros, idempotency_key=key, round_id=round_id, details=details,
+    ))
+
+
+def spend_play_funds(wallet: Wallet, amount_micros: int) -> int:
+    """Spend promotional play credit first and return the promotional component."""
+    if amount_micros < 0:
+        raise ValueError("Play cost cannot be negative")
+    bonus_spent = min(wallet.bonus_balance_micros, amount_micros)
+    cash_spent = amount_micros - bonus_spent
+    if wallet.balance_micros < cash_spent:
+        raise HTTPException(409, "الرصيد غير كافٍ")
+    wallet.balance_micros -= cash_spent
+    wallet.bonus_balance_micros -= bonus_spent
+    return bonus_spent
 
 
 async def activate_funded_account(db: AsyncSession, user: User, amount_micros: int) -> bool:
@@ -195,51 +216,63 @@ async def reserve_entry(db: AsyncSession, user: User, round_id: str, tier_cents:
         source = "ticket"
         platform_micros = 0
         paid_micros = 0
+        bonus_paid = 0
+        bonus_platform = 0
+        bonus_bounty = split.bounty_micros
     else:
         source = "cash"
         platform_micros = split.platform_micros
         paid_micros = platform_micros + split.bounty_micros
-        if wallet.balance_micros < paid_micros:
-            raise HTTPException(409, "الرصيد غير كافٍ")
-        wallet.balance_micros -= paid_micros
+        bonus_paid = spend_play_funds(wallet, paid_micros)
+        bonus_platform = bonus_paid * platform_micros // paid_micros
+        bonus_bounty = bonus_paid - bonus_platform
     participant = Participant(
         id=participant_id, round_id=round_id, user_id=user.id, display_name=user.display_name, is_bot=False,
-        entry_source=source, bounty_micros=split.bounty_micros, platform_micros=platform_micros,
+        entry_source=source, bounty_micros=split.bounty_micros, bonus_bounty_micros=bonus_bounty,
+        platform_micros=platform_micros, bonus_platform_micros=bonus_platform,
     )
     db.add(participant)
     await db.flush()
     add_ledger(
         db, user_id=user.id, kind="round_entry", amount_micros=-paid_micros, key=f"entry:{participant.id}",
+        bonus_amount_micros=-bonus_paid,
         round_id=round_id, details={"source": source, "tier_cents": tier_cents},
     )
     if source == "ticket":
         add_ledger(
             db, user_id=None, kind="ticket_bounty_funding" if wallet_mode() == "live" else "demo_ticket_bounty_funding", amount_micros=-split.bounty_micros,
-            key=f"ticket-bounty:{participant.id}", round_id=round_id,
+            bonus_amount_micros=-bonus_bounty, key=f"ticket-bounty:{participant.id}", round_id=round_id,
         )
     else:
         add_ledger(
             db, user_id=None, kind="platform_entry_share", amount_micros=platform_micros,
-            key=f"platform-entry:{participant.id}", round_id=round_id,
+            bonus_amount_micros=bonus_platform, key=f"platform-entry:{participant.id}", round_id=round_id,
         )
     return participant
 
 
-async def record_star_drop(db: AsyncSession, round_id: str, killer_id: str | None, victim_id: str, dropped_micros: int) -> Kill | None:
+async def record_star_drop(
+    db: AsyncSession, round_id: str, killer_id: str | None, victim_id: str, dropped_micros: int,
+    *, bonus_dropped_micros: int = 0,
+) -> Kill | None:
     """Keep eliminated snakes' value at risk in arena stars."""
     victim = (await db.execute(select(Participant).where(Participant.id == victim_id).with_for_update())).scalar_one()
     if victim.state != "alive":
         return None
+    if not 0 <= bonus_dropped_micros <= dropped_micros:
+        raise RuntimeError(f"Invalid bounty drop for participant {victim_id}")
     killer = None
     if killer_id:
         killer = (await db.execute(select(Participant).where(Participant.id == killer_id).with_for_update())).scalar_one()
     victim.state = "eliminated"
     victim.round_score_micros = 0
+    victim.bonus_round_score_micros = 0
     row = Kill(
         round_id=round_id,
         killer_participant_id=killer_id,
         victim_participant_id=victim_id,
         bounty_micros=dropped_micros,
+        bonus_bounty_micros=bonus_dropped_micros,
     )
     db.add(row)
     if killer:
@@ -250,6 +283,7 @@ async def record_star_drop(db: AsyncSession, round_id: str, killer_id: str | Non
 async def bank_round_progress(db: AsyncSession, participant_id: str, round_score_micros: int, stars: int, snk_coins: int) -> None:
     participant = (await db.execute(select(Participant).where(Participant.id == participant_id).with_for_update())).scalar_one()
     participant.round_score_micros = round_score_micros
+    participant.bonus_round_score_micros = 0
     participant.collected_stars = stars
     participant.collected_snk_coins = snk_coins
     if not participant.user_id:
@@ -259,17 +293,21 @@ async def bank_round_progress(db: AsyncSession, participant_id: str, round_score
     wallet.snk_coin_micros += snk_coins * 30_000
 
 
-async def unclaimed_round_bounty(db: AsyncSession, round_id: str) -> int:
-    bounty, awarded = (await db.execute(
+async def unclaimed_round_bounty(db: AsyncSession, round_id: str) -> tuple[int, int]:
+    """Return the remaining cash and promotional components of the bounty pool."""
+    bounty, awarded, bonus_bounty, bonus_awarded = (await db.execute(
         select(
             func.coalesce(func.sum(Participant.bounty_micros), 0),
             func.coalesce(func.sum(Participant.earnings_micros), 0),
+            func.coalesce(func.sum(Participant.bonus_bounty_micros), 0),
+            func.coalesce(func.sum(Participant.bonus_earnings_micros), 0),
         ).where(Participant.round_id == round_id, Participant.is_bot.is_(False))
     )).one()
-    remaining = int(bounty - awarded)
-    if remaining < 0:
+    bonus_remaining = int(bonus_bounty - bonus_awarded)
+    cash_remaining = int(bounty - awarded) - bonus_remaining
+    if min(cash_remaining, bonus_remaining) < 0:
         raise RuntimeError(f"Bounty awards exceed reserved funds for round {round_id}")
-    return remaining
+    return cash_remaining, bonus_remaining
 
 
 async def settle_round_fund(db: AsyncSession, round_id: str) -> int:
@@ -278,14 +316,18 @@ async def settle_round_fund(db: AsyncSession, round_id: str) -> int:
     existing = await db.scalar(select(LedgerEntry).where(LedgerEntry.idempotency_key == key))
     if existing is not None:
         return existing.amount_micros
-    remaining = await unclaimed_round_bounty(db, round_id)
-    add_ledger(db, user_id=None, kind="round_fund", amount_micros=remaining, key=key, round_id=round_id)
+    cash_remaining, bonus_remaining = await unclaimed_round_bounty(db, round_id)
+    remaining = cash_remaining + bonus_remaining
+    add_ledger(
+        db, user_id=None, kind="round_fund", amount_micros=remaining,
+        bonus_amount_micros=bonus_remaining, key=key, round_id=round_id,
+    )
     return remaining
 
 
 async def settle_round_survivor(
     db: AsyncSession, participant_id: str, round_score_micros: int, stars: int, snk_coins: int, kills: int,
-    *, payout: bool,
+    *, payout: bool, bonus_round_score_micros: int = 0,
 ) -> int:
     participant = await db.get(Participant, participant_id, with_for_update=True)
     if not participant or not participant.user_id or participant.state not in {"alive", "survived", "timed_out"}:
@@ -294,7 +336,9 @@ async def settle_round_survivor(
         return participant.earnings_micros
     if payout:
         wallet = await locked_wallet(db, participant.user_id)
-        await _pay_collected_stars(db, participant, wallet, round_score_micros, stars, snk_coins, "round_winner_payout")
+        await _pay_collected_stars(
+            db, participant, wallet, round_score_micros, bonus_round_score_micros, stars, snk_coins, "round_winner_payout",
+        )
     else:
         await bank_round_progress(db, participant.id, 0, stars, snk_coins)
     participant.state = "survived" if payout else "timed_out"
@@ -303,20 +347,26 @@ async def settle_round_survivor(
 
 
 async def _pay_collected_stars(
-    db: AsyncSession, participant: Participant, wallet: Wallet, score: int, stars: int, coins: int, kind: str,
+    db: AsyncSession, participant: Participant, wallet: Wallet, score: int, bonus_score: int,
+    stars: int, coins: int, kind: str,
 ) -> None:
-    if not 0 <= score <= await unclaimed_round_bounty(db, participant.round_id):
+    cash_score = score - bonus_score
+    cash_remaining, bonus_remaining = await unclaimed_round_bounty(db, participant.round_id)
+    if not (0 <= cash_score <= cash_remaining and 0 <= bonus_score <= bonus_remaining):
         raise RuntimeError(f"Invalid bounty payout for participant {participant.id}")
     participant.round_score_micros = score
+    participant.bonus_round_score_micros = bonus_score
     participant.earnings_micros = score
+    participant.bonus_earnings_micros = bonus_score
     participant.collected_stars = stars
     participant.collected_snk_coins = coins
-    wallet.balance_micros += score
+    wallet.balance_micros += cash_score
+    wallet.bonus_balance_micros += bonus_score
     wallet.permanent_score_micros += score
     wallet.snk_coin_micros += coins * 30_000
     add_ledger(
         db, user_id=participant.user_id, kind=kind, amount_micros=score, key=f"{kind}:{participant.id}",
-        round_id=participant.round_id, details={"stars": stars, "snk_coins": coins},
+        bonus_amount_micros=bonus_score, round_id=participant.round_id, details={"stars": stars, "snk_coins": coins},
     )
 
 
@@ -326,17 +376,22 @@ class CashoutReceipt:
     earnings_micros: int
     balance_micros: int
     permanent_score_micros: int
+    bonus_payout_micros: int = 0
+    bonus_balance_micros: int = 0
 
 
 async def settle_cashout(
     db: AsyncSession, participant_id: str, round_score_micros: int, stars: int, snk_coins: int, kills: int,
+    *, bonus_round_score_micros: int = 0,
 ) -> CashoutReceipt:
     participant = await db.get(Participant, participant_id, with_for_update=True)
     if not participant or not participant.user_id or participant.state not in {"alive", "cashed_out"}:
         raise RuntimeError(f"Participant {participant_id} is not available for cash-out")
     wallet = await locked_wallet(db, participant.user_id)
     if participant.state == "alive":
-        await _pay_collected_stars(db, participant, wallet, round_score_micros, stars, snk_coins, "round_cashout")
+        await _pay_collected_stars(
+            db, participant, wallet, round_score_micros, bonus_round_score_micros, stars, snk_coins, "round_cashout",
+        )
         participant.state = "cashed_out"
         participant.kills = kills
     return CashoutReceipt(
@@ -344,6 +399,8 @@ async def settle_cashout(
         earnings_micros=participant.earnings_micros,
         balance_micros=wallet.balance_micros,
         permanent_score_micros=wallet.permanent_score_micros,
+        bonus_payout_micros=participant.bonus_earnings_micros,
+        bonus_balance_micros=wallet.bonus_balance_micros,
     )
 
 
@@ -367,21 +424,22 @@ async def purchase_store_item(db: AsyncSession, user: User, item_code: str, quan
         raise HTTPException(404, "العنصر غير موجود")
     wallet = await locked_wallet(db, user.id)
     cost = int(item["price_micros"]) * quantity
-    if wallet.balance_micros < cost:
-        raise HTTPException(409, "الرصيد غير كافٍ")
-    wallet.balance_micros -= cost
+    bonus_spent = spend_play_funds(wallet, cost)
     field = str(item["field"])
     setattr(wallet, field, getattr(wallet, field) + int(item["units"]) * quantity)
     purchase = ShopPurchase(user_id=user.id, item_code=item_code, quantity=quantity, cost_micros=cost)
     db.add(purchase)
     await db.flush()
-    add_ledger(db, user_id=user.id, kind="store_purchase", amount_micros=-cost, key=f"store:{purchase.id}", details={"item_code": item_code, "quantity": quantity})
+    add_ledger(
+        db, user_id=user.id, kind="store_purchase", amount_micros=-cost,
+        bonus_amount_micros=-bonus_spent, key=f"store:{purchase.id}", details={"item_code": item_code, "quantity": quantity},
+    )
     return purchase
 
 
 async def purchase_arena_power(
     db: AsyncSession, *, user_id: str, round_id: str, participant_id: str, item_code: str, request_id: str,
-) -> tuple[bool, int]:
+) -> tuple[bool, int, int]:
     cost = ARENA_POWER_PRICES_MICROS.get(item_code)
     if cost is None:
         raise HTTPException(404, "الميزة غير موجودة")
@@ -392,23 +450,24 @@ async def purchase_arena_power(
     if previous is not None:
         if (previous.details or {}).get("item_code") != item_code:
             raise HTTPException(409, "معرّف الطلب مستخدم لميزة أخرى")
-        return False, wallet.balance_micros
-    if wallet.balance_micros < cost:
-        raise HTTPException(409, "الرصيد التجريبي غير كافٍ")
-
-    wallet.balance_micros -= cost
+        return False, wallet.balance_micros, wallet.bonus_balance_micros
+    bonus_spent = spend_play_funds(wallet, cost)
     add_ledger(db, user_id=user_id, kind="arena_power_purchase", amount_micros=-cost,
-               key=key, round_id=round_id, details={"item_code": item_code, "participant_id": participant_id})
-    return True, wallet.balance_micros
+               bonus_amount_micros=-bonus_spent, key=key, round_id=round_id,
+               details={"item_code": item_code, "participant_id": participant_id})
+    return True, wallet.balance_micros, wallet.bonus_balance_micros
 
 
 async def award_bot_kill(db: AsyncSession, user_id: str, round_id: str, tier_cents: int, event_id: str) -> int:
     if get_settings().live_payments_enabled:
         raise HTTPException(409, "مكافآت اللاعبين الآليين غير متاحة")
     bounty = EntrySplit.for_tier(tier_cents).bounty_micros
-    wallet = await locked_wallet(db, user_id); wallet.balance_micros += bounty
-    add_ledger(db, user_id=user_id, kind="bot_kill_reward", amount_micros=bounty, key=f"bot-kill:{event_id}", round_id=round_id)
-    add_ledger(db, user_id=None, kind="demo_treasury_bot_bounty", amount_micros=-bounty, key=f"bot-treasury:{event_id}", round_id=round_id)
+    wallet = await locked_wallet(db, user_id)
+    wallet.bonus_balance_micros += bounty
+    add_ledger(db, user_id=user_id, kind="bot_kill_reward", amount_micros=bounty, bonus_amount_micros=bounty,
+               key=f"bot-kill:{event_id}", round_id=round_id)
+    add_ledger(db, user_id=None, kind="demo_treasury_bot_bounty", amount_micros=-bounty, bonus_amount_micros=-bounty,
+               key=f"bot-treasury:{event_id}", round_id=round_id)
     return bounty
 
 
@@ -429,10 +488,12 @@ async def spin_roulette(db: AsyncSession, user: User) -> RouletteReward:
     kind, value, cost = random.choices(ROULETTE_REWARDS, weights=weights, k=1)[0]
     wallet.spins -= 1
     row = RouletteReward(user_id=user.id, reward_type=kind, reward_value=value, cost_micros=cost * MICROS_PER_CENT); db.add(row); await db.flush()
-    if kind == "cash": wallet.balance_micros += value * MICROS_PER_CENT
+    bonus_award = value * MICROS_PER_CENT if kind == "cash" else 0
+    if kind == "cash": wallet.bonus_balance_micros += bonus_award
     elif kind == "ticket_1": wallet.tickets_1 += value
     elif kind == "ticket_10": wallet.tickets_10 += value
     elif kind == "ticket_100": wallet.tickets_100 += value
     else: wallet.store_vouchers += value
-    add_ledger(db, user_id=user.id, kind="roulette_reward", amount_micros=value * MICROS_PER_CENT if kind == "cash" else 0, key=f"roulette:{row.id}", details={"reward_type": kind, "value": value})
+    add_ledger(db, user_id=user.id, kind="roulette_reward", amount_micros=bonus_award,
+               bonus_amount_micros=bonus_award, key=f"roulette:{row.id}", details={"reward_type": kind, "value": value})
     return row

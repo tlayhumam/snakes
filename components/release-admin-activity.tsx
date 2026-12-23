@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { ArrowDownToLine, ArrowUpFromLine, ChevronLeft, ChevronRight, RefreshCw, Search, UserRound, X } from "lucide-react";
 import { useAdminMode } from "./release-admin";
 import { amountInCents, money, operationKey, adminRequest, requestMessage, type Operation } from "@/lib/release-api";
+import { ledgerBalances, walletBalances, type BalanceType } from "@/lib/wallet-balances";
 import { payoutErrorMessage } from "@/lib/payout-display";
 
 type AdminProps = { onWalletChange?: () => void };
@@ -16,6 +17,7 @@ type AccountRow = {
   role: string;
   created_at: string;
   balance_micros: number;
+  bonus_balance_micros?: number;
   hosted_deposit_micros: number;
 };
 type AccountPage = { users: AccountRow[]; total: number };
@@ -32,6 +34,9 @@ type Activity = {
   mode: "demo" | "live";
   method: string | null;
   amount_micros: number;
+  balance_type?: BalanceType | "mixed";
+  bonus_amount_micros?: number;
+  cash_amount_micros?: number;
   fee_micros: number;
   created_at: string;
   reason: string | null;
@@ -50,9 +55,10 @@ type Activity = {
 };
 type ActivityPage = { transactions: Activity[]; total: number };
 type UserDetails = {
-  user: Omit<AccountRow, "balance_micros" | "hosted_deposit_micros"> & { has_funded: boolean };
+  user: Omit<AccountRow, "balance_micros" | "bonus_balance_micros" | "hosted_deposit_micros"> & { has_funded: boolean };
   wallet: {
     balance_micros: number;
+  bonus_balance_micros?: number;
     locked_micros: number;
     hosted_deposit_micros: number;
     tickets: Record<"1" | "10" | "100", number>;
@@ -65,7 +71,8 @@ type UserDetails = {
   stats: Record<
     "demo_deposits_micros" | "hosted_deposits_micros" | "approved_withdrawals_micros" | "pending_withdrawals_micros" |
     "manual_credits_micros" | "manual_debits_micros" | "player_payouts_micros" | "rounds_played" | "kills" |
-    "rounds_won" | "referred_accounts" | "active_referrals", number>;
+    "rounds_won" | "referred_accounts" | "active_referrals", number> & Partial<Record<
+      "promo_manual_credits_micros" | "promo_manual_debits_micros" | "promo_player_payouts_micros", number>>;
   recent_transactions: Activity[];
 };
 type WithdrawalDecision = "approved" | "rejected";
@@ -189,11 +196,13 @@ function Modal({ title, onClose, busy, children }: { title: string; onClose: () 
 function WalletAdjustment({ row, onClose, onSaved, prepareOperation }: {
   row: AccountRow;
   onClose: () => void;
-  onSaved: (balance: number) => void;
+  onSaved: (balances: { balance_micros: number; bonus_balance_micros?: number }, balanceType: BalanceType) => void;
   prepareOperation: (fingerprint: string) => string;
 }) {
   const live = useAdminMode() === "live";
   const [direction, setDirection] = useState<Direction>("credit");
+  const [balanceType, setBalanceType] = useState<BalanceType | "">("");
+  const balances = walletBalances(row);
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
@@ -205,20 +214,24 @@ function WalletAdjustment({ row, onClose, onSaved, prepareOperation }: {
     if (pendingRef.current) return;
     const cents = amountInCents(amount) * (direction === "credit" ? 1 : -1);
     const cleanReason = reason.trim();
-    if (!cents || cleanReason.length < 3) {
-      setError("أدخل مبلغاً صالحاً وسبباً من ثلاثة أحرف على الأقل.");
+    if (!balanceType || !cents || cleanReason.length < 3) {
+      setError("اختر نوع الرصيد وأدخل مبلغاً صالحاً وسبباً من ثلاثة أحرف على الأقل.");
+      return;
+    }
+    if (direction === "debit" && Math.abs(cents) * 10_000 > (balanceType === "bonus" ? balances.bonus : balances.cash)) {
+      setError("المبلغ أكبر من الرصيد المتاح في النوع المحدد.");
       return;
     }
     setPending(true);
     pendingRef.current = true;
     setError("");
     try {
-      const idempotencyKey = prepareOperation(JSON.stringify([row.id, cents, cleanReason]));
-      const result = await adminRequest<{ balance_micros: number }>(`/api/admin/users/${encodeURIComponent(row.id)}/wallet/adjustments`, {
+      const idempotencyKey = prepareOperation(JSON.stringify([row.id, cents, cleanReason, balanceType]));
+      const result = await adminRequest<{ balance_micros: number; bonus_balance_micros?: number }>(`/api/admin/users/${encodeURIComponent(row.id)}/wallet/adjustments`, {
         method: "POST",
-        body: JSON.stringify({ amount_cents: cents, reason: cleanReason, idempotency_key: idempotencyKey }),
+        body: JSON.stringify({ amount_cents: cents, reason: cleanReason, balance_type: balanceType, idempotency_key: idempotencyKey }),
       });
-      onSaved(result.balance_micros);
+      onSaved(result, balanceType);
     } catch (failure) {
       setError(requestMessage(failure));
     } finally {
@@ -230,9 +243,13 @@ function WalletAdjustment({ row, onClose, onSaved, prepareOperation }: {
   return <Modal title={live ? "تعديل رصيد المحفظة" : "تعديل الرصيد التجريبي"} onClose={onClose} busy={pending}>
     <div className="adm-activity-modal-account">
       <Person row={row} />
-      <div><span>الرصيد المتاح</span><strong><bdi>{money(row.balance_micros)}</bdi></strong></div>
+      <div><span>نقدي قابل للسحب</span><strong><bdi>{money(balances.cash)}</bdi></strong><span>رصيد لعب غير قابل للسحب <bdi>{money(balances.bonus)}</bdi></span></div>
     </div>
     <form className="adm-activity-adjustment" onSubmit={save} aria-busy={pending}>
+      <label>نوع الرصيد<select required value={balanceType} onChange={event => setBalanceType(event.target.value as BalanceType | "")} disabled={pending}>
+        <option value="" disabled>اختر نوع الرصيد</option><option value="cash">نقدي قابل للسحب</option><option value="bonus">رصيد لعب غير قابل للسحب</option>
+      </select></label>
+      {balanceType === "bonus" && <p className="adm-activity-muted">رصيد ترويجي للجولات والمزايا، لا يمكن سحبه نقداً ولا يفتح الفئات التي تتطلب إيداعاً فعلياً.</p>}
       <fieldset disabled={pending}>
         <legend>العملية</legend>
         <div className="adm-activity-adjustment-buttons">
@@ -245,7 +262,7 @@ function WalletAdjustment({ row, onClose, onSaved, prepareOperation }: {
       {error && <p className="adm-activity-error" role="alert">{error}</p>}
       <footer>
         <button type="button" className="adm-activity-button" onClick={onClose} disabled={pending}>إلغاء</button>
-        <button type="submit" className="adm-activity-button" data-variant={direction === "credit" ? "gold" : "danger"} disabled={pending}>{pending ? "جارٍ التسجيل…" : direction === "credit" ? live ? "تأكيد الإيداع اليدوي" : "تأكيد الإيداع التجريبي" : live ? "تأكيد الخصم اليدوي" : "تأكيد الخصم التجريبي"}</button>
+        <button type="submit" className="adm-activity-button" data-variant={direction === "credit" ? "gold" : "danger"} disabled={pending || !balanceType}>{pending ? "جارٍ التسجيل…" : direction === "credit" ? live ? "تأكيد الإيداع اليدوي" : "تأكيد الإيداع التجريبي" : live ? "تأكيد الخصم اليدوي" : "تأكيد الخصم التجريبي"}</button>
       </footer>
     </form>
   </Modal>;
@@ -271,15 +288,20 @@ function UserProfile({ id, onClose }: { id: string; onClose: () => void }) {
       </dl>
       <h3>المحفظة</h3>
       <dl className="adm-activity-details">
-        <Detail label={live ? "الرصيد المتاح" : "الرصيد التجريبي المتاح"}><bdi>{money(wallet.balance_micros)}</bdi></Detail>
+        <Detail label="النقد المتاح للسحب"><bdi>{money(wallet.balance_micros)}</bdi></Detail>
+        <Detail label="رصيد لعب غير قابل للسحب"><bdi>{money(wallet.bonus_balance_micros ?? 0)}</bdi></Detail>
+        <Detail label="إجمالي المتاح للعب"><bdi>{money(walletBalances(wallet).playable)}</bdi></Detail>
         <Detail label={live ? "الرصيد المحجوز" : "الرصيد التجريبي المحجوز"}><bdi>{money(wallet.locked_micros)}</bdi></Detail>
         {wallet.hosted_deposit_micros > 0 && <Detail label="إيداعات سابقة بانتظار التسوية"><bdi>{money(wallet.hosted_deposit_micros)}</bdi></Detail>}
         {!live && <Detail label="إجمالي الإيداعات التجريبية"><bdi>{money(stats.demo_deposits_micros)}</bdi></Detail>}
         <Detail label="إجمالي الإيداعات الفعلية"><bdi>{money(stats.hosted_deposits_micros)}</bdi></Detail>
         <Detail label={live ? "السحب المعتمد" : "السحب التجريبي المعتمد"}><bdi>{money(stats.approved_withdrawals_micros)}</bdi></Detail>
         <Detail label={live ? "السحب المعلّق" : "السحب التجريبي المعلّق"}><bdi>{money(stats.pending_withdrawals_micros)}</bdi></Detail>
-        <Detail label="الإيداعات اليدوية"><bdi>{money(stats.manual_credits_micros)}</bdi></Detail>
-        <Detail label="الخصومات اليدوية"><bdi>{money(stats.manual_debits_micros)}</bdi></Detail>
+        <Detail label="إضافات نقدية يدوية"><bdi>{money(stats.manual_credits_micros)}</bdi></Detail>
+        <Detail label="إضافات رصيد لعب يدوية"><bdi>{money(stats.promo_manual_credits_micros ?? 0)}</bdi></Detail>
+        <Detail label="خصومات رصيد اللعب"><bdi>{money(stats.promo_manual_debits_micros ?? 0)}</bdi></Detail>
+        <Detail label="مكاسب رصيد اللعب"><bdi>{money(stats.promo_player_payouts_micros ?? 0)}</bdi></Detail>
+        <Detail label="خصومات نقدية يدوية"><bdi>{money(stats.manual_debits_micros)}</bdi></Detail>
         <Detail label={live ? "أرباح الجولات" : "أرباح الجولات التجريبية"}><bdi>{money(stats.player_payouts_micros)}</bdi></Detail>
       </dl>
       <h3>نشاط اللعب والمكافآت</h3>
@@ -308,7 +330,6 @@ function UserProfile({ id, onClose }: { id: string; onClose: () => void }) {
 }
 
 export function AdminUsers({ onWalletChange }: AdminProps) {
-  const live = useAdminMode() === "live";
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);
@@ -330,11 +351,11 @@ export function AdminUsers({ onWalletChange }: AdminProps) {
       {!data ? <ResourceStatus error={error} onRetry={refresh} /> : <>
         {data.users.length ? <div className="adm-activity-table-scroll"><table className="adm-activity-table">
           <caption className="sr-only">حسابات المستخدمين</caption>
-          <thead><tr><th scope="col">المستخدم</th><th scope="col" className="adm-activity-secondary">بيانات الاتصال</th><th scope="col">{live ? "الرصيد" : "الرصيد التجريبي"}</th><th scope="col" className="adm-activity-secondary">تاريخ التسجيل</th><th scope="col">الإجراءات</th></tr></thead>
+          <thead><tr><th scope="col">المستخدم</th><th scope="col" className="adm-activity-secondary">بيانات الاتصال</th><th scope="col">النقد / رصيد اللعب</th><th scope="col" className="adm-activity-secondary">تاريخ التسجيل</th><th scope="col">الإجراءات</th></tr></thead>
           <tbody>{data.users.map(row => <tr key={row.id}>
             <td><Person row={row} />{row.role === "admin" && <span className="adm-activity-role">مدير</span>}</td>
             <td className="adm-activity-contact adm-activity-secondary"><bdi>{row.email ?? row.phone ?? "—"}</bdi>{row.email && row.phone && <bdi>{row.phone}</bdi>}</td>
-            <td className="adm-activity-numeric"><bdi>{money(row.balance_micros)}</bdi></td>
+            <td className="adm-activity-numeric"><bdi>{money(row.balance_micros)}</bdi> نقدي<small className="adm-bonus-value">رصيد لعب <bdi>{money(row.bonus_balance_micros ?? 0)}</bdi></small></td>
             <td className="adm-activity-secondary"><time dateTime={row.created_at}>{formatTime(row.created_at)}</time></td>
             <td><div className="adm-activity-row-actions">
               <button type="button" className="adm-activity-button" aria-label={`تفاصيل ${row.display_name}`} onClick={() => setSelected({ row, action: "profile" })}>التفاصيل</button>
@@ -349,10 +370,10 @@ export function AdminUsers({ onWalletChange }: AdminProps) {
     {selected?.action === "wallet" && <WalletAdjustment row={selected.row} onClose={() => setSelected(null)} prepareOperation={fingerprint => {
       operation.current = operationKey(operation.current, fingerprint);
       return operation.current.key;
-    }} onSaved={balance => {
+    }} onSaved={(balances, balanceType) => {
       operation.current = null;
       setSelected(null);
-      setNotice(`تم تسجيل تعديل رصيد ${selected.row.display_name}. الرصيد المتاح ${money(balance)}.`);
+      setNotice(`تم تسجيل تعديل ${balanceType === "bonus" ? "رصيد اللعب" : "الرصيد النقدي"} لحساب ${selected.row.display_name}. نقدي ${money(balances.balance_micros)} · رصيد لعب ${money(balances.bonus_balance_micros ?? 0)}.`);
       refresh();
       onWalletChange?.();
     }} />}
@@ -360,7 +381,8 @@ export function AdminUsers({ onWalletChange }: AdminProps) {
 }
 
 function ActivityAmount({ row }: { row: Activity }) {
-  return <bdi className="adm-activity-numeric" data-sign={Math.sign(row.amount_micros)}>{amountLabel(row.amount_micros)}</bdi>;
+  const value = ledgerBalances(row);
+  return <span className="adm-activity-amount"><span><bdi className="adm-activity-numeric" data-sign={Math.sign(value.cash)}>{amountLabel(value.cash)}</bdi> نقدي</span>{value.bonus !== 0 && <small className="adm-bonus-value">رصيد لعب <bdi>{amountLabel(value.bonus)}</bdi></small>}</span>;
 }
 
 function ActivityStatus({ row }: { row: Activity }) {

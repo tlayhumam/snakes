@@ -51,6 +51,7 @@ class WalletAdjustmentInput(BaseModel):
     amount_cents: int = Field(strict=True, ge=-MAX_DEPOSIT_CENTS, le=MAX_DEPOSIT_CENTS)
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=400)]
     idempotency_key: UUID
+    balance_type: Literal["cash", "bonus"] = "cash"
 
 
 async def core_config(db: AsyncSession) -> dict:
@@ -408,11 +409,14 @@ async def admin_users(
     users = []
     for user, wallet in rows:
         balance = wallet.balance_micros if wallet else 0
+        bonus = wallet.bonus_balance_micros if wallet else 0
         hosted = wallet.hosted_deposit_micros if wallet else 0
         users.append({
             "id": user.id, "snk_id": user.snk_id, "email": user.email, "phone": user.phone,
             "display_name": user.display_name, "role": user.role, "balance_micros": balance,
             "balance": display_money(balance), "hosted_deposit_micros": hosted,
+            "bonus_balance_micros": bonus, "bonus_balance": display_money(bonus),
+            "playable_balance_micros": balance + bonus,
             "hosted_deposit_balance": display_money(hosted), "created_at": user.created_at,
         })
     return {"users": users, "total": total}
@@ -448,27 +452,37 @@ async def adjust_wallet(user_id: str, payload: WalletAdjustmentInput, admin: Use
     key_material = f"{admin.id}:{user_id}:{payload.idempotency_key}".encode()
     key = f"admin-wallet:{sha256(key_material).hexdigest()}"
 
-    async def work(db: AsyncSession) -> int:
+    async def work(db: AsyncSession) -> dict:
         wallet = await locked_wallet(db, user_id)
         existing = await db.scalar(select(LedgerEntry).where(LedgerEntry.idempotency_key == key))
         if existing is not None:
             details = existing.details or {}
-            if existing.amount_micros != amount_micros or details.get("reason") != payload.reason:
+            if (existing.amount_micros != amount_micros or details.get("reason") != payload.reason
+                    or details.get("balance_type", "cash") != payload.balance_type):
                 raise HTTPException(409, "مفتاح الطلب مستخدم لتعديل مختلف")
-            return details["balance_micros"]
+            return {
+                "balance_micros": wallet.balance_micros,
+                "bonus_balance_micros": wallet.bonus_balance_micros,
+            }
 
-        balance = wallet.balance_micros + amount_micros
+        field = "bonus_balance_micros" if payload.balance_type == "bonus" else "balance_micros"
+        balance = getattr(wallet, field) + amount_micros
         if balance < 0:
             raise HTTPException(409, "الرصيد غير كافٍ لهذا التعديل")
-        wallet.balance_micros = balance
-        if mode == "live" and amount_micros > 0:
+        setattr(wallet, field, balance)
+        if payload.balance_type == "cash" and mode == "live" and amount_micros > 0:
             user = await db.get(User, user_id)
             await activate_funded_account(db, user, amount_micros)
-        details = {"reason": payload.reason, "balance_micros": balance, "admin_id": admin.id}
-        add_ledger(db, user_id=user_id, kind="admin_wallet_adjustment", amount_micros=amount_micros, key=key, details=details, mode=mode)
+        balances = {"balance_micros": wallet.balance_micros, "bonus_balance_micros": wallet.bonus_balance_micros}
+        details = {"reason": payload.reason, **balances, "balance_type": payload.balance_type, "admin_id": admin.id}
+        add_ledger(db, user_id=user_id, kind="admin_wallet_adjustment", amount_micros=amount_micros,
+                   bonus_amount_micros=amount_micros if payload.balance_type == "bonus" else 0,
+                   key=key, details=details, mode=mode)
         db.add(AuditEvent(actor_user_id=admin.id, action=f"wallet.adjust_{mode}", target_type="wallet", target_id=user_id,
                           details={**details, "amount_micros": amount_micros, "idempotency_key": key}))
-        return balance
+        return balances
 
-    balance = await run_transaction(work)
-    return {"user_id": user_id, "balance_micros": balance, "balance": display_money(balance), "amount_micros": amount_micros}
+    balances = await run_transaction(work)
+    return {"user_id": user_id, **balances, "balance": display_money(balances["balance_micros"]),
+            "bonus_balance": display_money(balances["bonus_balance_micros"]),
+            "amount_micros": amount_micros, "balance_type": payload.balance_type}

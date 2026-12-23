@@ -6,6 +6,7 @@ import NextImage from "next/image";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Bell, ChartNoAxesColumnIncreasing, ChevronsLeft, ClipboardList, Crown, Gamepad2, Gift, House, Mail, Menu, MessageSquareMore, Palette, Plus, Settings, Star, Trophy, UserRound, Users, Wallet, Wrench } from "lucide-react";
 import { balanceNotice, dollars, money, releaseRequest, releaseTiers, RequestError, requestMessage, type Account, type WalletData } from "@/lib/release-api";
+import { walletBalances } from "@/lib/wallet-balances";
 import { arenaSound, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
 import { ReleaseSnakeDesigner } from "./release-extras";
 import { ReleaseChallengeSetup } from "./release-challenge-setup";
@@ -120,6 +121,7 @@ function Panel({ children, title, icon, onHome, action }: { children: ReactNode;
 type OpenPage = (path: string) => void;
 
 function LobbyHeader({ account, onOpen, menu, onSettings }: { account: Account | null; onOpen: OpenPage; menu?: { expanded: boolean; toggle: () => void }; onSettings?: boolean }) {
+  const balances = account ? walletBalances(account.wallet) : null;
   return <header className="release-lobby-header" dir="ltr">
       {menu ? <button type="button" className="release-icon-button release-page-menu" aria-label="أقسام اللعبة"
         aria-expanded={menu.expanded} aria-controls="release-profile-nav" onClick={menu.toggle}><Menu /></button> : <button type="button" className="release-player-chip" onClick={() => onOpen("/profile")} aria-label="الملف الشخصي">
@@ -130,8 +132,8 @@ function LobbyHeader({ account, onOpen, menu, onSettings }: { account: Account |
         <strong>SNICK<span>Z</span></strong><span className="release-lobby-emblem" aria-hidden="true" />
       </div>
       <div className="release-header-actions">
-        <button type="button" className="release-balance-chip" aria-label={account ? `المحفظة، ${money(account.wallet.balance_micros)}${account.mode === "live" ? "" : " تجريبي"}` : "المحفظة"} onClick={() => onOpen("/wallet")}>
-          <Wallet aria-hidden="true" /><bdi>{account ? money(account.wallet.balance_micros) : "—"}</bdi><span><Plus aria-hidden="true" /></span>
+        <button type="button" className="release-balance-chip" aria-label={account ? `المحفظة، نقدي ${money(balances?.cash ?? 0)}، رصيد لعب غير قابل للسحب ${money(balances?.bonus ?? 0)}` : "المحفظة"} onClick={() => onOpen("/wallet")}>
+          <Wallet aria-hidden="true" /><div className="release-balance-split"><small>نقدي <bdi>{balances ? money(balances.cash) : "—"}</bdi></small><small>رصيد لعب <bdi>{balances ? money(balances.bonus) : "—"}</bdi></small></div><span><Plus aria-hidden="true" /></span>
         </button>
         <button type="button" className="release-icon-button" aria-label="إعدادات الإشعارات" onClick={() => onOpen("/settings")}><Bell /></button>
         <button type="button" className="release-icon-button" aria-label="الدعوات والإحالات" onClick={() => onOpen("/referrals")}><Mail /></button>

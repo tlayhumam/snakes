@@ -243,9 +243,14 @@ def user_payload(user: User, wallet: Wallet) -> dict:
 
 
 def wallet_payload(wallet: Wallet) -> dict:
+    bonus = wallet.bonus_balance_micros
     return {
         "balance_micros": wallet.balance_micros,
         "balance": display_money(wallet.balance_micros),
+        "withdrawable_balance_micros": wallet.balance_micros,
+        "bonus_balance_micros": bonus,
+        "bonus_balance": display_money(bonus),
+        "playable_balance_micros": wallet.balance_micros + bonus,
         **hosted_balance_payload(wallet),
         "locked_micros": wallet.locked_micros,
         "tickets": {"1": wallet.tickets_1, "10": wallet.tickets_10, "100": wallet.tickets_100},
@@ -285,7 +290,15 @@ async def wallet_history(user: User = Depends(current_user), db: AsyncSession = 
     entries = (await db.execute(select(LedgerEntry).where(
         LedgerEntry.user_id == user.id, LedgerEntry.amount_micros != 0,
     ).order_by(LedgerEntry.created_at.desc()).limit(50))).scalars().all()
-    return {"wallet": wallet_payload(wallet), "entries": [{"id": row.id, "kind": row.kind, "amount_micros": row.amount_micros, "amount": display_money(row.amount_micros), "created_at": row.created_at} for row in entries]}
+    return {"wallet": wallet_payload(wallet), "entries": [{
+        "id": row.id, "kind": row.kind, "amount_micros": row.amount_micros,
+        "bonus_amount_micros": row.bonus_amount_micros,
+        "cash_amount_micros": row.amount_micros - row.bonus_amount_micros,
+        "balance_type": "cash" if row.bonus_amount_micros == 0 else (
+            "bonus" if row.bonus_amount_micros == row.amount_micros else "mixed"
+        ),
+        "amount": display_money(row.amount_micros), "created_at": row.created_at,
+    } for row in entries]}
 
 
 @app.get("/api/leaderboard")
@@ -294,6 +307,7 @@ async def leaderboard(_: User = Depends(current_user), db: AsyncSession = Depend
         select(
             Participant.user_id,
             func.sum(Participant.earnings_micros).label("earnings"),
+            func.sum(Participant.bonus_earnings_micros).label("bonus_earnings"),
             func.sum(Participant.kills).label("kills"),
             func.sum(case((
                 Participant.state.in_(["survived", "cashed_out"]), Participant.round_score_micros,
@@ -305,18 +319,20 @@ async def leaderboard(_: User = Depends(current_user), db: AsyncSession = Depend
         .subquery()
     )
     rows = (await db.execute(
-        select(User.snk_id, User.display_name, totals.c.kills, totals.c.earnings, totals.c.score, SnakeProfile)
+        select(User.snk_id, User.display_name, totals.c.kills, totals.c.earnings,
+               totals.c.bonus_earnings, totals.c.score, SnakeProfile)
         .join(totals, totals.c.user_id == User.id)
         .outerjoin(SnakeProfile, SnakeProfile.user_id == User.id)
-        .order_by(totals.c.earnings.desc(), totals.c.kills.desc(), User.id)
+        .order_by((totals.c.earnings - totals.c.bonus_earnings).desc(), totals.c.kills.desc(), User.id)
         .limit(5)
     )).all()
     return {"rows": [
         {
             "rank": rank, "snk_id": snk_id, "display_name": name, "kills": int(kill_count),
             "earnings_micros": int(total), "round_score_micros": int(banked_score), "snake": snake_payload(profile),
+            "bonus_earnings_micros": int(bonus_total), "withdrawable_earnings_micros": int(total - bonus_total),
         }
-        for rank, (snk_id, name, kill_count, total, banked_score, profile) in enumerate(rows, start=1)
+        for rank, (snk_id, name, kill_count, total, bonus_total, banked_score, profile) in enumerate(rows, start=1)
     ]}
 
 
@@ -463,7 +479,9 @@ async def join_vs_challenge(challenge_id: str, payload: VsChallengeJoinInput, us
 async def referrals(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
     referred = (await db.execute(select(User).where(User.referred_by_id == user.id))).scalars().all()
     commission = (await db.execute(select(func.coalesce(func.sum(ReferralReward.amount_micros), 0)).where(ReferralReward.referrer_id == user.id, ReferralReward.kind == "commission"))).scalar_one()
-    return {"code": user.referral_code, "total": len(referred), "active": sum(1 for item in referred if item.referral_activated_at), "commission_micros": commission, "commission": display_money(commission)}
+    return {"code": user.referral_code, "total": len(referred), "active": sum(1 for item in referred if item.referral_activated_at),
+            "commission_micros": commission, "commission": display_money(commission),
+            "bonus_commission_micros": commission, "withdrawable_commission_micros": 0}
 
 
 def snake_payload(profile: SnakeProfile | None, *, include_design: bool = False) -> dict:
@@ -497,16 +515,18 @@ async def read_profile(response: Response, user: User = Depends(current_user), d
         func.count(Participant.id),
         func.coalesce(func.sum(Participant.kills), 0),
         func.coalesce(func.sum(Participant.earnings_micros), 0),
+        func.coalesce(func.sum(Participant.bonus_earnings_micros), 0),
         func.count(case((completed, Participant.id))),
         func.count(case((completed & (Participant.state == "survived"), Participant.id))),
         func.count(case((completed & (Participant.state == "cashed_out"), Participant.id))),
         func.coalesce(func.sum(case((completed, round_time_seconds(db)), else_=0)), 0),
     ))
-    rounds_played, kills, earnings_micros, completed_rounds, survived_rounds, cashed_out_rounds, elapsed = round_stats.one()
+    rounds_played, kills, earnings_micros, bonus_earnings_micros, completed_rounds, survived_rounds, cashed_out_rounds, elapsed = round_stats.one()
     recent_rounds = (await db.execute(
         own_rounds.with_only_columns(
             Round.id, Round.tier_cents, Round.started_at, Round.ended_at,
             Participant.state, Participant.kills, Participant.round_score_micros, Participant.earnings_micros,
+            Participant.bonus_round_score_micros, Participant.bonus_earnings_micros,
         )
         .where(
             Round.state.in_(["complete", "voided"]), Round.ended_at.is_not(None),
@@ -524,6 +544,8 @@ async def read_profile(response: Response, user: User = Depends(current_user), d
             "rounds_played": rounds_played,
             "kills": int(kills),
             "earnings_micros": int(earnings_micros),
+            "bonus_earnings_micros": int(bonus_earnings_micros),
+            "withdrawable_earnings_micros": int(earnings_micros - bonus_earnings_micros),
             "earnings": display_money(int(earnings_micros)),
             "completed_rounds": completed_rounds,
             "survived_rounds": survived_rounds,
@@ -535,8 +557,9 @@ async def read_profile(response: Response, user: User = Depends(current_user), d
                 "id": rid, "tier_cents": tier, "started_at": started_at.replace(tzinfo=timezone.utc),
                 "ended_at": ended_at.replace(tzinfo=timezone.utc), "outcome": outcome, "kills": kills,
                 "round_score_micros": score, "earnings_micros": earnings,
+                "bonus_round_score_micros": bonus_score, "bonus_earnings_micros": bonus_earnings,
             }
-            for rid, tier, started_at, ended_at, outcome, kills, score, earnings in recent_rounds
+            for rid, tier, started_at, ended_at, outcome, kills, score, earnings, bonus_score, bonus_earnings in recent_rounds
         ],
     }
 
@@ -564,9 +587,9 @@ async def save_settings(payload: SettingsInput, user: User = Depends(current_use
 @app.get("/api/admin/metrics")
 async def admin_metrics(_: User = Depends(admin_user), db: AsyncSession = Depends(get_db)) -> dict:
     rounds_by_tier = (await db.execute(select(Round.tier_cents, func.count(Round.id)).group_by(Round.tier_cents))).all()
-    platform = (await db.execute(select(func.coalesce(func.sum(LedgerEntry.amount_micros), 0)).where(LedgerEntry.user_id.is_(None)))).scalar_one()
+    platform = (await db.execute(select(func.coalesce(func.sum(LedgerEntry.amount_micros - LedgerEntry.bonus_amount_micros), 0)).where(LedgerEntry.user_id.is_(None)))).scalar_one()
     payouts = (await db.execute(
-        select(func.coalesce(func.sum(LedgerEntry.amount_micros), 0))
+        select(func.coalesce(func.sum(LedgerEntry.amount_micros - LedgerEntry.bonus_amount_micros), 0))
         .where(LedgerEntry.kind.in_(["kill_reward", "bot_kill_reward", "round_cashout", "round_winner_payout"]))
     )).scalar_one()
     active = (await db.execute(select(func.count(Round.id)).where(Round.state == "running"))).scalar_one()
@@ -722,10 +745,11 @@ async def game_socket(websocket: WebSocket, tier_cents: int) -> None:
                     })
                     continue
                 try:
-                    consumed, balance_micros = await room.activate_power(participant.id, code, request_id, held=held)
+                    consumed, balance_micros, bonus_balance_micros = await room.activate_power(participant.id, code, request_id, held=held)
                     await websocket.send_json({
                         "type": "power.activated", "code": code, "request_id": request_id, "consumed": consumed,
                         "price_micros": ARENA_POWER_PRICES_MICROS[code], "balance_micros": balance_micros,
+                        "bonus_balance_micros": bonus_balance_micros,
                     })
                 except HTTPException as exc:
                     await websocket.send_json({

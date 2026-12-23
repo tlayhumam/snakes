@@ -20,6 +20,21 @@ Rounds seat up to 30 human players. Matchmaking waits for at least five players 
 
 Players bank collected stars by surviving the five-second cash-out or becoming the last survivor before the round expires. The last survivor receives a ten-second collection countdown with normal movement and existing wall/disconnect rules. This countdown can extend beyond the normal round timer; completion banks only the stars actually collected. Pre-existing cash-outs finish through their original five-second path. At round closure, the game fund receives the portion of the bounty pool that was never banked.
 
+## Cash and play-only credit
+
+`wallets.balance_micros` is withdrawable cash, including confirmed deposits. `bonus_balance_micros` is promotional credit usable for entries and purchases. Roulette currency prizes, welcome tickets and referral rewards do not create withdrawable cash. Withdrawal quotes and reservations use only cash; the server never uses promotional credit to make up a withdrawal shortfall.
+
+Entries consume tickets first, then promotional credit, then cash. A mixed entry divides both its bounty and platform share proportionally. Every star carries a total value and a promotional component. Collection and subsequent deaths preserve both components, including integer remainders. Successful cash-out or last-survivor settlement credits each component to its original wallet type. Interrupted-round refunds restore their original funding types. Promotional face values are reported separately from cash revenue and payouts. Admin wallet adjustments select `balance_type: cash | bonus`; promotional adjustments do not activate deposit-only tiers.
+
+Migration `0009_play_credit` adds zero-valued source columns without reclassifying money. The explicit one-time legacy backfill is intended only for the reviewed launch state where the confirmed depositors have not spent their deposits. Stop the API and payout worker, verify a database backup, and make sure no rounds or withdrawal holds remain before running it. The command rejects unknown or inconsistent financial history.
+
+```bash
+python -m app.play_credit_migration plan --expected-cash-micros 10000000
+python -m app.play_credit_migration apply --expected-cash-micros 10000000 --digest REVIEWED_PLAN_DIGEST --backup-ref VERIFIED_BACKUP_REFERENCE
+```
+
+The backfill verifies provider deposit records against their ledger and settlement audits, reconciles every wallet, and preserves only verified unspent deposits as cash. It classifies other legacy funds and arena value as promotional credit, normalizes deposit-only tier eligibility, and records the reviewed digest and backup reference. Retries are idempotent. Complete the backfill before accepting traffic with the new application. After any promotional activity, do not roll back to application code that treats all game value as cash or drop the provenance columns.
+
 ## Signup verification
 
 Create a Cloudflare Turnstile widget for the hostname in `FRONTEND_ORIGIN`. Set `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` together in the API environment, then restart the API. The signup form uses the `signup` action. The API verifies that action and hostname with Siteverify before it creates an account or grants any rewards. Keep the secret key on the server. Leave both keys unset for local development without verification.

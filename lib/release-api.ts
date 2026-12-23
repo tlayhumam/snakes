@@ -89,6 +89,8 @@ export type Account = {
 
 export type WalletData = {
   balance_micros: number;
+  bonus_balance_micros?: number;
+  playable_balance_micros?: number;
   hosted_deposit_micros: number;
   locked_micros: number;
   permanent_score_micros: number;

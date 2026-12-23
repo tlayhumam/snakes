@@ -326,3 +326,9 @@
 
 .adm-activity-payout-reference { display: grid; gap: 7px; color: var(--adm-muted); font-size: .85rem; }
 .adm-activity-payout-reference input { width: 100%; min-height: 42px; padding: 8px 10px; border: 1px solid var(--adm-border); border-radius: 8px; background: var(--adm-surface); color: var(--adm-text); }
+
+.adm-bonus-value { display: block; color: #b9d1ff; font-size: .77rem; line-height: 1.5; }
+.adm-activity-amount { display: grid; gap: 3px; justify-items: end; }
+.adm-activity-amount > small { color: #b6b7c0; font-size: .7rem; }
+.adm-activity-amount > small.adm-bonus-value { color: #b9d1ff; }
+.adm-activity-adjustment select { width: 100%; min-height: 42px; padding: 7px 10px; border: 1px solid #44434b; border-radius: 8px; background: #101113; color: #f5f2ea; }

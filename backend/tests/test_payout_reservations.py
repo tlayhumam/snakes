@@ -126,3 +126,46 @@ def test_payout_input_rejects_authoritative_fields_and_normalizes_network_addres
             WithdrawalQuoteInput(**{"amount_cents":500, "currency":"LTC", "address":"wallet-address", **changed})
     with pytest.raises(ValidationError):
         WithdrawalInput(amount_cents=500, method="coinpayments", quote_id=uuid4(), idempotency_key=uuid4(), balance_micros=100_000_000)
+
+
+async def test_play_credit_cannot_fund_an_automated_withdrawal_even_with_a_valid_quote(reservation):
+    database, db, user, wallet, _ = reservation
+    wallet.balance_micros = 4_999_999
+    wallet.bonus_balance_micros = 100_000_000
+    quote = issue_quote(database)
+    with pytest.raises(HTTPException) as insufficient:
+        await economy.create_withdrawal(db, user, 500, "coinpayments", request_key=str(uuid4()), quote_id=quote.id)
+    assert insufficient.value.status_code == 409
+    assert (wallet.balance_micros, wallet.bonus_balance_micros, wallet.locked_micros) == (4_999_999, 100_000_000, 0)
+    assert not database.scalars(select(Withdrawal)).all()
+    assert not database.scalars(select(LedgerEntry)).all()
+
+
+async def test_cash_reservation_and_retry_never_touch_play_credit(reservation):
+    database, db, user, wallet, _ = reservation
+    wallet.balance_micros = 5_000_000
+    wallet.bonus_balance_micros = 100_000_000
+    quote = issue_quote(database)
+    key = str(uuid4())
+    first = await economy.create_withdrawal(db, user, 500, "coinpayments", request_key=key, quote_id=quote.id)
+    retry = await economy.create_withdrawal(db, user, 500, "coinpayments", request_key=key, quote_id=quote.id)
+    assert first.id == retry.id
+    assert (wallet.balance_micros, wallet.bonus_balance_micros, wallet.locked_micros) == (0, 100_000_000, 5_000_000)
+    entries = database.scalars(select(LedgerEntry)).all()
+    assert len(entries) == 1 and entries[0].bonus_amount_micros == 0
+
+
+async def test_quote_rejects_credit_without_contacting_payment_provider(reservation, monkeypatch):
+    from app import payouts
+
+    _, db, user, wallet, _ = reservation
+    wallet.balance_micros = 0
+    wallet.bonus_balance_micros = 100_000_000
+    monkeypatch.setattr(payouts, "automatic_enabled", lambda: True)
+    monkeypatch.setattr(payouts, "policy", AsyncMock(return_value=(500, 0, True)))
+    provider = AsyncMock(side_effect=AssertionError("No provider call should occur for ineligible credit"))
+    monkeypatch.setattr(payouts, "catalog", provider)
+    with pytest.raises(HTTPException) as insufficient:
+        await payouts.make_quote(db, user, WithdrawalQuoteInput(amount_cents=500, currency="LTC", address="wallet-address"))
+    assert insufficient.value.status_code == 409
+    provider.assert_not_awaited()

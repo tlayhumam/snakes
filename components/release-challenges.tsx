@@ -2,6 +2,7 @@
 
 import { ArrowUpRight, BarChart3, Crown, Eye, History, LockKeyhole, Mic, Target, Trophy } from "lucide-react";
 import { useEffect, useState, type CSSProperties } from "react";
+import { splitRoundValue } from "@/lib/wallet-balances";
 import { money, releaseRequest, requestMessage, type Account } from "@/lib/release-api";
 
 type Challenger = {
@@ -10,6 +11,7 @@ type Challenger = {
   display_name: string;
   kills: number;
   earnings_micros: number;
+  bonus_earnings_micros?: number;
   round_score_micros: number;
   snake?: { primary: string };
 };
@@ -39,7 +41,7 @@ function RankDetails({ player, isOwnPlayer, onLeaderboard }: { player: Challenge
       <div><dt><BarChart3 aria-hidden="true" />النقاط</dt><dd><bdi>{counts.format(player.round_score_micros / 1_000_000)}</bdi></dd></div>
     </dl>
     <div className="rel-celebrity-demo">
-      <p>مكاسب الجولات التجريبية <bdi>{money(player.earnings_micros)}</bdi></p>
+      <p>مكاسب نقدية <bdi>{money(splitRoundValue(player.earnings_micros, player.bonus_earnings_micros).cash)}</bdi> · رصيد لعب <bdi>{money(player.bonus_earnings_micros ?? 0)}</bdi></p>
       <small>{demoNotice}</small>
     </div>
     <button className="rel-celebrity-full-ranking" type="button" onClick={onLeaderboard}>عرض المتصدرين<ArrowUpRight aria-hidden="true" /></button>
@@ -108,7 +110,7 @@ export function ReleaseChallenges({ account, onOpen, onShowSetup }: ChallengePro
               <span className="rel-celebrity-row-avatar"><RankedAvatar player={player} /><b aria-label={`المركز ${player.rank}`}>{player.rank}</b></span>
               <span className="rel-celebrity-row-player" dir="rtl">
                 <strong><bdi>{player.display_name}</bdi></strong>
-                <span><Target aria-hidden="true" />{counts.format(player.kills)} إقصاء <span aria-hidden="true">·</span> <bdi>{money(player.earnings_micros)}</bdi></span>
+                <span><Target aria-hidden="true" />{counts.format(player.kills)} إقصاء <span aria-hidden="true">·</span> <bdi>{money(splitRoundValue(player.earnings_micros, player.bonus_earnings_micros).cash)} نقدي</bdi>{(player.bonus_earnings_micros ?? 0) > 0 && <small className="rel-player-bonus">رصيد لعب {money(player.bonus_earnings_micros ?? 0)}</small>}</span>
               </span>
               <span className="rel-celebrity-row-action" dir="rtl"><Eye aria-hidden="true" />التفاصيل</span>
             </button>

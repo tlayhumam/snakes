@@ -134,6 +134,7 @@ async def test_profile_history_and_leaderboard_use_recorded_round_results():
         assert profile["stats"] == {
             "rounds_played": 24, "completed_rounds": 23, "survived_rounds": 21, "cashed_out_rounds": 1,
             "round_time_seconds": 23 * 60, "kills": 5, "earnings_micros": 9_000, "earnings": "$0.009",
+            "bonus_earnings_micros": 0, "withdrawable_earnings_micros": 9_000,
         }
         recent = profile["recent_rounds"]
         assert [row["id"] for row in recent] == [f"round-{index}" for index in range(22, 2, -1)]
@@ -216,4 +217,6 @@ async def test_roulette_catalog_matches_weighted_spin_and_returns_authoritative_
         spin = await main.roulette(player)
         assert catalog["rewards"][2] == {"reward_type": spin["reward_type"], "reward_value": spin["reward_value"]}
         assert spin["wallet"]["spins"] == spin["spins_remaining"] == 1
-        assert spin["wallet"]["balance_micros"] == 1_050_000
+        assert spin["wallet"]["balance_micros"] == 1_000_000
+        assert spin["wallet"]["bonus_balance_micros"] == 50_000
+        assert spin["wallet"]["playable_balance_micros"] == 1_050_000

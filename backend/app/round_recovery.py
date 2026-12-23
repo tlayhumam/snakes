@@ -33,10 +33,14 @@ async def void_interrupted_round(db: AsyncSession, round_id: str) -> bool:
             continue
         wallet = await locked_wallet(db, participant.user_id)
         for entry in by_user.pop(participant.user_id, []):
-            wallet.balance_micros -= entry.amount_micros
+            bonus_refund = -entry.bonus_amount_micros
+            cash_refund = -entry.amount_micros - bonus_refund
+            wallet.balance_micros += cash_refund
+            wallet.bonus_balance_micros += bonus_refund
             add_ledger(
                 db, user_id=participant.user_id, kind="round_void_refund",
                 amount_micros=-entry.amount_micros, key=f"void-refund:{entry.id}",
+                bonus_amount_micros=bonus_refund,
                 round_id=round_id, details={"source_entry": entry.id}, mode=row.mode,
             )
         if participant.entry_source == "ticket":
@@ -45,15 +49,24 @@ async def void_interrupted_round(db: AsyncSession, round_id: str) -> bool:
         if participant.state != "cashed_out":
             participant.state = "voided"
             participant.round_score_micros = 0
+            participant.bonus_round_score_micros = 0
 
     await db.flush()
-    net = int(await db.scalar(
-        select(func.coalesce(func.sum(LedgerEntry.amount_micros), 0))
-        .where(LedgerEntry.round_id == round_id)
-    ))
+    net, bonus_net = (await db.execute(select(
+        func.coalesce(func.sum(LedgerEntry.amount_micros), 0),
+        func.coalesce(func.sum(LedgerEntry.bonus_amount_micros), 0),
+    ).where(LedgerEntry.round_id == round_id))).one()
+    cash_adjustment = int(bonus_net - net)
+    bonus_adjustment = -int(bonus_net)
+    # A void can reverse a bonus grant while charging the fund for a completed cash payout.
     add_ledger(
-        db, user_id=None, kind="round_void_reconciliation", amount_micros=-net,
+        db, user_id=None, kind="round_void_reconciliation", amount_micros=cash_adjustment,
         key=f"void-fund:{round_id}", round_id=round_id,
+        details={"reason": "interrupted_round"}, mode=row.mode,
+    )
+    add_ledger(
+        db, user_id=None, kind="round_void_reconciliation", amount_micros=bonus_adjustment,
+        bonus_amount_micros=bonus_adjustment, key=f"void-bonus-fund:{round_id}", round_id=round_id,
         details={"reason": "interrupted_round"}, mode=row.mode,
     )
     row.state = "voided"

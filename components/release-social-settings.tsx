@@ -7,7 +7,7 @@ import { isCrashVibrationEnabled, saveCrashVibration } from "@/lib/crash-vibrati
 import { money, releaseRequest, requestMessage, type Account } from "@/lib/release-api";
 import { readAudioPreferences, saveAudioPreferences } from "@/lib/release-audio";
 
-type ReferralStats = { code: string; total: number; active: number; commission_micros: number };
+type ReferralStats = { code: string; total: number; active: number; commission_micros: number; bonus_commission_micros?: number };
 
 export function ReleaseReferrals({ account }: { account: Account }) {
   const [stats, setStats] = useState<ReferralStats | null>(null);
@@ -64,7 +64,7 @@ export function ReleaseReferrals({ account }: { account: Account }) {
           <ChevronRight className="rel-referrals-chevron" aria-hidden="true" />
           <div dir="rtl"><span className="release-reward-art" data-art="chest" aria-hidden="true" /><strong>٥ تذاكر + ٥ لفات</strong><small>عند تفعيل الإحالة</small></div>
           <ChevronRight className="rel-referrals-chevron" aria-hidden="true" />
-          <div dir="rtl"><span className="release-reward-art" data-art="crown" aria-hidden="true" /><strong>٢٠٪ عمولة</strong><small>من حصة سنيكس المؤهّلة</small></div>
+          <div dir="rtl"><span className="release-reward-art" data-art="crown" aria-hidden="true" /><strong>٢٠٪ عمولة رصيد لعب</strong><small>من حصة سنيكس المؤهّلة · غير قابلة للسحب</small></div>
         </div>
       </div>
       <p className="rel-referrals-notice" role="status">{notice}</p>
@@ -74,7 +74,7 @@ export function ReleaseReferrals({ account }: { account: Account }) {
       <dl dir="ltr">
         <div><Users aria-hidden="true" /><dt>إجمالي الأصدقاء</dt><dd>{stats?.total ?? "—"}</dd></div>
         <div><CircleCheck aria-hidden="true" /><dt>إحالات نشطة</dt><dd>{stats?.active ?? "—"}</dd></div>
-        <div><Gift aria-hidden="true" /><dt>{account.mode === "live" ? "العمولة" : "العمولة التجريبية"}</dt><dd>{stats ? money(stats.commission_micros) : "—"}</dd></div>
+        <div><Gift aria-hidden="true" /><dt>رصيد لعب من العمولة</dt><dd>{stats ? money(stats.bonus_commission_micros ?? stats.commission_micros) : "—"}</dd></div>
       </dl>
     </div>
   </section>;

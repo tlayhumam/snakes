@@ -7,12 +7,15 @@ import {
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { balanceNotice, dollars, money, releaseRequest, requestMessage, type Account } from "@/lib/release-api";
 
+import { splitRoundValue } from "@/lib/wallet-balances";
+
 type PlayerPageProps = { account: Account; onOpen: (href: string) => void };
 
 type ProfileStats = {
   rounds_played: number;
   kills: number;
   earnings_micros: number;
+  bonus_earnings_micros?: number;
   survived_rounds?: number;
   completed_rounds?: number;
   cashed_out_rounds?: number;
@@ -27,6 +30,7 @@ type RecentRound = {
   kills: number;
   round_score_micros: number;
   earnings_micros: number;
+  bonus_earnings_micros?: number;
 };
 
 type Profile = Omit<Account, "wallet"> & {
@@ -41,6 +45,7 @@ type RankingRow = {
   display_name: string;
   kills: number;
   earnings_micros: number;
+  bonus_earnings_micros?: number;
   snake?: { primary: string; secondary: string; pattern: string };
 };
 
@@ -130,7 +135,7 @@ function ProfileSummary({ stats, onViewAchievements }: { stats: ProfileStats; on
       <Stat framed icon={Swords} label="الجولات التي لعبتها" value={numbers.format(stats.rounds_played)} />
       <Stat framed icon={Target} label="نسبة النجاة" value={survivalRate} />
       <Stat framed icon={Clock3} label="إجمالي مدة الجولات" value={stats.round_time_seconds === undefined ? "—" : durationLabel(stats.round_time_seconds)} />
-      <Stat framed icon={Gem} label="إجمالي المكاسب" value={money(stats.earnings_micros)} />
+      <Stat framed icon={Gem} label="المكاسب النقدية / رصيد اللعب" value={<>{money(splitRoundValue(stats.earnings_micros, stats.bonus_earnings_micros).cash)}<small className="rel-player-bonus">رصيد لعب {money(stats.bonus_earnings_micros ?? 0)}</small></>} />
     </div>
     <aside className="rel-profile-badges rel-player-metal" dir="rtl" aria-label="أوسمتي">
       <h2>أوسمتي</h2>
@@ -158,14 +163,14 @@ function ProfileHistory({ rounds }: { rounds: RecentRound[] }) {
   if (!rounds.length) return <div className="rel-player-page-status" dir="rtl">ستظهر هنا نتائج جولاتك بعد انتهائها.</div>;
   return <div className="rel-profile-history" dir="rtl">
     <table>
-      <thead><tr><th scope="col">الموعد</th><th scope="col">الفئة</th><th scope="col">النتيجة</th><th scope="col">الإقصاءات</th><th scope="col">النقاط</th><th scope="col">المكاسب</th></tr></thead>
+      <thead><tr><th scope="col">الموعد</th><th scope="col">الفئة</th><th scope="col">النتيجة</th><th scope="col">الإقصاءات</th><th scope="col">النقاط</th><th scope="col">النقد / رصيد اللعب</th></tr></thead>
       <tbody>{rounds.map(round => <tr key={round.id}>
         <td><time dateTime={round.ended_at}>{dateTime.format(new Date(round.ended_at))}</time></td>
         <td><bdi>{dollars(round.tier_cents)}</bdi></td>
         <td><span className="rel-profile-outcome" data-outcome={round.outcome}>{roundOutcomes[round.outcome]}</span></td>
         <td><bdi>{numbers.format(round.kills)}</bdi></td>
         <td><bdi>{numbers.format(round.round_score_micros / 1_000_000)}</bdi></td>
-        <td><bdi>{money(round.earnings_micros)}</bdi></td>
+        <td><bdi>{money(splitRoundValue(round.earnings_micros, round.bonus_earnings_micros).cash)}</bdi> نقدي{(round.bonus_earnings_micros ?? 0) > 0 && <small className="rel-player-bonus">رصيد لعب <bdi>{money(round.bonus_earnings_micros ?? 0)}</bdi></small>}</td>
       </tr>)}</tbody>
     </table>
   </div>;
@@ -249,21 +254,21 @@ export function ReleaseWinners({ account }: { account: Account }) {
         return <li className="rel-winners-podium-place" key={index} data-rank={index + 1} data-occupied={Boolean(row)} style={row ? standingAccent(row) : undefined}>
           <div className="rel-winners-standard" aria-hidden="true"><span>{index === 0 ? <Crown /> : <Trophy />}</span></div>
           <div className="rel-winners-podium-name rel-player-metal">
-            {row ? <><strong><bdi>{row.display_name}</bdi></strong><bdi>{money(row.earnings_micros)}</bdi></> : <span>بانتظار لاعب</span>}
+            {row ? <><strong><bdi>{row.display_name}</bdi></strong><bdi>{money(splitRoundValue(row.earnings_micros, row.bonus_earnings_micros).cash)} نقدي</bdi>{(row.bonus_earnings_micros ?? 0) > 0 && <small className="rel-player-bonus">رصيد لعب <bdi>{money(row.bonus_earnings_micros ?? 0)}</bdi></small>}</> : <span>بانتظار لاعب</span>}
           </div>
         </li>;
       })}
     </ol>}
     <div className="rel-winners-table rel-player-metal" dir="rtl" tabIndex={0} role="region" aria-label="جدول المتصدرين">
       {!rows ? <PageStatus error={error} retry={retry}>جارٍ تحميل الترتيب…</PageStatus> : !rows.length ? <div className="rel-player-page-status"><Trophy aria-hidden="true" /> تظهر النتائج بعد انتهاء أول جولة.</div> : <table>
-        <thead><tr><th scope="col" aria-label="الترتيب">#</th><th scope="col">اللاعب</th><th scope="col">الإقصاءات</th><th scope="col">المكاسب</th></tr></thead>
+        <thead><tr><th scope="col" aria-label="الترتيب">#</th><th scope="col">اللاعب</th><th scope="col">الإقصاءات</th><th scope="col">النقد / رصيد اللعب</th></tr></thead>
         <tbody>{rows.map((row, index) => {
           const rank = row.rank ?? index + 1;
           return <tr key={row.snk_id} data-own={row.snk_id === account.snk_id}>
             <td><span className="rel-winners-rank" data-rank={rank}>{rank <= 3 && <Crown aria-hidden="true" />}<bdi>{rank}</bdi></span></td>
             <th scope="row"><span className="rel-winners-name"><StandingAvatar row={row} /><bdi>{row.display_name}</bdi></span></th>
             <td><bdi>{numbers.format(row.kills)}</bdi></td>
-            <td className="rel-winners-earnings"><bdi>{money(row.earnings_micros)}</bdi></td>
+            <td className="rel-winners-earnings"><bdi>{money(splitRoundValue(row.earnings_micros, row.bonus_earnings_micros).cash)} نقدي</bdi>{(row.bonus_earnings_micros ?? 0) > 0 && <small className="rel-player-bonus">رصيد لعب <bdi>{money(row.bonus_earnings_micros ?? 0)}</bdi></small>}</td>
           </tr>;
         })}</tbody>
       </table>}

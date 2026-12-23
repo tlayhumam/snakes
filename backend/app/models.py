@@ -44,6 +44,8 @@ class Wallet(Base):
     __tablename__ = "wallets"
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     balance_micros: Mapped[int] = mapped_column(BigInteger, default=0)
+    # Cash and deposited money remain withdrawable; promotional credit is play-only.
+    bonus_balance_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     hosted_deposit_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     locked_micros: Mapped[int] = mapped_column(BigInteger, default=0)
     tickets_1: Mapped[int] = mapped_column(Integer, default=3)
@@ -68,6 +70,8 @@ class LedgerEntry(Base):
     kind: Mapped[str] = mapped_column(String(40), index=True)
     mode: Mapped[str] = mapped_column(String(12), default="demo", server_default="demo", index=True)
     amount_micros: Mapped[int] = mapped_column(BigInteger, default=0)
+    # Signed promotional component of amount_micros; the remainder is cash.
+    bonus_amount_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     idempotency_key: Mapped[str] = mapped_column(String(96), unique=True)
     round_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     details: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
@@ -115,11 +119,15 @@ class Participant(Base):
     is_bot: Mapped[bool] = mapped_column(Boolean, default=False)
     entry_source: Mapped[str] = mapped_column(String(20), default="cash")
     bounty_micros: Mapped[int] = mapped_column(BigInteger)
+    bonus_bounty_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     platform_micros: Mapped[int] = mapped_column(BigInteger)
+    bonus_platform_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     state: Mapped[str] = mapped_column(String(20), default="alive")
     kills: Mapped[int] = mapped_column(Integer, default=0)
     earnings_micros: Mapped[int] = mapped_column(BigInteger, default=0)
+    bonus_earnings_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     round_score_micros: Mapped[int] = mapped_column(BigInteger, default=0)
+    bonus_round_score_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     collected_stars: Mapped[int] = mapped_column(Integer, default=0)
     collected_snk_coins: Mapped[int] = mapped_column(Integer, default=0)
     __table_args__ = (UniqueConstraint("round_id", "user_id", name="uq_round_user"),)
@@ -132,6 +140,7 @@ class Kill(Base):
     killer_participant_id: Mapped[str | None] = mapped_column(ForeignKey("participants.id"), nullable=True)
     victim_participant_id: Mapped[str] = mapped_column(ForeignKey("participants.id"), unique=True)
     bounty_micros: Mapped[int] = mapped_column(BigInteger)
+    bonus_bounty_micros: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

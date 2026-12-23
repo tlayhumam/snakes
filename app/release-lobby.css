@@ -400,3 +400,8 @@
   .release-tier { gap: .35cqh; }
   .release-promo small { line-height: 1.08; }
 }
+
+.release-balance-split { display: grid; gap: .3cqh; min-width: 0; text-align: start; }
+.release-balance-split small { display: flex; align-items: baseline; justify-content: space-between; gap: .7cqw; font-size: clamp(7px, 1cqw, 13px); line-height: 1.15; white-space: nowrap; }
+.release-balance-split small bdi { font-size: clamp(9px, 1.35cqw, 19px); }
+.release-balance-split small:last-child { color: #b7d5ff; }

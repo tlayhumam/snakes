@@ -356,3 +356,12 @@
 .funds-payout-quote dt { color: var(--funds-soft); }
 .funds-payout-quote dd { margin: 0; max-width: 62%; color: var(--funds-cream); text-align: end; overflow-wrap: anywhere; }
 .funds-payout-quote .funds-payout-receive :is(dt,dd) { color: #ceeca3; font-weight: 850; }
+
+.funds-balance-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 8px 12px; border: 1px solid #d5ab4d75; border-radius: 10px; background: #0c0b09e8; }
+.funds-balance-split div { display: grid; gap: 4px; text-align: center; }
+.funds-balance-split dt { color: #d7d1bd; font-size: clamp(9px, 2cqh, 14px); }
+.funds-balance-split dd { color: #a9cbff; font-weight: 850; font-size: clamp(13px, 3cqh, 21px); overflow-wrap: anywhere; }
+.funds-balance-split div:last-child dd { color: #ffe4a0; }
+.funds-credit-note { padding-inline: 8px; color: #d6d1c5; font-size: clamp(9px, 1.8cqh, 12px); line-height: 1.5; text-align: center; }
+.funds-record-balances { display: grid; gap: 3px; justify-items: end; }
+.funds-record-balances small { color: #b6d2fb; }

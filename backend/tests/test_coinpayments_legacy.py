@@ -243,6 +243,31 @@ async def test_live_manual_credit_activates_funding_once_and_preserves_audit(leg
     assert database.scalar(select(func.count(AuditEvent.id)).where(AuditEvent.action == "wallet.adjust_live")) == 1
 
 
+async def test_manual_play_credit_is_explicit_idempotent_and_does_not_activate_funding(legacy_app):
+    app, database, _ = legacy_app
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN,
+                                 cookies={COOKIE_NAME: "admin-token"}) as client:
+        path = "/api/admin/users/player/wallet/adjustments"
+        payload = {"amount_cents": 1000, "balance_type": "bonus", "reason": "Promotional play credit",
+                   "idempotency_key": str(uuid4())}
+        first = await client.post(path, json=payload)
+        assert first.status_code == 201
+        assert first.json()["balance_micros"] == 0
+        assert first.json()["bonus_balance_micros"] == 10_000_000
+        assert (await client.post(path, json=payload)).json() == first.json()
+        assert (await client.post(path, json={**payload, "balance_type": "cash"})).status_code == 409
+        wallet = database.get(Wallet, "player")
+        assert (wallet.balance_micros, wallet.bonus_balance_micros) == (0, 10_000_000)
+        assert not database.get(User, "player").has_funded
+        assert database.scalar(select(func.count(ReferralReward.id))) == 0
+        # A debit from cash may not silently take play credit, or vice versa.
+        debit = {**payload, "amount_cents": -1, "balance_type": "cash", "idempotency_key": str(uuid4())}
+        assert (await client.post(path, json=debit)).status_code == 409
+    adjustment = database.scalar(select(LedgerEntry).where(LedgerEntry.kind == "admin_wallet_adjustment"))
+    assert adjustment.amount_micros == adjustment.bonus_amount_micros == 10_000_000
+    assert adjustment.details["balance_type"] == "bonus"
+
+
 async def test_withdrawal_metadata_remains_available_when_deposits_unconfigured(legacy_app, settings, monkeypatch):
     app, database, _ = legacy_app
     monkeypatch.setattr(payment_routes, "get_settings", lambda: settings.model_copy(update={"coinpayments_ipn_secret": None}))

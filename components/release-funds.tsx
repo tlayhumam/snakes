@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowDownToLine, ArrowUpFromLine, Coins, History, Home, List, Wallet, WalletCards } from "lucide-react";
 import { amountInCents, balanceNotice, dollars, operationKey, money, releaseRequest, requestMessage, type Account, type Operation, type WalletData } from "@/lib/release-api";
+import { ledgerBalances, walletBalances } from "@/lib/wallet-balances";
 import { payoutErrorMessage } from "@/lib/payout-display";
 
 type ScreenProps = { account: Account; onHome: () => void };
@@ -28,7 +29,7 @@ type DepositData = {
   min_deposit_cents: number;
   hosted_deposit_micros: number;
 };
-type LedgerRow = { id: string; kind: string; amount_micros: number; created_at: string };
+type LedgerRow = { id: string; kind: string; amount_micros: number; balance_type?: "cash" | "bonus" | "mixed"; bonus_amount_micros?: number; cash_amount_micros?: number; created_at: string };
 type WalletHistory = { wallet: WalletData; entries: LedgerRow[] };
 type WithdrawalRow = { automation?: boolean; provider_withdrawal_id?: string | null; payout_currency?: string | null; payout_amount?: string | null; provider_error?: string | null; id: string; amount_micros: number; status: string; mode: "demo" | "live"; method: PaymentMethod; destination: string | null; payout_reference: string | null; fee_micros?: number; payout_micros?: number; created_at: string };
 type PayoutOptions = {
@@ -99,11 +100,14 @@ function AmountInput({ value, onChange, children, disabled }: { value: string; o
 
 function LedgerList({ rows }: { rows: LedgerRow[] }) {
   if (!rows.length) return <p className="funds-message">لا توجد حركات في المحفظة بعد.</p>;
-  return <ul className="funds-list">{rows.map(row => <li className="funds-record" key={row.id}>
-    {row.amount_micros < 0 ? <ArrowUpFromLine aria-hidden="true" /> : <ArrowDownToLine aria-hidden="true" />}
-    <div><strong>{ledgerNames[row.kind] ?? "حركة في المحفظة"}</strong><time dateTime={row.created_at}>{timestamp(row.created_at)}</time></div>
-    <bdi className={row.amount_micros < 0 ? "negative" : undefined}>{signedMoney(row.amount_micros)}</bdi>
-  </li>)}</ul>;
+  return <ul className="funds-list">{rows.map(row => {
+    const value = ledgerBalances(row);
+    return <li className="funds-record" key={row.id}>
+      {row.amount_micros < 0 ? <ArrowUpFromLine aria-hidden="true" /> : <ArrowDownToLine aria-hidden="true" />}
+      <div><strong>{ledgerNames[row.kind] ?? "حركة في المحفظة"}</strong><time dateTime={row.created_at}>{timestamp(row.created_at)}</time></div>
+      <div className="funds-record-balances"><span>نقدي <bdi className={value.cash < 0 ? "negative" : undefined}>{signedMoney(value.cash)}</bdi></span>{value.bonus !== 0 && <small>رصيد لعب <bdi>{signedMoney(value.bonus)}</bdi></small>}</div>
+    </li>;
+  })}</ul>;
 }
 
 function DepositList({ rows }: { rows: DepositRow[] }) {
@@ -194,7 +198,8 @@ export function ReleaseWallet({ account, onHome }: ScreenProps) {
   const methods = panel === "withdraw" ? deposits?.withdrawal_methods ?? deposits?.methods : deposits?.methods;
   const availableMethods = paymentMethods.filter(item => methods?.[item].available);
   const selectedMethod = availableMethods.includes(method) ? method : availableMethods[0];
-  const balance = history?.wallet.balance_micros ?? account.wallet.balance_micros;
+  const balances = walletBalances(history?.wallet ?? account.wallet);
+  const balance = balances.cash;
 
   const startDeposit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -248,7 +253,7 @@ export function ReleaseWallet({ account, onHome }: ScreenProps) {
     const cents = amountInCents(withdrawAmount);
     if (!automatic || withdrawalPending.current || activity || loading || !selectedCurrency) return;
     if (cents < withdrawalMinimum || cents * 10_000 > balance) {
-      setMessage({ text: cents * 10_000 > balance ? "المبلغ أكبر من الرصيد المتاح." : `أدخل مبلغاً يبدأ من ${dollars(withdrawalMinimum)}.`, tone: "error" });
+      setMessage({ text: cents * 10_000 > balance ? "المبلغ أكبر من الرصيد النقدي القابل للسحب." : `أدخل مبلغاً يبدأ من ${dollars(withdrawalMinimum)}.`, tone: "error" });
       return;
     }
     if (payoutAddress.trim().length < 8) {
@@ -283,7 +288,7 @@ export function ReleaseWallet({ account, onHome }: ScreenProps) {
       return;
     }
     if (cents * 10_000 > balance) {
-      setMessage({ text: "المبلغ أكبر من الرصيد المتاح.", tone: "error" });
+      setMessage({ text: "المبلغ أكبر من الرصيد النقدي القابل للسحب.", tone: "error" });
       return;
     }
     if (automatic && (!quote || quoteExpired || !quoteMatchesInputs || quote.amount_micros !== cents * 10_000)) {
@@ -339,11 +344,16 @@ export function ReleaseWallet({ account, onHome }: ScreenProps) {
         <div className="funds-wallet-hero">
           <div className="funds-wallet-balance">
             <strong><bdi dir="ltr"><span className="funds-wallet-currency">$</span>{money(balance).slice(1)}</bdi></strong>
-            <span className="funds-wallet-caption">الرصيد الحالي</span>
+            <span className="funds-wallet-caption">رصيد نقدي قابل للسحب</span>
           </div>
           <div className="funds-wallet-coin-pile left" aria-hidden="true" />
           <div className="funds-wallet-coin-pile right" aria-hidden="true" />
         </div>
+        <dl className="funds-balance-split">
+          <div><dt>رصيد لعب غير قابل للسحب</dt><dd><bdi>{money(balances.bonus)}</bdi></dd></div>
+          <div><dt>إجمالي المتاح للعب</dt><dd><bdi>{money(balances.playable)}</bdi></dd></div>
+        </dl>
+        <p className="funds-credit-note">يُستخدم رصيد اللعب للجولات والمزايا، ولا يمكن تحويله إلى نقد أو سحبه. فتح الفئات الأعلى يتطلب إيداعاً فعلياً.</p>
         <div className="funds-shortcuts" aria-label="إجراءات المحفظة">
           <button type="button" className={`funds-action blue ${panel === "history" ? "selected" : ""}`} aria-pressed={panel === "history"} onClick={() => openPanel("history")}><List aria-hidden="true" /> سجل المعاملات</button>
           <button type="button" className={`funds-action green ${panel === "withdraw" ? "selected" : ""}`} aria-pressed={panel === "withdraw"} onClick={() => openPanel("withdraw")}><Wallet aria-hidden="true" /> سحب الرصيد</button>
@@ -374,7 +384,8 @@ export function ReleaseWallet({ account, onHome }: ScreenProps) {
           {checkout && <a className="funds-action green funds-checkout" href={checkout} target="_blank" rel="noopener noreferrer">المتابعة إلى CoinPayments</a>}
         </section>}
         {panel === "withdraw" && <section className="funds-card">
-          <h2><ArrowUpFromLine /> السحب</h2>
+          <h2><ArrowUpFromLine /> سحب الرصيد النقدي</h2>
+          <p className="funds-message">القابل للسحب <bdi>{money(balance)}</bdi>. رصيد اللعب <bdi>{money(balances.bonus)}</bdi> غير قابل للسحب.</p>
           {loading && <p className="funds-message" role="status">جارٍ تحميل الطرق…</p>}
           {live && payoutOptionsError && <div className="funds-stack">
             <p className="funds-message error" role="alert">{payoutOptionsError}</p>
@@ -401,14 +412,14 @@ export function ReleaseWallet({ account, onHome }: ScreenProps) {
             </label>}
             {!automatic && live && withdrawalFee > 0 && <p className="funds-message">رسوم السحب <bdi>{money(withdrawalFee)}</bdi> · صافي التحويل <bdi>{money(withdrawalGross - withdrawalFee)}</bdi></p>}
             <p className="funds-message">الحد الأدنى <bdi>{dollars(withdrawalMinimum)}</bdi>. {automatic ? "راجع العملة والشبكة والعنوان والمبلغ المستلم قبل تأكيد التحويل." : live ? "تراجع الإدارة الطلب وتنفذ التحويل يدوياً إلى العنوان المحدد." : "طلب تجريبي يخضع للمراجعة."}</p>
-            <button type="submit" className="funds-action green" disabled={loading || !withdrawalReady || !selectedMethod || !!activity || (automatic && !selectedCurrency)}>
+            <button type="submit" className="funds-action green" disabled={loading || !withdrawalReady || !selectedMethod || !!activity || balance < withdrawalMinimum * 10_000 || (automatic && !selectedCurrency)}>
               {activity === "quote" ? "جارٍ احتساب التحويل…" : activity === "withdraw" ? "جارٍ الإرسال…" : automatic ? quote ? "تحديث عرض التحويل" : "مراجعة التحويل" : live ? "إرسال طلب السحب" : "إرسال طلب سحب تجريبي"}
             </button>
           </form>
           {automatic && quote && <form ref={quoteFormRef} tabIndex={-1} className="funds-payout-quote" onSubmit={startWithdrawal} aria-label="تأكيد السحب الآلي">
             <h3>تفاصيل التحويل</h3>
             <dl>
-              <div><dt>المبلغ المحجوز من المحفظة</dt><dd><bdi>{money(quote.amount_micros)}</bdi></dd></div>
+              <div><dt>المبلغ المحجوز من الرصيد النقدي</dt><dd><bdi>{money(quote.amount_micros)}</bdi></dd></div>
               <div><dt>رسوم السحب</dt><dd><bdi>{money(quote.fee_micros)}</bdi></dd></div>
               <div><dt>العملة والشبكة</dt><dd><bdi>{payoutCurrencies.find(item => item.code === quote.currency)?.network ?? quote.currency} · {quote.currency}</bdi></dd></div>
               <div><dt>مبلغ العملة قبل رسوم الشبكة</dt><dd><bdi>{quote.coin_amount} {quote.currency}</bdi></dd></div>

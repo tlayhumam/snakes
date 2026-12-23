@@ -13,7 +13,7 @@ const spinDuration = 10_000;
 const revolutions = 7;
 
 function describePrize({ reward_type: type, reward_value: value }: Prize) {
-  if (type === "cash") return { art: value > 1 ? "gem" : "coins", label: "رصيد المحفظة", detail: dollars(value) };
+  if (type === "cash") return { art: value > 1 ? "gem" : "coins", label: "رصيد لعب غير قابل للسحب", detail: dollars(value) };
   if (type.startsWith("ticket_")) {
     return { art: "ticket", label: value === 1 ? "تذكرة جولة" : `${value} تذاكر جولات`, detail: dollars(Number(type.slice(7))) };
   }
@@ -166,10 +166,11 @@ export function ReleaseRoulette({ account, onWalletUpdate }: { account: Account;
       <header className="rel-roulette-heading">
         <span className="release-reward-art" data-art="crown" aria-hidden="true" />
         <h1 id="roulette-title">الروليت</h1>
-        <p>لفّ واربح</p>
+        <p>لفّ واربح مكافآت للعب</p>
       </header>
       <div className="rel-roulette-info">
         <p><span className="release-reward-art" data-art="gift" aria-hidden="true" />جوائز عجلة المكافآت</p>
+        <p className="rel-roulette-credit-note">جوائز الرصيد مخصصة للعب ولا تُسحب نقداً.</p>
         <div className="rel-roulette-count"><span>اللفات المجانية المتاحة</span><strong>{spins}</strong></div>
         <div className="rel-roulette-status" role="status" aria-live="polite">
           {catalogError || spinError || (won ? <><span>جائزتك</span> <b>{won.label} {won.detail && <bdi>{won.detail}</bdi>}</b></> :

@@ -12,74 +12,12 @@ import { vibrateOnCrash } from "@/lib/crash-vibration";
 import { arenaSound, readAudioPreferences, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
 import { dollars, money, releaseSocket, type BalanceMode } from "@/lib/release-api";
 import type { SnakeDesign } from "@/lib/snake-design";
+import type { ArenaEvent, ArenaSnake, CashoutOutcome, Pickup, Power, PowerPrices, Queue, RoundResult, Snapshot } from "@/lib/game-protocol";
+import { splitRoundValue } from "@/lib/wallet-balances";
 
 type Point = [number, number];
-type Power = "speed" | "magnet" | "camera";
-type PowerPrices = Record<Power, number>;
-type Pattern = "bands" | "dots" | "stars";
 type Phase = "connecting" | "queue" | "running" | "complete" | "cashout-result" | "error";
 type SteeringGesture = { id: number; center: Point; radius: number; turned: boolean };
-type ArenaSnake = {
-  id: string;
-  name: string;
-  body: Point[];
-  x: number;
-  y: number;
-  size: number;
-  angle: number;
-  color: string;
-  accent: string;
-  pattern: Pattern;
-  alive: boolean;
-  is_bot: boolean;
-  round_score_micros: number;
-  cashout_value_micros?: number;
-  cashout_remaining_seconds?: number | null;
-  powers: Record<Power, boolean>;
-};
-type Pickup = { id: string; kind: "star" | "snk_coin"; x: number; y: number };
-type Snapshot = {
-  type: "snapshot";
-  server_time?: number;
-  remaining: number;
-  snakes: ArenaSnake[];
-  pickups: Pickup[];
-  opening_grace_remaining_seconds?: number;
-  collection_remaining_seconds?: number | null;
-  cashout_available?: boolean;
-};
-type Standings = {
-  participant_id: string;
-  rank: number;
-  name: string;
-  is_bot: boolean;
-  kills: number;
-  round_score_micros: number;
-  earnings_micros: number;
-  collected_stars: number;
-  collected_snk_coins: number;
-  segments: number;
-  size: number;
-  survived: boolean;
-};
-type RoundResult = {
-  type: "round_complete";
-  top_three: Standings[];
-  player: Standings | null;
-  end_reason: "last_survivor" | "time_limit" | "no_survivor";
-  winner_id: string | null;
-};
-type CashoutOutcome =
-  | { type: "cashout.complete"; request_id: string; payout_micros: number; balance_micros: number }
-  | { type: "cashout.failed"; request_id: string; reason: string };
-type Queue = { type: "queue.status"; participant_id: string; players: number; capacity: number; minimum: number; starts_in: number | null };
-type ArenaEvent = Queue | Snapshot | RoundResult | CashoutOutcome
-  | { type: "match.start"; participant_id: string; duration: number; arena_width: number; arena_height: number; players: number; human_players: number; power_prices_micros?: PowerPrices; balance_micros?: number; body_collision_grace_seconds?: number; snake_designs?: Record<string, SnakeDesign> }
-  | { type: "elimination"; victim_id: string; victim_name: string; killer_id: string | null; killer_name: string | null; reason: string }
-  | { type: "power.activated"; code: Power; request_id: string; consumed: boolean; price_micros: number; balance_micros: number | null }
-  | { type: "cashout.started"; request_id: string; duration_seconds: number; remaining_seconds: number }
-  | { type: "error"; code: string; message: string; power?: Power; request_id?: string }
-  | { type: "queue.cancelled" };
 type RenderState = {
   frames: Array<{ snapshot: Snapshot; at: number; receivedAt: number }>;
   streamOffset: number;
@@ -153,12 +91,16 @@ function prepareSnakes(snapshot: Snapshot, before: Snapshot | null, playerId: st
   });
 }
 
-function paintOpponentBadge(context: CanvasRenderingContext2D, micros: number, x: number, y: number, caption: string) {
-  const text = money(micros);
-  context.font = "bold 12px Tahoma, sans-serif";
-  const width = Math.max(44, context.measureText(text).width + 14);
+function paintOpponentBadge(context: CanvasRenderingContext2D, micros: number, bonusMicros: number, x: number, y: number, caption: string) {
+  const value = splitRoundValue(micros, bonusMicros);
+  const cashText = money(value.cash) + " نقدي";
+  const bonusText = value.bonus > 0 ? money(value.bonus) + " رصيد لعب" : "";
+  context.save();
+  context.font = "bold 11px Tahoma, sans-serif";
+  const width = Math.max(60, context.measureText(cashText).width + 14, context.measureText(bonusText).width + 14);
+  const height = bonusText ? 34 : 20;
   context.beginPath();
-  context.roundRect(x - width / 2, y - 20, width, 20, 6);
+  context.roundRect(x - width / 2, y - height, width, height, 6);
   context.fillStyle = "#06130dec";
   context.fill();
   context.strokeStyle = "#76eaa7";
@@ -166,20 +108,22 @@ function paintOpponentBadge(context: CanvasRenderingContext2D, micros: number, x
   context.stroke();
   context.fillStyle = "#91ffad";
   context.textAlign = "center";
-  context.fillText(text, x, y - 6);
+  context.direction = "rtl";
+  context.fillText(cashText, x, y - height + 13);
+  if (bonusText) {
+    context.fillStyle = "#f4d28c";
+    context.fillText(bonusText, x, y - 6);
+  }
   if (caption) {
     context.font = "9px Tahoma, sans-serif";
     context.fillStyle = "#c2cfdf";
     context.fillText(caption, x, y + 10, 112);
   }
+  context.restore();
 }
 
 function scoreText(micros: number) {
   return "SNK " + (micros / 1_000_000).toFixed(3);
-}
-
-function roundDollars(micros: number) {
-  return "$" + (micros / 1_000_000).toFixed(micros % 10_000 ? 3 : 2);
 }
 
 function queueTime(seconds: number) {
@@ -192,7 +136,7 @@ function roundTime(seconds: number) {
   return [Math.floor(seconds / 60), seconds % 60].map(unit => String(unit).padStart(2, "0")).join(":");
 }
 
-function pickupSprite(color: string) {
+function pickupSprite(color: string, playCredit = false) {
   const image = document.createElement("canvas");
   image.width = image.height = 56;
   const context = image.getContext("2d");
@@ -205,11 +149,11 @@ function pickupSprite(color: string) {
   context.fillStyle = glow;
   context.fillRect(0, 0, 56, 56);
   const gleam = context.createLinearGradient(22, 18, 33, 38);
-  gleam.addColorStop(0, "#fff7ce");
-  gleam.addColorStop(.53, "#ffdf67");
-  gleam.addColorStop(1, "#df8a15");
+  gleam.addColorStop(0, playCredit ? "#e6fbff" : "#fff7ce");
+  gleam.addColorStop(.53, playCredit ? "#65d8ff" : "#ffdf67");
+  gleam.addColorStop(1, playCredit ? "#247fcb" : "#df8a15");
   context.fillStyle = gleam;
-  context.strokeStyle = "#fff4bb";
+  context.strokeStyle = playCredit ? "#d7f7ff" : "#fff4bb";
   context.lineWidth = 1.5;
   context.beginPath();
   for (let point = 0; point < 10; point++) {
@@ -233,6 +177,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
   const [result, setResult] = useState<RoundResult | null>(null);
   const [cashoutOutcome, setCashoutOutcome] = useState<CashoutOutcome | null>(null);
   const [cashoutValue, setCashoutValue] = useState<number | null>(null);
+  const [cashoutBonus, setCashoutBonus] = useState(0);
   const [cashoutAvailable, setCashoutAvailable] = useState(false);
   const [cashoutPending, setCashoutPending] = useState(false);
   const [cashoutRemaining, setCashoutRemaining] = useState<number | null>(null);
@@ -245,6 +190,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
   const [dead, setDead] = useState(false);
   const [prices, setPrices] = useState<PowerPrices | null>(null);
   const [balance, setBalance] = useState<number | null>(null);
+  const [bonusBalance, setBonusBalance] = useState(0);
   const [active, setActive] = useState(inactivePowers);
   const [pending, setPending] = useState<Power[]>([]);
   const hostRef = useRef<HTMLElement>(null);
@@ -343,6 +289,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
           scene.designs = payload.snake_designs ?? {};
           setPrices(payload.power_prices_micros ?? null);
           setBalance(payload.balance_micros ?? null);
+          setBonusBalance(payload.bonus_balance_micros ?? 0);
           setOpeningGrace(payload.body_collision_grace_seconds ?? 0);
           setRoundRemaining(payload.duration);
           setCollectionRemaining(null);
@@ -370,6 +317,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
           if (player) {
             if (!player.alive) setDead(true);
             setCashoutValue(player.alive ? player.cashout_value_micros ?? null : null);
+            setCashoutBonus(player.alive ? player.bonus_round_score_micros ?? 0 : 0);
             if (player.cashout_remaining_seconds != null) {
               setCashoutRemaining(Math.ceil(player.cashout_remaining_seconds));
             }
@@ -401,6 +349,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
           pendingRef.current.delete(payload.code);
           setPending([...pendingRef.current.keys()]);
           if (payload.balance_micros !== null) setBalance(payload.balance_micros);
+          if (typeof payload.bonus_balance_micros === "number") setBonusBalance(payload.bonus_balance_micros);
           if (payload.consumed) announce("خُصم " + money(payload.price_micros) + " من رصيدك");
           break;
         }
@@ -472,6 +421,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
     const mapContext = map?.getContext("2d");
     const coin = createArenaCoin();
     const star = pickupSprite("#ffc844");
+    const creditStar = pickupSprite("#65cfff", true);
     const art = new Map<string, ReturnType<typeof createSnakeArt>>();
     const face = new Image();
     const ground = document.createElement("canvas");
@@ -628,13 +578,23 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
       const pickupFrame = amount < 1 ? before ?? state : state;
       for (const pickup of preferences.showPickups ? pickupFrame.pickups : []) {
         if (pickup.x < left - 19 || pickup.x > right + 19 || pickup.y < top - 19 || pickup.y > bottom + 19) continue;
-        const sprite = pickup.kind === "snk_coin" ? coin : star;
+        const bonus = pickup.bonus_value_micros ?? 0;
+        const promotional = pickup.kind === "star" && bonus > 0 && bonus === pickup.value_micros;
+        const mixed = pickup.kind === "star" && bonus > 0 && !promotional;
+        const sprite = pickup.kind === "snk_coin" ? coin : promotional ? creditStar : star;
         context.drawImage(sprite, pickup.x - 19, pickup.y - 19, 38, 38);
+        if (mixed) {
+          context.beginPath();
+          context.arc(pickup.x, pickup.y, 15, Math.PI / 4, Math.PI * 1.25);
+          context.strokeStyle = "#7bdaff";
+          context.lineWidth = 2.5;
+          context.stroke();
+        }
       }
       if (scene.effects.length) {
         scene.effects = scene.effects.filter(effect => playAt < effect.startsAt + 240);
         if (preferences.showPickups) {
-          for (const effect of scene.effects) drawArenaPickup(context, effect.x, effect.y, "#c4ff97", (playAt - effect.startsAt) / 240);
+          for (const effect of scene.effects) drawArenaPickup(context, effect.x, effect.y, (effect.bonus_value_micros ?? 0) > 0 ? "#7bdaff" : "#c4ff97", (playAt - effect.startsAt) / 240);
         }
       }
 
@@ -677,7 +637,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
         } else if (snake.cashout_value_micros != null && headScreenX >= 0 && headScreenX <= width && badgeEdge >= -15 && badgeEdge <= height + 10) {
           context.setTransform(dpr, 0, 0, dpr, 0, 0);
           const caption = snake.is_bot ? "آلي" : preferences.showNames ? snake.name : "";
-          paintOpponentBadge(context, snake.cashout_value_micros, headScreenX, Math.max(21, badgeEdge - (caption ? 7 : 0)), caption);
+          paintOpponentBadge(context, snake.cashout_value_micros, snake.bonus_round_score_micros ?? 0, headScreenX, Math.max(21, badgeEdge - (caption ? 7 : 0)), caption);
           context.setTransform(worldScale, 0, 0, worldScale, cameraX, cameraY);
         }
       }
@@ -832,6 +792,8 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
     setPending([]);
     setPrices(null);
     setBalance(null);
+    setBonusBalance(0);
+    setCashoutBonus(0);
     setActive(inactivePowers);
     setCashoutValue(null);
     setCashoutAvailable(false);
@@ -854,6 +816,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
   const visibleSeats = Math.min(7, queueCapacity);
   const collecting = collectionRemaining !== null;
   const finalCountdown = !collecting && roundRemaining !== null && roundRemaining <= 15;
+  const collected = splitRoundValue(cashoutValue ?? 0, cashoutBonus);
   const cashoutPrompt = cashoutPending || cashoutRemaining !== null ? "جارٍ السحب…"
     : roundRemaining !== null && roundRemaining <= 5 ? "أُغلق السحب"
     : !dead && cashoutAvailable && cashoutValue ? "اسحب الآن" : "نهاية الجولة";
@@ -863,8 +826,9 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
     {phase === "running" && <>
       <canvas ref={canvasRef} className="rel-arena-canvas" aria-label="ميدان اللعب" />
       <div className="rel-snake-cashout" ref={cashoutBadgeRef} dir="ltr">
-        <div className="rel-snake-money" aria-label={live ? "قيمة السحب" : "قيمة السحب التجريبية"}>
-          <span>أنت</span><bdi>{cashoutValue === null ? "—" : money(cashoutValue)}</bdi>
+        <div className="rel-snake-money" aria-label="مكاسب الثعبان: النقد ورصيد اللعب منفصلان">
+          <span>أنت</span><div><span>نقدي</span> <bdi>{cashoutValue === null ? "—" : money(collected.cash)}</bdi></div>
+          <div className="rel-bonus-value"><span>رصيد لعب</span> <bdi>{cashoutValue === null ? "—" : money(collected.bonus)}</bdi></div>
         </div>
         <button type="button" dir="rtl" disabled={controlsLocked || !cashoutAvailable || !cashoutValue}
           aria-label={live ? "سحب قيمة الثعبان إلى المحفظة" : "سحب قيمة الثعبان إلى المحفظة التجريبية"} aria-busy={cashoutPending || cashoutRemaining !== null}
@@ -908,8 +872,11 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
       </div>
       <div className="rel-arena-right-hud" dir="ltr">
         {balance !== null && <div className="rel-arena-wallet" aria-label={live ? "رصيد المحفظة" : "رصيد المحفظة التجريبي"} dir="rtl">
-          <Coins aria-hidden="true" /><bdi>{money(balance)}</bdi><span>{live ? "المحفظة" : "تجريبي"}</span>
+          <Coins aria-hidden="true" /><div><span>نقدي <bdi>{money(balance)}</bdi></span><span className="rel-bonus-value">رصيد لعب <bdi>{money(bonusBalance)}</bdi></span></div>
         </div>}
+        <div className="rel-arena-money-legend" aria-label="النجوم: الذهبي نقدي، الأزرق رصيد لعب، واللونان مختلط">
+          <span><i data-fund="cash" aria-hidden="true" />نقدي</span><span><i data-fund="bonus" aria-hidden="true" />رصيد لعب</span><span><i data-fund="mixed" aria-hidden="true" />مختلط</span>
+        </div>
         <canvas ref={minimapRef} className="rel-arena-mini" role="img" aria-label="خريطة الساحة · موقعك بالنقطة البيضاء" />
       </div>
       <div className="rel-arena-dock" dir="ltr">
@@ -974,7 +941,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
       <div className="rel-cashout-result-icon" aria-hidden="true">{cashoutOutcome.type === "cashout.complete" ? <Coins /> : <Skull />}</div>
       <h1 id="cashout-result-title">{cashoutOutcome.type === "cashout.complete" ? "تم السحب بنجاح" : "انتهت محاولة السحب"}</h1>
       {cashoutOutcome.type === "cashout.complete"
-        ? <p>أُضيف <bdi>{money(cashoutOutcome.payout_micros)}</bdi> إلى {live ? "محفظتك" : "محفظتك التجريبية"}. الرصيد <bdi>{money(cashoutOutcome.balance_micros)}</bdi>.</p>
+        ? <div className="rel-cashout-balance-split"><p>أُضيف نقدي <bdi>{money(splitRoundValue(cashoutOutcome.payout_micros, cashoutOutcome.bonus_payout_micros).cash)}</bdi> ورصيد لعب <bdi>{money(cashoutOutcome.bonus_payout_micros ?? 0)}</bdi>.</p><p>رصيدك النقدي <bdi>{money(cashoutOutcome.balance_micros)}</bdi> · رصيد اللعب <bdi>{money(cashoutOutcome.bonus_balance_micros ?? 0)}</bdi>.</p><small>رصيد اللعب مخصص للجولات والمزايا ولا يمكن سحبه نقداً.</small></div>
         : <p>{cashoutOutcome.reason === "wall" ? "اصطدمت بحافة الساحة أثناء السحب." : cashoutOutcome.reason === "disconnect" ? "انقطع الاتصال أثناء السحب." : cashoutOutcome.reason === "time_limit" ? "انتهى وقت الجولة أثناء السحب." : "أُقصيت أثناء السحب."} قيمة السحب <bdi>{money(0)}</bdi>.</p>}
       <div className="rel-arena-actions"><button type="button" onClick={onHome}>العودة إلى الرئيسية</button></div>
     </section>}
@@ -987,12 +954,12 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
             <span className="rel-arena-medal" aria-label={`المركز ${player.rank}`}>{player.rank}</span>
             <strong><bdi>{player.name}</bdi>{player.is_bot && !player.name.startsWith("آلي ") && <small>آلي</small>}</strong>
             <bdi>{scoreText(player.round_score_micros)}</bdi>
-            <span className="rel-arena-podium-reward"><bdi>{roundDollars(player.earnings_micros)}</bdi>{!live && " تجريبي"}</span>
+            <span className="rel-arena-podium-reward"><bdi>{money(splitRoundValue(player.earnings_micros, player.bonus_earnings_micros).cash)}</bdi> نقدي{(player.bonus_earnings_micros ?? 0) > 0 && <small className="rel-bonus-value">رصيد لعب <bdi>{money(player.bonus_earnings_micros ?? 0)}</bdi></small>}</span>
           </div>
         </li>)}
       </ol>
       {result.player && <dl className="rel-arena-stats">
-        <div><dt><Coins aria-hidden="true" /> {live ? "أرباحك" : "أرباحك التجريبية"}</dt><dd><bdi>{roundDollars(result.player.earnings_micros)}</bdi></dd>
+        <div><dt><Coins aria-hidden="true" /> مكاسبك النقدية</dt><dd><bdi>{money(splitRoundValue(result.player.earnings_micros, result.player.bonus_earnings_micros).cash)}</bdi></dd><small className="rel-bonus-value">رصيد لعب غير قابل للسحب <bdi>{money(result.player.bonus_earnings_micros ?? 0)}</bdi></small>
           {result.end_reason === "time_limit" && <small>القيمة غير المسحوبة لصندوق اللعبة</small>}</div>
         <div><dt><Trophy aria-hidden="true" /> ترتيبك</dt><dd>#{result.player.rank}</dd><small>نقاط الجولة <bdi>{scoreText(result.player.round_score_micros)}</bdi></small></div>
         <div><dt><ChartNoAxesColumn aria-hidden="true" /> حجم الثعبان</dt><dd>{result.player.segments} جزءاً</dd></div>

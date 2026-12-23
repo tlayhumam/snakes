@@ -891,3 +891,19 @@
   width: min(100%, 630px);
   justify-self: center;
 }
+
+.rel-snake-money > div { display: flex; align-items: baseline; justify-content: space-between; gap: 7px; width: 100%; }
+.rel-snake-money > div > span { font-size: 9px; }
+.rel-snake-money > div > bdi { font-size: 12px; font-weight: 900; }
+.rel-bonus-value { color: #e6c47b !important; }
+.rel-arena-wallet > div { display: grid; gap: 2px; min-width: 0; }
+.rel-arena-wallet > div > span { display: flex; gap: 7px; justify-content: space-between; }
+.rel-arena-wallet > div bdi { font-size: 1.12em; color: #c9efbc; }
+.rel-arena-podium-reward > small { display: block; font-size: .73em; }
+.rel-cashout-balance-split { display: grid; gap: 8px; }
+.rel-cashout-balance-split small { color: #d0c3a4; font-size: .8em; }
+.rel-arena-money-legend { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px 6px; max-width: 175px; padding: 3px 5px; border-radius: 6px; background: #10131bd9; color: #e8dfc7; font-size: clamp(8px, calc(.023 * var(--release-height)), 11px); pointer-events: none; }
+.rel-arena-money-legend > span { display: flex; align-items: center; gap: 3px; white-space: nowrap; }
+.rel-arena-money-legend i { width: 7px; height: 7px; background: #ffce58; border-radius: 50%; }
+.rel-arena-money-legend [data-fund="bonus"] { background: #65d8ff; }
+.rel-arena-money-legend [data-fund="mixed"] { background: linear-gradient(90deg, #ffce58 50%, #65d8ff 50%); }

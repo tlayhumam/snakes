@@ -78,8 +78,11 @@ class SnakeState:
     alive: bool = True
     kills: int = 0
     earnings_micros: int = 0
+    bonus_earnings_micros: int = 0
     bounty_micros: int = 0
+    bonus_bounty_micros: int = 0
     round_score_micros: int = 0
+    bonus_round_score_micros: int = 0
     collected_stars: int = 0
     collected_snk_coins: int = 0
     speed_active_until: float = 0.0
@@ -102,6 +105,7 @@ class Pickup:
     y: float
     value_micros: int
     expires_at: float | None = None
+    bonus_value_micros: int = 0
 
 
 @dataclass
@@ -260,9 +264,10 @@ class GameRoom:
 
             balances = {}
             snake_designs = {}
-            for participant, profile, balance_micros in accepted:
+            for participant, profile, balance_micros, bonus_balance_micros in accepted:
                 snake = self._new_snake(participant.id, participant.display_name, participant.user_id)
                 snake.bounty_micros = participant.bounty_micros
+                snake.bonus_bounty_micros = participant.bonus_bounty_micros
                 if profile:
                     snake.color = profile.primary_color
                     snake.accent = profile.secondary_color
@@ -270,7 +275,9 @@ class GameRoom:
                     if profile.design is not None:
                         snake_designs[snake.id] = profile.design
                 self.snakes[snake.id] = snake
-                balances[snake.id] = balance_micros
+                balances[snake.id] = {
+                    "balance_micros": balance_micros, "bonus_balance_micros": bonus_balance_micros,
+                }
             rejected_sockets = [
                 (self.websockets.pop(player_id, None), message) for player_id, message in rejected.items()
             ]
@@ -302,7 +309,7 @@ class GameRoom:
             "snake_designs": snake_designs,
         }
         await asyncio.gather(*(
-            self._send(websocket, {**start_event, "participant_id": pid, "balance_micros": balances[pid]})
+            self._send(websocket, {**start_event, "participant_id": pid, **balances[pid]})
             for pid, websocket in tuple(self.websockets.items()) if pid in balances
         ))
         self._queue_snapshot(0)
@@ -311,7 +318,7 @@ class GameRoom:
 
     async def _reserve_entrants(
         self, db: AsyncSession, entrants: list[QueuedPlayer],
-    ) -> tuple[list[tuple[Participant, SnakeProfile | None, int]], dict[str, str], int]:
+    ) -> tuple[list[tuple[Participant, SnakeProfile | None, int, int]], dict[str, str], int]:
         configured = await db.get(AppSetting, "core")
         runtime = configured.value if configured and isinstance(configured.value, dict) else {}
         configured_duration = runtime.get("round_duration_seconds")
@@ -336,7 +343,8 @@ class GameRoom:
                 rejected[player.id] = str(error.detail)
                 continue
             wallet = await db.get(Wallet, player.user_id)
-            accepted.append((participant, await db.get(SnakeProfile, player.user_id), wallet.balance_micros))
+            profile = await db.get(SnakeProfile, player.user_id)
+            accepted.append((participant, profile, wallet.balance_micros, wallet.bonus_balance_micros))
         if len(accepted) < self.minimum:
             raise InsufficientEntrants(rejected, duration)
         row.state = "running"
@@ -402,21 +410,27 @@ class GameRoom:
                     continue
                 receipt = await run_transaction(lambda db: settle_cashout(
                     db, snake.id, snake.round_score_micros, snake.collected_stars, snake.collected_snk_coins, snake.kills,
+                    bonus_round_score_micros=snake.bonus_round_score_micros,
                 ))
                 snake.alive = False
                 snake.cashed_out = True
                 snake.cashout_deadline = None
                 snake.earnings_micros = receipt.earnings_micros
+                snake.bonus_earnings_micros = receipt.bonus_payout_micros
                 player = next(entry for entry in self.standings() if entry["participant_id"] == snake.id)
                 snake.cashout_event = {
                     "type": "cashout.complete", "request_id": snake.cashout_request_id,
                     "player": player, "payout_micros": receipt.payout_micros,
-                    "balance_micros": receipt.balance_micros, "permanent_score_micros": receipt.permanent_score_micros,
+                    "bonus_payout_micros": receipt.bonus_payout_micros,
+                    "balance_micros": receipt.balance_micros, "bonus_balance_micros": receipt.bonus_balance_micros,
+                    "permanent_score_micros": receipt.permanent_score_micros,
                 }
                 if websocket := self.websockets.get(snake.id):
                     self._queue_event(websocket, snake.cashout_event)
 
-    async def activate_power(self, participant_id: str, code: str, request_id: str, *, held: bool) -> tuple[bool, int | None]:
+    async def activate_power(
+        self, participant_id: str, code: str, request_id: str, *, held: bool,
+    ) -> tuple[bool, int | None, int | None]:
         async with self._lock:
             snake = self.snakes.get(participant_id)
             now = time.monotonic()
@@ -430,14 +444,14 @@ class GameRoom:
             if (code == "speed" and snake.speed_active_until > now) or (
                 code == "magnet" and snake.magnet_active_until > now
             ) or (code == "camera" and snake.camera_active):
-                return False, None
+                return False, None, None
 
-            charged, balance_micros = await run_transaction(lambda db: purchase_arena_power(
+            charged, balance_micros, bonus_balance_micros = await run_transaction(lambda db: purchase_arena_power(
                 db, user_id=snake.user_id, round_id=self.round_id, participant_id=snake.id,
                 item_code=code, request_id=request_id,
             ))
             if not charged:
-                return False, balance_micros
+                return False, balance_micros, bonus_balance_micros
             if code == "speed":
                 snake.speed_active_until = time.monotonic() + BOOST_SECONDS
                 snake.held_speed_request_id = request_id if held else None
@@ -445,7 +459,7 @@ class GameRoom:
                 snake.magnet_active_until = time.monotonic() + 8
             elif code == "camera":
                 snake.camera_active = True
-            return True, balance_micros
+            return True, balance_micros, bonus_balance_micros
 
     def release_power(self, participant_id: str, code: str, request_id: str | None) -> None:
         snake = self.snakes.get(participant_id)
@@ -587,6 +601,7 @@ class GameRoom:
                 continue
             if pickup.kind == "star":
                 snake.round_score_micros += pickup.value_micros
+                snake.bonus_round_score_micros += pickup.bonus_value_micros
                 snake.collected_stars += 1
             else:
                 snake.collected_snk_coins += 1
@@ -606,12 +621,18 @@ class GameRoom:
                 victim.collected_snk_coins = 0
                 failed_cashout = victim.cashout_event = {
                     "type": "cashout.failed", "request_id": victim.cashout_request_id,
-                    "reason": reason, "round_score_micros": 0, "payout_micros": 0,
+                    "reason": reason, "round_score_micros": 0, "bonus_round_score_micros": 0,
+                    "payout_micros": 0, "bonus_payout_micros": 0,
                 }
             dropped_micros = victim.bounty_micros + victim.round_score_micros
+            bonus_dropped_micros = victim.bonus_bounty_micros + victim.bonus_round_score_micros
             values = split_star_value(dropped_micros, STAR_COUNT)
             trail = victim.body[::max(1, len(victim.body) // STAR_COUNT)] or [(victim.x, victim.y)]
+            distributed_value = distributed_bonus = 0
+            # Cumulative integer quotas keep each star proportional and conserve the exact bonus total.
             for index, value in enumerate(values):
+                distributed_value += value
+                bonus_quota = distributed_value * bonus_dropped_micros // max(1, dropped_micros)
                 x, y = trail[min(index, len(trail) - 1)]
                 pickup_id = str(uuid.uuid4())
                 self.pickups[pickup_id] = Pickup(
@@ -619,12 +640,16 @@ class GameRoom:
                     max(10, min(ARENA_WIDTH - 10, x + random.uniform(-12, 12))),
                     max(10, min(ARENA_HEIGHT - 10, y + random.uniform(-12, 12))),
                     value,
+                    bonus_value_micros=bonus_quota - distributed_bonus,
                 )
+                distributed_bonus = bonus_quota
             victim.round_score_micros = 0
+            victim.bonus_round_score_micros = 0
             if killer:
                 killer.kills += 1
             await run_transaction(lambda db: record_star_drop(
                 db, self.round_id, killer.id if killer else None, victim.id, dropped_micros,
+                bonus_dropped_micros=bonus_dropped_micros,
             ))
         event = {
             "type": "elimination", "round_id": self.round_id, "reason": reason,
@@ -632,6 +657,7 @@ class GameRoom:
             "killer_id": killer.id if killer else None, "killer_name": killer.name if killer else None,
             "killer_is_bot": False,
             "dropped_stars": STAR_COUNT, "dropped_micros": dropped_micros,
+            "bonus_dropped_micros": bonus_dropped_micros,
         }
         for websocket in self.websockets.values():
             self._queue_event(websocket, event)
@@ -656,7 +682,8 @@ class GameRoom:
             "snakes": [self._snake_snapshot(snake, now) for snake in self.snakes.values()],
             "pickups": [
                 {"id": pickup.id, "kind": pickup.kind, "x": round(pickup.x, 2), "y": round(pickup.y, 2),
-                 "value_micros": pickup.value_micros, "label": "SNK 0.03" if pickup.kind == "snk_coin" else None}
+                 "value_micros": pickup.value_micros, "bonus_value_micros": pickup.bonus_value_micros,
+                 "label": "SNK 0.03" if pickup.kind == "snk_coin" else None}
                 for pickup in self.pickups.values()
             ],
         }
@@ -675,7 +702,9 @@ class GameRoom:
             "size": self._snake_size(snake), "segments": len(snake.body),
             "color": snake.color, "accent": snake.accent, "pattern": snake.pattern,
             "alive": snake.alive, "is_bot": False, "kills": snake.kills,
+            "bounty_micros": snake.bounty_micros, "bonus_bounty_micros": snake.bonus_bounty_micros,
             "death_reason": snake.death_reason, "round_score_micros": snake.round_score_micros,
+            "bonus_round_score_micros": snake.bonus_round_score_micros,
             "cashout_value_micros": snake.round_score_micros if snake.alive else 0,
             "loot_value_micros": snake.round_score_micros + snake.bounty_micros if snake.alive else 0,
             "cashout_remaining_seconds": (
@@ -791,7 +820,8 @@ class GameRoom:
         return [
             {"participant_id": snake.id, "name": snake.name, "rank": rank, "kills": snake.kills,
              "round_score_micros": snake.round_score_micros if snake.alive or snake.cashed_out else 0,
-             "earnings_micros": snake.earnings_micros,
+             "bonus_round_score_micros": snake.bonus_round_score_micros if snake.alive or snake.cashed_out else 0,
+             "earnings_micros": snake.earnings_micros, "bonus_earnings_micros": snake.bonus_earnings_micros,
              "collected_stars": snake.collected_stars, "collected_snk_coins": snake.collected_snk_coins,
              "size": self._snake_size(snake), "segments": len(snake.body),
              "survived": snake.alive or snake.cashed_out, "cashed_out": snake.cashed_out,
@@ -807,7 +837,9 @@ class GameRoom:
             winner_id = survivors[0] if len(survivors) == 1 and not time_expired else None
             winner_payout = await run_transaction(lambda db: self._settle_round(db, winner_id))
             if winner_id:
-                self.snakes[winner_id].earnings_micros = winner_payout
+                winner = self.snakes[winner_id]
+                winner.earnings_micros = winner_payout
+                winner.bonus_earnings_micros = winner.bonus_round_score_micros
             if not survivors:
                 end_reason = "no_survivor"
             elif winner_id:
@@ -847,6 +879,7 @@ class GameRoom:
                 payout = await settle_round_survivor(
                     db, snake.id, snake.round_score_micros if winner else 0,
                     snake.collected_stars, snake.collected_snk_coins, snake.kills, payout=winner,
+                    bonus_round_score_micros=snake.bonus_round_score_micros if winner else 0,
                 )
                 if winner:
                     winner_payout = payout
@@ -900,7 +933,8 @@ class GameHub:
             split = EntrySplit.for_tier(tier_cents)
             if not wallet:
                 raise HTTPException(404, "المحفظة غير موجودة")
-            if not getattr(wallet, f"tickets_{tier_cents}", 0) and wallet.balance_micros < split.platform_micros + split.bounty_micros:
+            play_balance = wallet.balance_micros + wallet.bonus_balance_micros
+            if not getattr(wallet, f"tickets_{tier_cents}", 0) and play_balance < split.platform_micros + split.bounty_micros:
                 raise HTTPException(409, "الرصيد غير كافٍ")
             configured = await db.get(AppSetting, "core")
             return configured_min_round_players(configured.value if configured else None)

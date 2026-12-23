@@ -8,6 +8,8 @@ const periods = { week: "هذا الأسبوع", month: "هذا الشهر", all
 type Period = keyof typeof periods;
 type Amounts = {
   revenue_micros: number; entry_share_micros: number; game_fund_micros: number; shop_revenue_micros: number;
+  promo_manual_credits_micros?: number; promo_manual_debits_micros?: number; promo_player_payouts_micros?: number;
+  promo_entries_micros?: number; promo_game_fund_micros?: number; promo_face_value_cost_micros?: number;
   promo_cost_micros: number; player_payouts_micros: number; paid_entries_micros: number; withdrawal_fees_micros: number;
   archived_entry_share_micros: number; archived_ticket_funding_micros: number;
   round_void_adjustment_micros: number; other_revenue_adjustment_micros: number;
@@ -23,7 +25,7 @@ type OverviewData = {
   period: Period;
   period_start: string | null;
   period_end: string;
-  capital: { demo_wallet_micros: number; available_micros: number; locked_micros: number; hosted_deposit_micros: number };
+  capital: { bonus_available_micros?: number; demo_wallet_micros: number; available_micros: number; locked_micros: number; hosted_deposit_micros: number };
   totals: Amounts;
   active: { users_count: number; rounds_count: number; pending_withdrawals_count: number; pending_withdrawals_micros: number };
   trend: Movement[];
@@ -244,9 +246,9 @@ function OverviewReport({ data }: { data: OverviewData }) {
   const hasArchivedActivity = archivedEntries > 0 || archivedEntryShare !== 0 || archivedTicketFunding !== 0;
   return <div className="adm-overview">
     <div className="adm-metrics">
-      <Metric label={live ? "أرصدة محافظ اللاعبين" : "رأس المال التجريبي"} value={amount(capital.demo_wallet_micros)} note="أرصدة المحافظ الحالية، بما فيها المحجوز" icon={<Wallet />} tone="gold" />
-      <Metric label="صافي إيراد اللعبة" value={amount(totals.revenue_micros)} note="للفترة المحددة، شاملاً التسويات وتكاليف المكافآت" icon={<Coins />} tone="green" />
-      <Metric label="أرباح اللاعبين" value={amount(totals.player_payouts_micros)} note="أرباح الجولات المضافة للمحافظ" icon={<Banknote />} tone="blue" />
+      <Metric label={live ? "النقد في محافظ اللاعبين" : "رأس المال التجريبي"} value={amount(capital.demo_wallet_micros)} note="الرصيد النقدي الحالي، متاح ومحجوز؛ رصيد اللعب منفصل" icon={<Wallet />} tone="gold" />
+      <Metric label="صافي إيراد اللعبة" value={amount(totals.revenue_micros)} note="الإيراد النقدي للفترة المحددة؛ أرصدة اللعب منفصلة" icon={<Coins />} tone="green" />
+      <Metric label="المكاسب النقدية للاعبين" value={amount(totals.player_payouts_micros)} note="المكاسب النقدية المضافة للمحافظ فقط" icon={<Banknote />} tone="blue" />
       <Metric label={live ? "إيداعات CoinPayments" : "الإيداعات التجريبية"} value={amount(deposits)} note={number.format(depositCount) + " إيداعات مكتملة"} icon={<ArrowDownToLine />} tone="pink" />
     </div>
     <div className="adm-overview-grid">
@@ -259,7 +261,7 @@ function OverviewReport({ data }: { data: OverviewData }) {
           { label: "عائد صندوق اللعبة", value: amount(totals.game_fund_micros) },
           { label: "مشتريات المتجر والحلبة", value: amount(totals.shop_revenue_micros) },
           { label: "رسوم السحب", value: amount(totals.withdrawal_fees_micros ?? 0) },
-          { label: "تكاليف التخفيضات والمكافآت", value: amount(archivedTicketFunding - totals.promo_cost_micros) },
+          { label: "التكاليف النقدية للمكافآت", value: amount(archivedTicketFunding - totals.promo_cost_micros) },
           ...(archivedTicketFunding ? [{ label: "تمويل تذاكر المشاركات المؤرشفة", value: signedAmount(-archivedTicketFunding) }] : []),
           ...(voidAdjustment ? [{ label: "تسويات الجولات الملغاة", value: signedAmount(voidAdjustment) }] : []),
           ...(otherAdjustment ? [{ label: "تسويات إيراد أخرى", value: signedAmount(otherAdjustment) }] : []),
@@ -269,10 +271,23 @@ function OverviewReport({ data }: { data: OverviewData }) {
       <section className="adm-card" aria-labelledby="admin-wallets-title">
         <div className="adm-section-heading"><div><h2 id="admin-wallets-title">أرصدة المحافظ</h2><p>الرصيد في وقت إعداد التقرير</p></div><Wallet aria-hidden="true" /></div>
         <Rows rows={[
-          { label: live ? "الرصيد المتاح" : "الرصيد التجريبي المتاح", value: amount(capital.available_micros) },
+          { label: live ? "النقد المتاح للسحب" : "الرصيد التجريبي المتاح", value: amount(capital.available_micros) },
           { label: live ? "الرصيد المحجوز" : "الرصيد التجريبي المحجوز", value: amount(capital.locked_micros) },
-          { label: live ? "إجمالي أرصدة اللاعبين" : "إجمالي الرصيد التجريبي", value: amount(capital.demo_wallet_micros), bold: true },
+          { label: live ? "إجمالي الأرصدة النقدية" : "إجمالي الرصيد التجريبي", value: amount(capital.demo_wallet_micros), bold: true },
+          { label: "رصيد لعب غير قابل للسحب", value: amount(capital.bonus_available_micros ?? 0) },
           ...(capital.hosted_deposit_micros > 0 ? [{ label: "إيداعات سابقة بانتظار التسوية", value: amount(capital.hosted_deposit_micros) }] : []),
+        ]} />
+      </section>
+      <section className="adm-card" aria-labelledby="admin-promo-title">
+        <div className="adm-section-heading"><div><h2 id="admin-promo-title">رصيد اللعب الترويجي</h2><p>قيم لعب غير قابلة للسحب، منفصلة عن رأس المال والإيراد النقدي</p></div><Coins aria-hidden="true" /></div>
+        <Rows rows={[
+          { label: "الرصيد الترويجي الحالي", value: amount(capital.bonus_available_micros ?? 0), bold: true },
+          { label: "إضافات ترويجية يدوية", value: amount(totals.promo_manual_credits_micros ?? 0) },
+          { label: "خصومات ترويجية يدوية", value: amount(totals.promo_manual_debits_micros ?? 0) },
+          { label: "مكاسب رصيد اللعب", value: amount(totals.promo_player_payouts_micros ?? 0) },
+          { label: "دخول الجولات برصيد اللعب", value: amount(totals.promo_entries_micros ?? 0) },
+          { label: "رصيد اللعب العائد للصندوق", value: amount(totals.promo_game_fund_micros ?? 0) },
+          { label: "القيمة الاسمية للمكافآت الترويجية", value: amount(totals.promo_face_value_cost_micros ?? 0) },
         ]} />
       </section>
       <section className="adm-card" aria-labelledby="admin-flow-title">

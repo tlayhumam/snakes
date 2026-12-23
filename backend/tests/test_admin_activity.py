@@ -41,7 +41,8 @@ def activity_app():
             ),
             Session(user_id="player", token_hash=hash_token("test-player-token"), expires_at=now + timedelta(hours=1)),
             Session(user_id="ops", token_hash=hash_token("test-admin-token"), expires_at=now + timedelta(hours=1)),
-            Wallet(user_id="player", balance_micros=7_000_123, locked_micros=5_000_000, hosted_deposit_micros=20_000_000),
+            Wallet(user_id="player", balance_micros=7_000_123, locked_micros=5_000_000,
+                   bonus_balance_micros=250_003, hosted_deposit_micros=20_000_000),
             Deposit(
                 id="demo-pay", user_id="player", method="agent", status="completed", mode="demo", amount_micros=10_000_000,
                 created_at=starts_at,
@@ -68,9 +69,12 @@ def activity_app():
             ),
             LedgerEntry(
                 id="debit", user_id="player", kind="admin_wallet_adjustment", idempotency_key="debit-once",
-                amount_micros=-1_000_000, details={"reason": "Manual debit"}, created_at=starts_at + timedelta(seconds=7),
+                amount_micros=-1_000_000, bonus_amount_micros=-250_000,
+                details={"reason": "Manual debit"}, created_at=starts_at + timedelta(seconds=7),
             ),
-            LedgerEntry(id="winner", user_id="player", kind="round_winner_payout", idempotency_key="winner-once", amount_micros=567_890, round_id="round-id", created_at=starts_at + timedelta(seconds=8)),
+            LedgerEntry(id="winner", user_id="player", kind="round_winner_payout", idempotency_key="winner-once",
+                        amount_micros=567_890, bonus_amount_micros=67_890,
+                        round_id="round-id", created_at=starts_at + timedelta(seconds=8)),
             LedgerEntry(id="game-fund", kind="round_fund", idempotency_key="fund-once", amount_micros=250_000, round_id="round-id", created_at=starts_at + timedelta(seconds=9)),
             Round(id="round-id", tier_cents=10, started_at=starts_at, state="complete"),
             Participant(round_id="round-id", user_id="player", display_name="Match Player", bounty_micros=50_000, platform_micros=50_000, state="survived", kills=2),
@@ -112,7 +116,15 @@ async def test_unified_activity_deduplicates_and_supports_filtered_pagination(ac
             "rejected-cash", "orphan", "credit", "debit", "winner", "game-fund",
         }
         assert by_id["credit"]["reason"] == "Manual credit"
+        assert by_id["debit"]["balance_type"] == "mixed"
+        assert by_id["debit"]["cash_amount_micros"] == -750_000
+        assert by_id["debit"]["bonus_amount_micros"] == -250_000
+        assert by_id["live-pay"]["balance_type"] == "cash"
+        assert by_id["live-pay"]["cash_amount_micros"] == 20_000_000
+        assert by_id["live-pay"]["bonus_amount_micros"] == 0
         assert by_id["completed-cash"]["amount_micros"] == -6_000_000
+        assert by_id["completed-cash"]["cash_amount_micros"] == -6_000_000
+        assert by_id["completed-cash"]["bonus_amount_micros"] == 0
         assert by_id["completed-cash"]["fee_micros"] == 12_345
         assert by_id["winner"]["round_id"] == "round-id"
         assert by_id["game-fund"]["user_id"] is None
@@ -144,6 +156,7 @@ async def test_admin_user_detail_reports_balances_and_lifetime_activity(activity
         assert detail["user"]["snk_id"] == "SNK-PLAYER"
         assert detail["user"]["has_funded"] is True
         assert detail["wallet"]["balance_micros"] == 7_000_123
+        assert detail["wallet"]["bonus_balance_micros"] == 250_003
         assert detail["wallet"]["locked_micros"] == 5_000_000
         assert detail["wallet"]["hosted_deposit_micros"] == 20_000_000
         assert detail["stats"] == {
@@ -152,8 +165,11 @@ async def test_admin_user_detail_reports_balances_and_lifetime_activity(activity
             "approved_withdrawals_micros": 6_000_000,
             "pending_withdrawals_micros": 5_000_000,
             "manual_credits_micros": 3_000_000,
-            "manual_debits_micros": 1_000_000,
-            "player_payouts_micros": 567_890,
+            "manual_debits_micros": 750_000,
+            "player_payouts_micros": 500_000,
+            "promo_manual_credits_micros": 0,
+            "promo_manual_debits_micros": 250_000,
+            "promo_player_payouts_micros": 67_890,
             "rounds_played": 1, "kills": 2, "rounds_won": 1,
             "referred_accounts": 1, "active_referrals": 1,
         }
@@ -173,7 +189,7 @@ async def test_transaction_history_omits_zero_records_and_preserves_micro_amount
         LedgerEntry(id="zero-reward", user_id="referral", mode="live", kind="registration_bonus",
                     amount_micros=0, idempotency_key="zero-reward", created_at=now),
         LedgerEntry(id="micro-credit", user_id="referral", mode="live", kind="admin_wallet_adjustment",
-                    amount_micros=1, idempotency_key="micro-credit", created_at=now),
+                    amount_micros=1, bonus_amount_micros=1, idempotency_key="micro-credit", created_at=now),
         LedgerEntry(id="micro-debit", user_id="referral", mode="live", kind="admin_wallet_adjustment",
                     amount_micros=-1, idempotency_key="micro-debit", created_at=now),
     ])
@@ -189,6 +205,8 @@ async def test_transaction_history_omits_zero_records_and_preserves_micro_amount
         assert {row["id"]: row["amount_micros"] for row in result["transactions"]} == {
             "micro-credit": 1, "micro-debit": -1,
         }
+        promo_credit = next(row for row in result["transactions"] if row["id"] == "micro-credit")
+        assert (promo_credit["balance_type"], promo_credit["cash_amount_micros"], promo_credit["bonus_amount_micros"]) == ("bonus", 0, 1)
         for source in ("deposit", "withdrawal"):
             assert (await client.get(path, params={**filters, "source": source})).json() == {
                 "transactions": [], "total": 0,

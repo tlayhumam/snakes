@@ -81,42 +81,55 @@ def detached_seat(prefix: str):
 def ledger_metrics() -> dict:
     platform = LedgerEntry.user_id.is_(None)
     wallet = LedgerEntry.user_id.is_not(None)
-    kind, amount = LedgerEntry.kind, LedgerEntry.amount_micros
+    kind, amount, bonus = LedgerEntry.kind, LedgerEntry.amount_micros, LedgerEntry.bonus_amount_micros
+    cash = amount - bonus
     refund = wallet & (kind == "round_void_refund") & (amount > 0)
     refunded_kind = refunded_debit_kind()
     shop_revenue = (
-        sum_if(wallet & kind.in_(SHOP_PURCHASES) & (amount < 0), -amount)
-        - sum_if(refund & refunded_kind.in_(SHOP_PURCHASES), amount)
+        sum_if(wallet & kind.in_(SHOP_PURCHASES) & (amount < 0), -cash)
+        - sum_if(refund & refunded_kind.in_(SHOP_PURCHASES), cash)
     )
     paid_entry = wallet & (kind == "round_entry") & (amount < 0)
     entry_refund = refund & (refunded_kind == "round_entry")
-    promo_credits = sum_if(wallet & kind.in_(WALLET_PROMOTIONS) & (amount > 0), amount)
-    promo_cost = kind.in_(PLATFORM_PROMOTIONS) & (amount < 0)
+    wallet_promo = wallet & kind.in_(WALLET_PROMOTIONS) & (amount > 0)
+    promo_cash_cost = kind.in_(PLATFORM_PROMOTIONS) & (cash < 0)
+    promo_cash_credits = sum_if(wallet_promo, cash)
     manual = wallet & (kind == "admin_wallet_adjustment")
     entry_share = kind == "platform_entry_share"
     ticket_funding = kind.in_(TICKET_FUNDING) & (amount < 0)
+    archived_ticket_funding = platform & ticket_funding & detached_seat("ticket-bounty:")
     game_fund = kind.in_(GAME_FUND)
     withdrawal_fee = kind == "withdrawal_fee"
     void_adjustment = kind == "round_void_reconciliation"
-    displayed_platform = entry_share | game_fund | withdrawal_fee | promo_cost | void_adjustment
+    displayed_platform = entry_share | game_fund | withdrawal_fee | promo_cash_cost | void_adjustment
+    payout = wallet & kind.in_(PLAYER_PAYOUTS) & (amount > 0)
     return {
-        "revenue_micros": sum_if(platform, amount) + shop_revenue - promo_credits,
-        "entry_share_micros": sum_if(platform & entry_share, amount),
-        "game_fund_micros": sum_if(platform & game_fund, amount),
+        "revenue_micros": sum_if(platform, cash) + shop_revenue - promo_cash_credits,
+        "entry_share_micros": sum_if(platform & entry_share, cash),
+        "game_fund_micros": sum_if(platform & game_fund, cash),
         "shop_revenue_micros": shop_revenue,
-        "withdrawal_fees_micros": sum_if(platform & withdrawal_fee, amount),
-        "promo_cost_micros": sum_if(platform & promo_cost, -amount) + promo_credits,
-        "round_void_adjustment_micros": sum_if(platform & void_adjustment, amount),
-        "other_revenue_adjustment_micros": sum_if(platform & ~displayed_platform, amount),
-        "archived_entry_share_micros": sum_if(platform & entry_share & (amount > 0) & detached_seat("platform-entry:"), amount),
-        "archived_ticket_funding_micros": sum_if(platform & ticket_funding & detached_seat("ticket-bounty:"), -amount),
-        "player_payouts_micros": sum_if(wallet & kind.in_(PLAYER_PAYOUTS) & (amount > 0), amount),
-        "manual_credits_micros": sum_if(manual & (amount > 0), amount),
-        "manual_debits_micros": sum_if(manual & (amount < 0), -amount),
-        "paid_entries_count": count_if(paid_entry),
-        "paid_entries_gross_micros": sum_if(paid_entry, -amount),
-        "paid_entries_refund_count": count_if(entry_refund),
-        "paid_entries_refund_micros": sum_if(entry_refund, amount),
+        "withdrawal_fees_micros": sum_if(platform & withdrawal_fee, cash),
+        "promo_cost_micros": sum_if(platform & promo_cash_cost, -cash) + promo_cash_credits,
+        "round_void_adjustment_micros": sum_if(platform & void_adjustment, cash),
+        "other_revenue_adjustment_micros": sum_if(platform & ~displayed_platform, cash),
+        "archived_entry_share_micros": sum_if(platform & entry_share & (cash > 0) & detached_seat("platform-entry:"), cash),
+        "archived_ticket_funding_micros": sum_if(archived_ticket_funding, -cash),
+        "player_payouts_micros": sum_if(payout, cash),
+        "manual_credits_micros": sum_if(manual & (amount > 0), cash),
+        "manual_debits_micros": sum_if(manual & (amount < 0), -cash),
+        "paid_entries_count": count_if(paid_entry & (cash < 0)),
+        "paid_entries_gross_micros": sum_if(paid_entry, -cash),
+        "paid_entries_refund_count": count_if(entry_refund & (cash > 0)),
+        "paid_entries_refund_micros": sum_if(entry_refund, cash),
+        "promo_face_value_cost_micros": (
+            sum_if(platform & kind.in_(PLATFORM_PROMOTIONS) & (bonus < 0), -bonus) + sum_if(wallet_promo, bonus)
+        ),
+        "promo_manual_credits_micros": sum_if(manual & (amount > 0), bonus),
+        "promo_manual_debits_micros": sum_if(manual & (amount < 0), -bonus),
+        "promo_player_payouts_micros": sum_if(payout, bonus),
+        "promo_entries_micros": sum_if(paid_entry, -bonus) - sum_if(entry_refund, bonus),
+        "promo_game_fund_micros": sum_if(platform & game_fund, bonus),
+        "promo_archived_ticket_funding_micros": sum_if(archived_ticket_funding, -bonus),
     }
 
 
@@ -168,6 +181,7 @@ async def overview(db: AsyncSession, period: Period, now: datetime) -> dict:
     start = period_start(period, end)
     capital = await aggregate(db, {
         "available_micros": func.coalesce(func.sum(Wallet.balance_micros), 0),
+        "bonus_available_micros": func.coalesce(func.sum(Wallet.bonus_balance_micros), 0),
         "locked_micros": func.coalesce(func.sum(Wallet.locked_micros), 0),
         "hosted_deposit_micros": func.coalesce(func.sum(Wallet.hosted_deposit_micros), 0),
     })

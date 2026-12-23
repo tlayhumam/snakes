@@ -300,3 +300,5 @@
 }
 .rel-roulette-prizes li .release-reward-art { width: clamp(16px, 5.8cqh, 43px); filter: drop-shadow(0 0 .47cqh #e7a13280); }
 .rel-roulette-prizes li bdi { color: var(--roulette-gold); font-size: clamp(8px, 2.5cqh, 18px); font-weight: 900; white-space: nowrap; }
+
+.rel-roulette-credit-note { color: #c9d9f4; font-size: clamp(9px, 1.9cqh, 13px); line-height: 1.5; }

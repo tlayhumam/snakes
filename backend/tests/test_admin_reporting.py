@@ -84,7 +84,7 @@ async def test_dates_and_funds_are_reconciled_without_combining_with_hosted_fund
     assert [weekly["period_start"], monthly["period_start"], lifetime["period_start"]] == [WEEK, MONTH, None]
     assert weekly["period_end"] == NOW
     assert weekly["capital"] == monthly["capital"] == lifetime["capital"] == {
-        "available_micros": 37_505, "locked_micros": 22_011,
+        "available_micros": 37_505, "bonus_available_micros": 0, "locked_micros": 22_011,
         "demo_wallet_micros": 59_516, "wallet_micros": 59_516, "hosted_deposit_micros": 140_020_000,
     }
     assert weekly["active"] == {
@@ -102,6 +102,9 @@ async def test_dates_and_funds_are_reconciled_without_combining_with_hosted_fund
         "new_users_count": 1, "rounds_count": 1, "completed_rounds_count": 1, "entries_count": 2,
         "paid_entries_count": 1, "paid_entries_micros": 10_000, "paid_entries_gross_micros": 10_000,
         "paid_entries_refund_count": 0, "paid_entries_refund_micros": 0,
+        "promo_face_value_cost_micros": 0, "promo_manual_credits_micros": 0, "promo_manual_debits_micros": 0,
+        "promo_player_payouts_micros": 0, "promo_entries_micros": 0, "promo_game_fund_micros": 0,
+        "promo_archived_ticket_funding_micros": 0,
     }
     assert monthly["totals"]["paid_entries_micros"] == 20_000
     assert lifetime["totals"]["hosted_deposits_micros"] == 190_020_000
@@ -161,18 +164,30 @@ async def test_retained_detached_seats_keep_platform_settlements_separate_from_w
     assert totals["revenue_micros"] == 600_000
 
 
-async def test_void_refunds_reduce_the_correct_revenue_and_entry_totals_on_refund_date(reporting_db):
+@pytest.mark.parametrize(("entry_bonus", "power_bonus"), [(0, 0), (300_001, 20_000), (1_000_000, 50_000)])
+async def test_void_refunds_reduce_the_correct_revenue_and_entry_totals_on_refund_date(reporting_db, entry_bonus, power_bonus):
     database, db = reporting_db
+    bonus_share = entry_bonus // 2
+    cash_share = 500_000 - bonus_share
+    cash_entry = 1_000_000 - entry_bonus
+    cash_power = 50_000 - power_bonus
     database.add_all([
         User(id="player", display_name="Test player", password_hash="hash", referral_code="PLAYER"),
         Round(id="void", tier_cents=100, state="voided", started_at=NOVEMBER, ended_at=WEEK),
-        ledger("entry:charged", "round_entry", -1_000_000, NOVEMBER, "player", id="entry", round_id="void"),
-        ledger("platform-entry:charged", "platform_entry_share", 500_000, NOVEMBER, round_id="void"),
-        ledger("power:charged", "arena_power_purchase", -50_000, NOVEMBER, "player", id="power", round_id="void"),
-        ledger("void-refund:entry", "round_void_refund", 1_000_000, user_id="player", round_id="void"),
-        ledger("void-refund:power", "round_void_refund", 50_000, user_id="player", round_id="void"),
+        ledger("entry:charged", "round_entry", -1_000_000, NOVEMBER, "player",
+               id="entry", round_id="void", bonus_amount_micros=-entry_bonus),
+        ledger("platform-entry:charged", "platform_entry_share", 500_000, NOVEMBER,
+               round_id="void", bonus_amount_micros=bonus_share),
+        ledger("power:charged", "arena_power_purchase", -50_000, NOVEMBER, "player",
+               id="power", round_id="void", bonus_amount_micros=-power_bonus),
+        ledger("void-refund:entry", "round_void_refund", 1_000_000, user_id="player",
+               round_id="void", bonus_amount_micros=entry_bonus),
+        ledger("void-refund:power", "round_void_refund", 50_000, user_id="player",
+               round_id="void", bonus_amount_micros=power_bonus),
         ledger("void-refund:unmatched", "round_void_refund", 1_000, user_id="player", round_id="void"),
-        ledger("void-fund:void", "round_void_reconciliation", -500_000, round_id="void"),
+        ledger("void-fund:void", "round_void_reconciliation", -cash_share, round_id="void"),
+        ledger("void-bonus-fund:void", "round_void_reconciliation", -bonus_share,
+               round_id="void", bonus_amount_micros=-bonus_share),
         ledger("withdrawal-fee:paid", "withdrawal_fee", 5_000),
         ledger("other:adjustment", "other_platform_reconciliation", 30_000),
     ])
@@ -183,23 +198,73 @@ async def test_void_refunds_reduce_the_correct_revenue_and_entry_totals_on_refun
     lifetime = (await overview(db, "all", NOW))["totals"]
 
     assert weekly["paid_entries_count"] == 0
-    assert weekly["paid_entries_refund_count"] == 1
+    assert weekly["paid_entries_refund_count"] == int(cash_entry > 0)
     assert weekly["paid_entries_gross_micros"] == 0
-    assert weekly["paid_entries_refund_micros"] == 1_000_000
-    assert weekly["paid_entries_micros"] == -1_000_000
-    assert weekly["shop_revenue_micros"] == -50_000
-    assert weekly["round_void_adjustment_micros"] == -500_000
+    assert weekly["paid_entries_refund_micros"] == cash_entry
+    assert weekly["paid_entries_micros"] == -cash_entry
+    assert weekly["promo_entries_micros"] == -entry_bonus
+    assert weekly["shop_revenue_micros"] == -cash_power
+    assert weekly["round_void_adjustment_micros"] == -cash_share
     assert weekly["other_revenue_adjustment_micros"] == 30_000
-    assert weekly["revenue_micros"] == -515_000
+    assert weekly["revenue_micros"] == 5_000 + 30_000 - cash_share - cash_power
     assert report["trend"][0]["revenue_micros"] == weekly["revenue_micros"]
     assert weekly["revenue_micros"] == (
         weekly["entry_share_micros"] + weekly["game_fund_micros"] + weekly["shop_revenue_micros"]
         + weekly["withdrawal_fees_micros"] - weekly["promo_cost_micros"] + weekly["round_void_adjustment_micros"]
         + weekly["other_revenue_adjustment_micros"]
     )
-    assert lifetime["paid_entries_count"] == lifetime["paid_entries_refund_count"] == 1
-    assert lifetime["paid_entries_micros"] == lifetime["shop_revenue_micros"] == 0
+    assert lifetime["paid_entries_count"] == lifetime["paid_entries_refund_count"] == int(cash_entry > 0)
+    assert lifetime["paid_entries_micros"] == lifetime["promo_entries_micros"] == lifetime["shop_revenue_micros"] == 0
     assert lifetime["revenue_micros"] == 35_000
+
+
+async def test_promotional_ledger_movements_stay_out_of_cash_reporting(reporting_db):
+    database, db = reporting_db
+    database.add_all([
+        User(id="player", display_name="Test player", password_hash="hash", referral_code="PLAYER"),
+        Wallet(user_id="player", balance_micros=100_000, locked_micros=500, bonus_balance_micros=250_000),
+        Round(id="promo-round", tier_cents=1, state="complete", started_at=WEEK, ended_at=WEEK),
+        Participant(
+            id="promo-archived", round_id="promo-round", display_name="Archived",
+            entry_source="ticket", bounty_micros=5_000, bonus_bounty_micros=5_000, platform_micros=0,
+        ),
+        ledger("entry:mixed", "round_entry", -10_000, user_id="player", bonus_amount_micros=-3_001),
+        ledger("entry:bonus", "round_entry", -10_000, user_id="player", bonus_amount_micros=-10_000),
+        ledger("entry-share", "platform_entry_share", 5_000, bonus_amount_micros=1_500),
+        ledger("ticket-bounty:promo-archived", "demo_ticket_bounty_funding", -5_000, bonus_amount_micros=-5_000, round_id="promo-round"),
+        ledger("game-fund", "round_fund", 3_500, bonus_amount_micros=1_500),
+        ledger("power", "arena_power_purchase", -50_000, user_id="player", bonus_amount_micros=-41_000),
+        ledger("store", "store_purchase", -100_000, user_id="player", bonus_amount_micros=-100_000),
+        ledger("round-payout", "round_cashout", 175_000, user_id="player", bonus_amount_micros=75_000),
+        ledger("roulette", "roulette_reward", 50_000, user_id="player", bonus_amount_micros=50_000),
+        ledger("manual-credit", "admin_wallet_adjustment", 15_000_000, user_id="player", bonus_amount_micros=15_000_000),
+        ledger("manual-debit", "admin_wallet_adjustment", -1_000, user_id="player", bonus_amount_micros=-500),
+        ledger("void-only-bonus", "round_void_reconciliation", 1_250, bonus_amount_micros=1_250),
+    ])
+    database.commit()
+
+    report = await overview(db, "week", NOW)
+    totals = report["totals"]
+    assert report["capital"]["wallet_micros"] == 100_500
+    assert report["capital"]["bonus_available_micros"] == 250_000
+    assert totals["revenue_micros"] == 14_500
+    assert totals["entry_share_micros"] == 3_500
+    assert totals["game_fund_micros"] == 2_000
+    assert totals["shop_revenue_micros"] == 9_000
+    assert totals["promo_cost_micros"] == totals["manual_credits_micros"] == totals["round_void_adjustment_micros"] == 0
+    assert totals["manual_debits_micros"] == 500
+    assert totals["player_payouts_micros"] == 100_000
+    assert totals["paid_entries_count"] == 1
+    assert totals["paid_entries_micros"] == 6_999
+    assert totals["promo_entries_micros"] == 13_001
+    assert totals["promo_game_fund_micros"] == 1_500
+    assert totals["promo_face_value_cost_micros"] == 55_000
+    assert totals["archived_ticket_funding_micros"] == 0
+    assert totals["promo_archived_ticket_funding_micros"] == 5_000
+    assert totals["promo_manual_credits_micros"] == 15_000_000
+    assert totals["promo_manual_debits_micros"] == 500
+    assert totals["promo_player_payouts_micros"] == 75_000
+    assert report["trend"][0]["revenue_micros"] == 14_500
 
 
 async def test_overview_requires_admin_and_empty_reporting_returns_zero(reporting_db):

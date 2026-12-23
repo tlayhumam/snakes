@@ -339,3 +339,4 @@
   .rel-winners-table :is(th, td) { padding-inline: .25em; }
   .rel-winners-name { gap: .34em; }
 }
+.rel-player-bonus { display: block; color: #bdd3f4; font-size: .65em; line-height: 1.5; font-weight: 700; }
