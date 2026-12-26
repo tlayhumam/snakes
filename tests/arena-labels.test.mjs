@@ -7,9 +7,14 @@ const source = await readFile(new URL("../lib/arena-labels.ts", import.meta.url)
 const javascript = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText;
-const { opponentLabels, arenaPlayerCounts, queuedPlayerCounts, roundOutcome } = await import(
+const { opponentLabels, arenaPlayerCounts, queuedPlayerCounts, roundOutcome, roundFinancialSummary, playerPayoutExplanation } = await import(
   "data:text/javascript;base64," + Buffer.from(javascript).toString("base64")
 );
+const apiSource = await readFile(new URL("../lib/release-api.ts", import.meta.url), "utf8");
+const apiJavascript = ts.transpileModule(apiSource, {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const { money } = await import("data:text/javascript;base64," + Buffer.from(apiJavascript).toString("base64"));
 
 test("bots remain disclosed and their server cash-out countdown stays visible with names hidden", () => {
   const bot = { name: "Falcon", is_bot: true, alive: true, cashout_remaining_seconds: 4.1 };
@@ -95,4 +100,57 @@ test("missing declared winner never falls back to the first ranked participant",
   const outcome = roundOutcome({ end_reason: "last_survivor", winner_id: null, top_three: [{ ...bot, is_winner: true }], player: human });
   assert.equal(outcome.winner, null);
   assert.equal(outcome.headline, "لم يُعلن فائز في الجولة");
+});
+
+const settlement = {
+  bounty_pool_micros: 15_000, bonus_bounty_pool_micros: 0,
+  player_payouts_micros: 9_375, bonus_player_payouts_micros: 0,
+  returned_to_fund_micros: 5_625, bonus_returned_to_fund_micros: 0,
+};
+
+test("settled star-pool receipts distinguish exact wallet payouts from returned fund money", () => {
+  const receipt = Object.freeze({ ...settlement });
+  const cards = roundFinancialSummary({ settlement: receipt });
+  assert.deepEqual(cards.map(card => [card.key, card.title, money(card.totalMicros)]), [
+    ["pool", "إجمالي جوائز الجولة", "$0.015"],
+    ["paid", "أرباح حُوّلت للمحافظ", "$0.009375"],
+    ["fund", "المتبقي لصندوق اللعبة", "$0.005625"],
+  ]);
+  assert.deepEqual(receipt, settlement);
+  assert.equal(money(1), "$0.000001");
+});
+
+test("zero wallet payouts still show the full pool returned after a bot victory", () => {
+  const cards = roundFinancialSummary({ settlement: { ...settlement, player_payouts_micros: 0, returned_to_fund_micros: 15_000 } });
+  assert.equal(cards.find(card => card.key === "paid").totalMicros, 0);
+  assert.equal(cards.find(card => card.key === "fund").totalMicros, 15_000);
+  assert.equal(roundFinancialSummary({ top_three: [bot, human] }), null);
+  assert.equal(roundFinancialSummary({ settlement: {} }), null);
+  assert.equal(roundFinancialSummary({ settlement: { ...settlement, returned_to_fund_micros: 5_624 } }), null);
+});
+
+test("legacy promotional components remain separate without rounding or converting them into cash", () => {
+  const cards = roundFinancialSummary({ settlement: {
+    ...settlement, bonus_bounty_pool_micros: 1_000,
+    bonus_player_payouts_micros: 625, bonus_returned_to_fund_micros: 375,
+  } });
+  assert.deepEqual(cards.map(card => [money(card.totalMicros - card.bonusMicros), money(card.bonusMicros)]), [
+    ["$0.014", "$0.001"], ["$0.00875", "$0.000625"], ["$0.00525", "$0.000375"],
+  ]);
+  assert.equal(roundFinancialSummary({ settlement: { ...settlement, bonus_player_payouts_micros: 10_000 } }), null);
+  assert.equal(roundFinancialSummary({ settlement: { ...settlement, bonus_bounty_pool_micros: 1_000 } }), null);
+});
+
+test("personal explanations distinguish lost stars, expiry and completed wallet credit", () => {
+  const base = { winner_id: null, player: { ...human, earnings_micros: 0, survived: false }, end_reason: "no_survivor" };
+  const eliminated = playerPayoutExplanation(base);
+  assert(eliminated.includes("أُقصيت"));
+  assert(eliminated.includes("الإقصاءات وحدها لا تضيف مالاً"));
+  const timeout = playerPayoutExplanation({ ...base, end_reason: "time_limit", player: { ...base.player, survived: true } });
+  assert(timeout.includes("انتهى الوقت"));
+  assert(timeout.includes("صندوق اللعبة"));
+  const paid = playerPayoutExplanation({ ...base, end_reason: "time_limit", player: { ...base.player, earnings_micros: 9_375, survived: true } });
+  assert(paid.includes("أُضيف بالفعل إلى محفظتك"));
+  assert(!paid.includes("عادت إلى صندوق اللعبة"));
+  assert.equal(playerPayoutExplanation({ ...base, player: null }), "");
 });

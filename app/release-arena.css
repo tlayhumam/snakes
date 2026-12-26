@@ -591,9 +591,13 @@
 .rel-arena-result-podium {
   --panel-gap: clamp(5px, calc(.015 * var(--release-height)), 12px);
   isolation: isolate;
-  grid-template-rows: auto minmax(105px, 1fr) auto auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
   background: radial-gradient(ellipse 66% 56% at 50% 58%,#a65a13 0%,#653509 36%,#211206 67%,#0b0709 100%);
 }
+.rel-arena-result-podium > * { flex-shrink: 0; }
+.rel-arena-result-podium > .rel-arena-podium { flex: 1 0 auto; min-height: 145px; }
 .rel-arena-result-podium::before {
   content: "";
   position: absolute;
@@ -673,7 +677,7 @@
   grid-template-rows: minmax(36px, 1fr) auto;
   height: 100%;
   min-width: 0;
-  min-height: 0;
+  min-height: min-content;
   font-variant-numeric: tabular-nums;
 }
 .rel-arena-podium li[data-rank="2"] { --medal: #dcdff0; --medal-shadow: #79747d; --portrait-position: 0%; grid-area: silver; height: 84%; }
@@ -723,6 +727,21 @@
 .rel-arena-podium-plaque strong { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .rel-arena-podium-plaque strong small { margin-inline-start: 4px; color: #c8b59f; font-size: .73em; }
 .rel-arena-podium-reward { color: var(--medal); font-weight: 850; }
+.rel-arena-podium-value { display: grid; color: #ebdcc7; }
+.rel-arena-podium-value small { color: #cbbba8; font-size: .72em; }
+.rel-arena-settlement { display: grid; gap: 3px; }
+.rel-arena-settlement h2 { margin: 0; color: #ffe599; font-size: clamp(11px, calc(.029 * var(--release-height)), 15px); }
+.rel-arena-settlement > p { font-size: clamp(9px, calc(.024 * var(--release-height)), 12px); color: #d3bea1; }
+.rel-arena-settlement dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(4px, calc(.012 * var(--release-height)), 9px); margin: 2px 0 0; }
+.rel-arena-settlement dl > div { min-width: 0; padding: 5px 4px; border: 1px solid #8a693b; border-radius: 7px; background: linear-gradient(150deg,#2c2118e8,#100b0e); }
+.rel-arena-settlement [data-settlement="paid"] { border-color: #7e9d55; background: linear-gradient(150deg,#25301ee8,#0c120d); }
+.rel-arena-settlement dt { color: #e7d0ac; font-size: clamp(9px, calc(.025 * var(--release-height)), 12px); }
+.rel-arena-settlement dd { margin: 2px 0 0; color: #ffdf73; font-size: clamp(12px, calc(.035 * var(--release-height)), 19px); font-weight: 900; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.rel-arena-settlement [data-settlement="paid"] dd { color: #c4f0a1; }
+.rel-arena-settlement dd > span { font-size: .66em; font-weight: 600; }
+.rel-arena-settlement small { display: block; font-size: clamp(9px, calc(.023 * var(--release-height)), 11px); }
+.rel-arena-result-footer { display: grid; gap: 5px; }
+.rel-arena-result-footer > .rel-arena-payout-explanation { margin-inline: auto; max-width: 760px; color: #e4d1b3; font-size: clamp(10px, calc(.027 * var(--release-height)), 13px); line-height: 1.45; }
 .rel-arena-medal {
   display: grid;
   place-items: center;
@@ -744,7 +763,7 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0;
-  overflow: hidden;
+  overflow: visible;
   border: 1px solid #ca9b4e;
   border-radius: 9px;
   background: linear-gradient(#201a15,#0c090b 66%,#24150c);

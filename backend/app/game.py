@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from fastapi import HTTPException, WebSocket, WebSocketDisconnect
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .collisions import SnakeCollider, find_head_collisions
@@ -23,7 +24,7 @@ from .economy import (
     ARENA_POWER_PRICES_MICROS, bank_round_progress, purchase_arena_power, record_star_drop,
     reserve_bot_entry, reserve_entry, settle_bot_outcome, settle_cashout, settle_round_fund, settle_round_survivor,
 )
-from .models import AppSetting, Participant, Round, SnakeProfile, Tier, User, Wallet
+from .models import AppSetting, LedgerEntry, Participant, Round, SnakeProfile, Tier, User, Wallet
 from .transactions import run_transaction
 from .round_recovery import void_interrupted_round
 
@@ -994,7 +995,14 @@ class GameRoom:
             winner_id = survivors[0] if len(survivors) == 1 and not time_expired else None
             winner_is_bot = winner_id is not None and self.snakes[winner_id].is_bot
             paid_winner_id = winner_id if not winner_is_bot else None
-            winner_payout = await run_transaction(lambda db: self._settle_round(db, paid_winner_id, time_expired=time_expired))
+
+            async def settle_with_summary(db: AsyncSession) -> tuple[int, dict[str, int]]:
+                payout = await self._settle_round(db, paid_winner_id, time_expired=time_expired)
+                return payout, await self._round_settlement_summary(db)
+
+            # Build the displayed receipt from the same transaction that banks
+            # the winner and settles the remaining pool. Publish only after commit.
+            winner_payout, settlement = await run_transaction(settle_with_summary)
             if paid_winner_id:
                 winner = self.snakes[paid_winner_id]
                 winner.earnings_micros = winner_payout
@@ -1017,7 +1025,7 @@ class GameRoom:
 
         rankings = self.standings()
         by_player = {result["participant_id"]: result for result in rankings}
-        outcome = {"end_reason": end_reason, "winner_id": winner_id, "winner_is_bot": winner_is_bot}
+        outcome = {"end_reason": end_reason, "winner_id": winner_id, "winner_is_bot": winner_is_bot, "settlement": settlement}
         await asyncio.gather(*(
             self._send(websocket, {
                 "type": "round_complete", "round_id": self.round_id, "mode": self.mode,
@@ -1027,6 +1035,39 @@ class GameRoom:
             if (snake := self.snakes.get(pid)) is None or not snake.cashout_event
         ))
         await self.broadcast({"type": "round.end", "round_id": self.round_id, "leaderboard": rankings[:5], **outcome})
+
+    async def _round_settlement_summary(self, db: AsyncSession) -> dict[str, int]:
+        """Describe the settled star pool, including earlier completed cash-outs.
+
+        Bot seats have no wallet payout. Their funded bounties, unclaimed stars
+        and other unpaid bounty value are already included in the round-fund
+        entry; they must not be presented as additional paid winnings.
+        """
+        paid, bonus_paid = (await db.execute(
+            select(
+                func.coalesce(func.sum(Participant.earnings_micros), 0),
+                func.coalesce(func.sum(Participant.bonus_earnings_micros), 0),
+            ).where(Participant.round_id == self.round_id, Participant.is_bot.is_(False))
+        )).one()
+        returned, bonus_returned = (await db.execute(
+            select(
+                func.coalesce(func.sum(LedgerEntry.amount_micros), 0),
+                func.coalesce(func.sum(LedgerEntry.bonus_amount_micros), 0),
+            ).where(
+                LedgerEntry.round_id == self.round_id,
+                LedgerEntry.kind == "round_fund",
+                LedgerEntry.idempotency_key == f"round-fund:{self.round_id}",
+                LedgerEntry.user_id.is_(None),
+            )
+        )).one()
+        return {
+            "bounty_pool_micros": int(paid + returned),
+            "bonus_bounty_pool_micros": int(bonus_paid + bonus_returned),
+            "player_payouts_micros": int(paid),
+            "bonus_player_payouts_micros": int(bonus_paid),
+            "returned_to_fund_micros": int(returned),
+            "bonus_returned_to_fund_micros": int(bonus_returned),
+        }
 
     async def _settle_round(self, db: AsyncSession, winner_id: str | None, *, time_expired: bool = False) -> int:
         row = await db.get(Round, self.round_id, with_for_update=True)

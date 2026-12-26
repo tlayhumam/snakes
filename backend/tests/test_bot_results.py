@@ -128,6 +128,11 @@ async def test_last_bot_wins_when_two_humans_eliminate_each_other_without_wallet
         assert result["end_reason"] == end["end_reason"] == "last_survivor"
         assert result["winner_id"] == end["winner_id"] == bot.id
         assert result["winner_is_bot"] is end["winner_is_bot"] is True
+        assert result["settlement"] == end["settlement"] == {
+            "bounty_pool_micros": 15_000, "bonus_bounty_pool_micros": 0,
+            "player_payouts_micros": 0, "bonus_player_payouts_micros": 0,
+            "returned_to_fund_micros": 15_000, "bonus_returned_to_fund_micros": 0,
+        }
         assert result["top_three"][0] == end["leaderboard"][0]
         assert [entry["participant_id"] for entry in result["top_three"] if entry["is_winner"]] == [bot.id]
         first = result["top_three"][0]
@@ -195,6 +200,9 @@ async def test_no_fake_winner_in_other_end_conditions(mixed_room, bot_count, eli
     result = await room.websockets["alpha"].event("round_complete")
     assert result["end_reason"] == expected_reason
     assert result["winner_id"] is None and result["winner_is_bot"] is False
+    assert result["settlement"]["bounty_pool_micros"] == 5_000 * (2 + bot_count)
+    assert result["settlement"]["player_payouts_micros"] == 0
+    assert result["settlement"]["returned_to_fund_micros"] == result["settlement"]["bounty_pool_micros"]
     assert not any(entry["is_winner"] for entry in result["top_three"])
     assert room.collection_deadline is None
     settle.assert_awaited_once()
@@ -227,6 +235,83 @@ async def test_last_human_still_gets_the_collection_window_and_earned_cash(mixed
     assert result["winner_id"] == winner.id and result["winner_is_bot"] is False
     assert result["player"]["is_winner"] is True
     assert result["player"]["earnings_micros"] == collected
+    assert result["settlement"] == {
+        "bounty_pool_micros": 15_000, "bonus_bounty_pool_micros": 0,
+        "player_payouts_micros": collected, "bonus_player_payouts_micros": 0,
+        "returned_to_fund_micros": 15_000 - collected, "bonus_returned_to_fund_micros": 0,
+    }
     settle.assert_awaited_once()
     assert settle.call_args.args[1] == winner.id
     assert database.get(Wallet, winner.user_id).balance_micros == 40_000 + collected
+
+
+async def test_round_receipt_includes_prior_cashout_and_fractional_final_winnings(mixed_room):
+    database, start = mixed_room
+    room, (bot,), clock, _ = await start()
+    early, winner = room.snakes["alpha"], room.snakes["beta"]
+    await room._eliminate(bot, early, reason="snake")
+    stars = tuple(room.pickups.values())
+    for index, star in enumerate(stars):
+        star.x, star.y = 250 + 100 * index, 500
+    for star in stars[:-1]:
+        early.x, early.y = star.x, star.y
+        room._collect_pickups(early)
+    winner.x, winner.y = stars[-1].x, stars[-1].y
+    room._collect_pickups(winner)
+    assert early.round_score_micros == 4_375
+    assert winner.round_score_micros == 625
+
+    await room.request_cashout(early.id, "fractional-cashout")
+    clock.now += game.CASHOUT_SECONDS
+    await room._complete_cashouts(clock.now)
+    assert early.cashed_out and early.earnings_micros == 4_375
+    await room.finish()
+
+    result = await room.websockets[winner.id].event("round_complete")
+    assert result["player"]["earnings_micros"] == 625
+    assert result["settlement"] == {
+        "bounty_pool_micros": 15_000, "bonus_bounty_pool_micros": 0,
+        "player_payouts_micros": 5_000, "bonus_player_payouts_micros": 0,
+        "returned_to_fund_micros": 10_000, "bonus_returned_to_fund_micros": 0,
+    }
+    assert database.get(Wallet, early.user_id).balance_micros == 44_375
+    assert database.get(Wallet, winner.user_id).balance_micros == 40_625
+    assert not any(message["type"] == "round_complete" for message in room.websockets[early.id].messages)
+
+
+async def test_legacy_round_receipt_preserves_cash_and_play_credit_without_including_other_activity():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine, expire_on_commit=False) as database:
+            db = AsyncMock(spec=AsyncSession, wraps=database)
+            database.add_all([
+                Tier(cents=1, label_ar="مبتدئ"),
+                Round(id="legacy", tier_cents=1, state="running", cash_star_rewards=False),
+                Round(id="unrelated", tier_cents=1, state="complete", cash_star_rewards=False),
+            ])
+            for name, bonus in (("early", 6_000), ("other", 0)):
+                database.add_all([
+                    User(id=name, display_name=name, password_hash="fixture", referral_code=name),
+                    Wallet(user_id=name, balance_micros=50_000, bonus_balance_micros=bonus, tickets_1=0),
+                ])
+            database.flush()
+            early = await economy.reserve_entry(db, database.get(User, "early"), "legacy", 1, participant_id="early-seat")
+            other = await economy.reserve_entry(db, database.get(User, "other"), "legacy", 1, participant_id="other-seat")
+            await economy.settle_cashout(db, early.id, 3_001, 4, 0, 0, bonus_round_score_micros=1_501)
+            await economy.settle_round_survivor(db, other.id, 0, 0, 0, 0, payout=False)
+            assert await economy.settle_round_fund(db, "legacy") == 6_999
+            database.add_all([
+                LedgerEntry(kind="round_fund", round_id="unrelated", amount_micros=999_999,
+                            idempotency_key="round-fund:unrelated"),
+                LedgerEntry(kind="admin_wallet_adjustment", round_id="legacy", user_id="early", amount_micros=999_999,
+                            idempotency_key="unrelated-wallet-adjustment"),
+            ])
+            room = game.GameRoom("legacy", 1, cash_star_rewards=False)
+            assert await room._round_settlement_summary(db) == {
+                "bounty_pool_micros": 10_000, "bonus_bounty_pool_micros": 3_000,
+                "player_payouts_micros": 3_001, "bonus_player_payouts_micros": 1_501,
+                "returned_to_fund_micros": 6_999, "bonus_returned_to_fund_micros": 1_499,
+            }
+    finally:
+        engine.dispose()

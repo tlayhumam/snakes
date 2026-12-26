@@ -8,7 +8,7 @@ import {
   drawArenaBoostTrail, drawArenaMinimap, drawArenaPickup, drawArenaSnake, paintArenaFloor,
 } from "@/lib/arena-art";
 import { readArenaPreferences } from "@/lib/arena-preferences";
-import { arenaPlayerCounts, opponentLabels, queuedPlayerCounts, roundOutcome } from "@/lib/arena-labels";
+import { arenaPlayerCounts, opponentLabels, playerPayoutExplanation, queuedPlayerCounts, roundFinancialSummary, roundOutcome } from "@/lib/arena-labels";
 import { vibrateOnCrash } from "@/lib/crash-vibration";
 import { arenaSound, readAudioPreferences, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
 import { dollars, money, releaseSocket, type BalanceMode } from "@/lib/release-api";
@@ -133,10 +133,6 @@ function paintOpponentBadge(context: CanvasRenderingContext2D, micros: number, b
     context.fillText(labels.caption, x, y + 10, 140);
   }
   context.restore();
-}
-
-function scoreText(micros: number) {
-  return "SNK " + (micros / 1_000_000).toFixed(3);
 }
 
 function queueTime(seconds: number) {
@@ -842,6 +838,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
   const finalCountdown = !collecting && roundRemaining !== null && roundRemaining <= 15;
   const collected = splitRoundValue(cashoutValue ?? 0, cashoutBonus);
   const outcome = result ? roundOutcome(result) : null;
+  const settlement = result ? roundFinancialSummary(result) : null;
   const cashoutPrompt = cashoutPending || cashoutRemaining !== null ? "جارٍ السحب…"
     : roundRemaining !== null && roundRemaining <= 5 ? "أُغلق السحب"
     : !dead && cashoutAvailable && cashoutValue ? "اسحب الآن" : "نهاية الجولة";
@@ -994,20 +991,34 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
             <span className="rel-arena-medal" aria-label={`المركز ${player.rank}`}>{player.rank}</span>
             <strong><bdi>{player.name}</bdi>{player.is_bot && !player.name.startsWith("آلي ") && <small>آلي</small>}</strong>
             {outcome.winner?.participant_id === player.participant_id && <span className="rel-arena-winner-label">الفائز</span>}
-            <bdi>{scoreText(player.round_score_micros)}</bdi>
-            <span className="rel-arena-podium-reward"><bdi>{money(splitRoundValue(player.earnings_micros, player.bonus_earnings_micros).cash)}</bdi> نقدي{player.is_bot && <small>بلا محفظة</small>}{(player.bonus_earnings_micros ?? 0) > 0 && <small className="rel-bonus-value">رصيد لعب <bdi>{money(player.bonus_earnings_micros ?? 0)}</bdi></small>}</span>
+            <span className="rel-arena-podium-value"><small>قيمة النجوم المتبقية</small><bdi>{money(player.round_score_micros)}</bdi>{(player.bonus_round_score_micros ?? 0) > 0 && <small className="rel-bonus-value">منها رصيد لعب <bdi>{money(player.bonus_round_score_micros ?? 0)}</bdi></small>}</span>
+            <span className="rel-arena-podium-reward"><small>حُوّل للمحفظة</small><bdi>{money(splitRoundValue(player.earnings_micros, player.bonus_earnings_micros).cash)}</bdi> نقدي{player.is_bot && <small>لاعب آلي · بلا محفظة</small>}{(player.bonus_earnings_micros ?? 0) > 0 && <small className="rel-bonus-value">رصيد لعب <bdi>{money(player.bonus_earnings_micros ?? 0)}</bdi></small>}</span>
           </div>
         </li>)}
       </ol>
+      {settlement && <section className="rel-arena-settlement" aria-labelledby="arena-settlement-title">
+        <h2 id="arena-settlement-title">توزيع قيمة النجوم</h2>
+        <p>هذه قيمة جوائز النجوم، وليست مجموع رسوم دخول الجولة.</p>
+        <dl>{settlement.map(card => {
+          const value = splitRoundValue(card.totalMicros, card.bonusMicros);
+          return <div key={card.key} data-settlement={card.key}>
+            <dt>{card.title}</dt>
+            <dd><bdi>{money(value.cash)}</bdi><span> نقدي</span></dd>
+            {value.bonus > 0 && <small className="rel-bonus-value">رصيد لعب <bdi>{money(value.bonus)}</bdi></small>}
+          </div>;
+        })}</dl>
+      </section>}
       {result.player && <dl className="rel-arena-stats">
-        <div><dt><Coins aria-hidden="true" /> مكاسبك النقدية</dt><dd><bdi>{money(splitRoundValue(result.player.earnings_micros, result.player.bonus_earnings_micros).cash)}</bdi></dd>{(result.player.bonus_earnings_micros ?? 0) > 0 && <small className="rel-bonus-value">رصيد لعب غير قابل للسحب <bdi>{money(result.player.bonus_earnings_micros ?? 0)}</bdi></small>}
-          {result.end_reason === "time_limit" && <small>القيمة غير المسحوبة لصندوق اللعبة</small>}</div>
-        <div><dt><Trophy aria-hidden="true" /> ترتيبك</dt><dd>#{result.player.rank}</dd><small>نقاط الجولة <bdi>{scoreText(result.player.round_score_micros)}</bdi></small></div>
+        <div><dt><Coins aria-hidden="true" /> حُوّل إلى محفظتك نقداً</dt><dd><bdi>{money(splitRoundValue(result.player.earnings_micros, result.player.bonus_earnings_micros).cash)}</bdi></dd>{(result.player.bonus_earnings_micros ?? 0) > 0 && <small className="rel-bonus-value">رصيد لعب غير قابل للسحب <bdi>{money(result.player.bonus_earnings_micros ?? 0)}</bdi></small>}</div>
+        <div><dt><Trophy aria-hidden="true" /> ترتيبك</dt><dd>#{result.player.rank}</dd><small>النجوم المتبقية <bdi>{money(result.player.round_score_micros)}</bdi></small>{(result.player.bonus_round_score_micros ?? 0) > 0 && <small className="rel-bonus-value">منها رصيد لعب <bdi>{money(result.player.bonus_round_score_micros ?? 0)}</bdi></small>}</div>
         <div><dt><ChartNoAxesColumn aria-hidden="true" /> حجم الثعبان</dt><dd>{result.player.segments} جزءاً</dd></div>
         <div><dt><Skull aria-hidden="true" /> الإقصاءات</dt><dd>{result.player.kills}</dd></div>
       </dl>}
-      <div className="rel-arena-actions">
+      <div className="rel-arena-result-footer">
+        {result.player && <p className="rel-arena-payout-explanation">{playerPayoutExplanation(result)}</p>}
+        <div className="rel-arena-actions">
         <button type="button" onClick={onHome}>العودة إلى الرئيسية <ChevronsLeft aria-hidden="true" /></button>
+        </div>
       </div>
     </section>}
   </section>;

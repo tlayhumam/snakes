@@ -66,3 +66,30 @@ export function roundOutcome(result: RoundResult) {
   };
   return { title, winner: null, winnerIsBot: false, ...summaries[result.end_reason] };
 }
+
+/** Use the settled round totals, never infer money from rank or kills. */
+export function roundFinancialSummary(result: Pick<RoundResult, "settlement">) {
+  const settlement = result.settlement;
+  if (!settlement) return null;
+  const cards = [
+    { key: "pool", title: "إجمالي جوائز الجولة", totalMicros: settlement.bounty_pool_micros, bonusMicros: settlement.bonus_bounty_pool_micros },
+    { key: "paid", title: "أرباح حُوّلت للمحافظ", totalMicros: settlement.player_payouts_micros, bonusMicros: settlement.bonus_player_payouts_micros },
+    { key: "fund", title: "المتبقي لصندوق اللعبة", totalMicros: settlement.returned_to_fund_micros, bonusMicros: settlement.bonus_returned_to_fund_micros },
+  ] as const;
+  // Older backends omit this receipt. An incomplete receipt is not a zero-valued round.
+  return cards.every(card => Number.isSafeInteger(card.totalMicros) && card.totalMicros >= 0
+    && Number.isSafeInteger(card.bonusMicros) && card.bonusMicros >= 0 && card.bonusMicros <= card.totalMicros)
+    && settlement.bounty_pool_micros === settlement.player_payouts_micros + settlement.returned_to_fund_micros
+    && settlement.bonus_bounty_pool_micros === settlement.bonus_player_payouts_micros + settlement.bonus_returned_to_fund_micros
+    ? cards : null;
+}
+
+export function playerPayoutExplanation(result: RoundResult) {
+  const player = result.player;
+  if (!player) return "";
+  if (player.earnings_micros > 0) return "المبلغ الموضح أُضيف بالفعل إلى محفظتك؛ لا يشمل رسماً للدخول أو نجوماً لم تجمعها.";
+  if (!player.survived) return "أُقصيت قبل إتمام السحب. النجوم التي جمعتها تعود للحلبة، والإقصاءات وحدها لا تضيف مالاً إلى المحفظة.";
+  if (result.end_reason === "time_limit") return "انتهى الوقت قبل إتمام السحب؛ قيمة النجوم غير المسحوبة عادت إلى صندوق اللعبة.";
+  if (result.winner_id === player.participant_id) return "أنت الناجي الأخير، لكنك لم تجمع نجوماً لإضافتها إلى المحفظة. الإقصاء وحده لا يمنح قيمة النجوم.";
+  return "لم تُسجّل أرباح محوّلة إلى محفظتك في هذه الجولة. يلزم جمع النجوم ثم النجاة كآخر لاعب أو إتمام السحب.";
+}

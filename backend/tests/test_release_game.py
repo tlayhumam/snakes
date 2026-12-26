@@ -142,6 +142,7 @@ async def test_round_uses_stable_player_id_and_authoritative_results(monkeypatch
 
     async def capture_settlement(callback):
         settled.append(callback)
+        return 0, {}
 
     monkeypatch.setattr("app.game.run_transaction", capture_settlement)
     await room.finish(time_expired=True)
@@ -317,6 +318,9 @@ def round_settlements(monkeypatch):
     monkeypatch.setattr(game, "bank_round_progress", bank_round_progress)
     monkeypatch.setattr(game, "settle_round_survivor", settle_round_survivor)
     monkeypatch.setattr(game, "settle_round_fund", settle_round_fund)
+    # These simulation-only fixtures stub financial settlement; the real
+    # database receipt is verified by the bot/round economy integration tests.
+    monkeypatch.setattr(game.GameRoom, "_round_settlement_summary", AsyncMock(return_value={}))
     monkeypatch.setattr(game.GameRoom, "_sync_hourly_coins", lambda room: None)
     return SimpleNamespace(
         row=round_row, participants=participants, drops=drops, banked=banked,

@@ -68,6 +68,14 @@ export type RoundResult = {
   end_reason: "last_survivor" | "time_limit" | "no_survivor" | "no_human_survivor";
   winner_id: string | null;
   winner_is_bot?: boolean;
+  settlement?: {
+    bounty_pool_micros: number;
+    bonus_bounty_pool_micros: number;
+    player_payouts_micros: number;
+    bonus_player_payouts_micros: number;
+    returned_to_fund_micros: number;
+    bonus_returned_to_fund_micros: number;
+  };
 };
 export type CashoutOutcome =
   | { type: "cashout.complete"; request_id: string; payout_micros: number; bonus_payout_micros?: number; balance_micros: number; bonus_balance_micros?: number }
