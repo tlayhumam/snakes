@@ -277,6 +277,141 @@ async def test_snapshot_backpressure_stays_local_and_preserves_event_order():
     assert [message["type"] for message in slow.messages] == ["snapshot", "round_complete"]
 
 
+async def test_elimination_tick_delivers_its_snapshot_without_waiting_for_another_tick():
+    room = GameRoom("round", 1)
+    room.state = "running"
+    socket = Socket()
+    room.websockets = {"player": socket}
+
+    room._queue_event(socket, {"type": "elimination", "victim_id": "victim"})
+    delivery = room._event_deliveries[socket]
+    room._queue_snapshot(1)
+    await asyncio.wait_for(delivery.task, 1)
+
+    assert [message["type"] for message in socket.messages] == ["elimination", "snapshot"]
+    assert socket.messages[-1]["remaining"] == room.duration - 1
+    assert not room._event_deliveries
+
+
+async def test_busy_event_connection_keeps_only_the_latest_snapshot_and_does_not_delay_other_peers():
+    class PausedEventSocket(Socket):
+        def __init__(self):
+            super().__init__()
+            self.started = asyncio.Event()
+            self.ready = asyncio.Event()
+
+        async def send_json(self, message):
+            if message["type"] == "elimination":
+                self.started.set()
+                await self.ready.wait()
+            await super().send_json(message)
+
+    room = GameRoom("round", 1)
+    room.state = "running"
+    slow, fast = PausedEventSocket(), Socket()
+    room.websockets = {"slow": slow, "fast": fast}
+    room._queue_event(slow, {"type": "elimination", "victim_id": "victim"})
+    delivery = room._event_deliveries[slow]
+    await asyncio.wait_for(slow.started.wait(), 1)
+    for elapsed in (1, 2, 3):
+        room._queue_snapshot(elapsed)
+        await asyncio.wait_for(room._snapshot_sends[fast], 1)
+    assert len(fast.messages) == 3
+    assert not slow.messages
+    slow.ready.set()
+    await asyncio.wait_for(delivery.task, 1)
+
+    assert [message["type"] for message in slow.messages] == ["elimination", "snapshot"]
+    assert slow.messages[-1]["remaining"] == room.duration - 3
+    assert not room._event_deliveries
+
+
+async def test_terminal_result_drops_deferred_snapshots_even_during_a_snapshot_flood():
+    class PausedEventSocket(Socket):
+        def __init__(self):
+            super().__init__()
+            self.started = asyncio.Event()
+            self.ready = asyncio.Event()
+
+        async def send_json(self, message):
+            if message["type"] == "elimination":
+                self.started.set()
+                await self.ready.wait()
+            await super().send_json(message)
+
+    room = GameRoom("round", 1)
+    room.state = "running"
+    socket = PausedEventSocket()
+    room.websockets = {"player": socket}
+    room._queue_event(socket, {"type": "elimination", "victim_id": "victim"})
+    await asyncio.wait_for(socket.started.wait(), 1)
+    room._queue_snapshot(1)
+    terminal = asyncio.create_task(room._send(socket, {"type": "round_complete"}))
+    await asyncio.sleep(0)
+    for elapsed in range(2, 102):
+        room._queue_snapshot(elapsed)
+        await asyncio.sleep(0)
+    socket.ready.set()
+    await asyncio.wait_for(terminal, 1)
+
+    assert [message["type"] for message in socket.messages] == ["elimination", "round_complete"]
+    assert not room._event_deliveries
+    assert not room._snapshot_sends
+
+
+async def test_critical_event_during_one_deferred_snapshot_is_delivered_before_the_result():
+    class PausedSnapshotSocket(Socket):
+        def __init__(self):
+            super().__init__()
+            self.started = asyncio.Event()
+            self.ready = asyncio.Event()
+
+        async def send_text(self, message):
+            self.started.set()
+            await self.ready.wait()
+            await super().send_text(message)
+
+    room = GameRoom("round", 1)
+    room.state = "running"
+    socket = PausedSnapshotSocket()
+    room.websockets = {"player": socket}
+    room._queue_event(socket, {"type": "elimination", "victim_id": "first"})
+    room._queue_snapshot(1)
+    await asyncio.wait_for(socket.started.wait(), 1)
+    room._queue_event(socket, {"type": "elimination", "victim_id": "second"})
+    for elapsed in range(2, 22):
+        room._queue_snapshot(elapsed)
+    terminal = asyncio.create_task(room._send(socket, {"type": "round_complete"}))
+    await asyncio.sleep(0)
+    socket.ready.set()
+    await asyncio.wait_for(terminal, 1)
+
+    assert [message["type"] for message in socket.messages] == ["elimination", "snapshot", "elimination", "round_complete"]
+    assert [message["victim_id"] for message in socket.messages if message["type"] == "elimination"] == ["first", "second"]
+    assert not room._event_deliveries
+
+
+async def test_disconnect_cancels_event_delivery_and_discards_its_deferred_snapshot():
+    class PausedEventSocket(Socket):
+        async def send_json(self, message):
+            await asyncio.Event().wait()
+
+    room = GameRoom("round", 1)
+    room.state = "complete"
+    socket = PausedEventSocket()
+    room.websockets = {"player": socket}
+    room._queue_event(socket, {"type": "elimination", "victim_id": "victim"})
+    delivery = room._event_deliveries[socket]
+    room._queue_snapshot(1)
+    await room.disconnect("player")
+    await asyncio.gather(delivery.task, return_exceptions=True)
+
+    assert not socket.messages
+    assert not room.websockets
+    assert not room._event_deliveries
+    assert not room._snapshot_sends
+
+
 @pytest.fixture
 def round_settlements(monkeypatch):
     round_row = SimpleNamespace(state="running")

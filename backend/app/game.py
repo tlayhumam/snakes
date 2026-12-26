@@ -123,6 +123,8 @@ class Pickup:
 class EventDelivery:
     events: deque[dict]
     task: asyncio.Task[None]
+    latest_snapshot: str | None = None
+    allow_snapshot: bool = True
 
 
 class GameRoom:
@@ -886,6 +888,10 @@ class GameRoom:
 
     async def _send(self, websocket: WebSocket, event: dict) -> None:
         if delivery := self._event_deliveries.get(websocket):
+            # Direct messages, especially a terminal result, take priority over
+            # a deferred picture of an earlier game state.
+            delivery.latest_snapshot = None
+            delivery.allow_snapshot = False
             await asyncio.gather(delivery.task, return_exceptions=True)
         await self._wait_for_snapshot(websocket)
         await self._write(websocket, event)
@@ -905,20 +911,38 @@ class GameRoom:
             await self._wait_for_snapshot(websocket)
             while events:
                 await self._write(websocket, events.popleft())
+            delivery = self._event_deliveries.get(websocket)
+            if delivery is not None:
+                # Elimination events are queued inside the simulation tick.
+                # Keep its newest snapshot instead of losing the entire 10 Hz
+                # frame merely because the event task has not run yet.
+                latest = delivery.latest_snapshot
+                delivery.latest_snapshot = None
+                delivery.allow_snapshot = False
+                if latest is not None and self.state == "running":
+                    await self._write(websocket, latest)
+            # A critical event can arrive while that one snapshot is in flight.
+            # Drain it in order, but never start an unbounded snapshot flush loop.
+            while events:
+                await self._write(websocket, events.popleft())
         finally:
             self._event_deliveries.pop(websocket, None)
 
     def _queue_snapshot(self, elapsed: float) -> None:
         # Send only the newest frame to sockets able to take it. Keep at most one
         # frame in flight per connection without making the simulator wait for it.
-        ready = [
-            websocket for websocket in self.websockets.values()
-            if websocket not in self._event_deliveries
-            and ((pending := self._snapshot_sends.get(websocket)) is None or pending.done())
-        ]
-        if not ready:
+        ready, deferred = [], []
+        for websocket in self.websockets.values():
+            if delivery := self._event_deliveries.get(websocket):
+                if delivery.allow_snapshot:
+                    deferred.append(delivery)
+            elif (pending := self._snapshot_sends.get(websocket)) is None or pending.done():
+                ready.append(websocket)
+        if not ready and not deferred:
             return
         encoded = json.dumps(self.snapshot(elapsed), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        for delivery in deferred:
+            delivery.latest_snapshot = encoded
         for websocket in ready:
             self._snapshot_sends[websocket] = asyncio.create_task(self._write(websocket, encoded))
 
