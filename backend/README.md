@@ -16,7 +16,19 @@ Docker Compose builds the frontend with the local API URL. For development outsi
 
 Local development uses simulated balances by default. Production selects the real wallet with `LIVE_PAYMENTS_ENABLED=true`. Internally, balances use integer millionths of a dollar so a $0.01 entry can be split into exact $0.005 shares.
 
-Rounds seat up to 30 human players. Matchmaking waits for at least five players of the same tier by default, then starts the countdown. A full room starts immediately. Administrators can adjust the minimum in the matchmaking settings.
+Rounds seat up to 30 snakes. Administrators configure the starting minimum in the matchmaking settings. Human-only rooms wait until that minimum is met before starting their ordinary countdown. A full room starts immediately.
+
+## One-cent bot pilot
+
+The matchmaking administration page can enable `bot_fill_enabled` for $0.01 rooms. `BOT_FILL_ENABLED` supplies the default when no persisted setting exists; it defaults to false. A new enabled room captures the admin minimum and starts a fixed 15-second joining window with its first real player. Arrivals and departures do not restart the window while a human remains. At its deadline, revalidate real entrants and add `max(0, minimum - eligible_humans)` bots. An empty or wholly ineligible queue creates no charged round. Other tiers retain human-only matchmaking. Changes affect newly created queues; existing queues retain their displayed policy.
+
+Bots are visibly labeled and have no user accounts or wallets. Each stable participant receives a single $0.005 cash bounty sponsored by the operator, with no daily prize cap. Only explicitly funded pilot seats enter the cash prize pool. Human charges, funded bot seats and round creation commit together. Bot deaths re-drop bounty and carried stars under the ordinary rules. A successful bot cash-out records zero player earnings and leaves the value in the single residual fund settlement. Unclaimed sponsorship offsets its original expense, so it does not manufacture revenue. Recovery closes walletless bot seats without refunds while preserving completed human payouts.
+
+The controlled-aggression controller uses common delayed observations, a bounded local view and normal movement/collision geometry. It plans side cutoffs and wall-side pressure with an escape route, without power-ups, hidden financial information or future inputs. Bots can collect cash stars but leave hourly SNK inventory coins to humans. Mixed rooms award contested pickups from post-movement positions by distance, with stable type-neutral ties; entirely human rooms retain their existing collection path.
+
+Bots can attempt the ordinary five-second steering-locked cash-out while continuing to move. The arena draws its server countdown above the bot even when names are hidden. They remain opponents for the last-survivor rule: being the only human does not end a mixed match. A surviving human receives the ten-second collection window only after all other snakes exit or die. Once no active humans remain after disconnect grace, close without paying a bot.
+
+Run the controller and financial/lifecycle tests with `.venv/bin/python -m pytest tests/test_bot_ai.py tests/test_bot_economy.py tests/test_bot_game.py`. From `backend`, `PYTHONPATH=. .venv/bin/python tests/bench_bot_rooms.py --bots 29 --seconds 8` profiles real room simulation with 30 ASGI WebSocket consumers and concurrent HTTP requests. It uses fake persistence and no provider calls; use separate database checks for row-lock and recovery behavior. Difficulty claims require measured matches, not a forced win rate.
 
 Players bank collected stars by surviving the five-second cash-out or becoming the last survivor before the round expires. The last survivor receives a ten-second collection countdown with normal movement and existing wall/disconnect rules. This countdown can extend beyond the normal round timer; completion banks only the stars actually collected. Pre-existing cash-outs finish through their original five-second path. At round closure, the game fund receives the portion of the bounty pool that was never banked.
 

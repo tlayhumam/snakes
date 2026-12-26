@@ -93,10 +93,12 @@ function MovementChart({ entries, period }: { entries: Movement[]; period: Perio
   </section>;
 }
 
-type MatchmakingConfig = { min_round_players: number };
+type MatchmakingConfig = { min_round_players: number; bot_fill_enabled?: boolean };
 function AdminMatchmaking() {
   const [minimum, setMinimum] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
+  const [botFillEnabled, setBotFillEnabled] = useState(false);
+  const [draftBotFill, setDraftBotFill] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -107,6 +109,8 @@ function AdminMatchmaking() {
       if (controller.signal.aborted) return;
       setMinimum(config.min_round_players);
       setDraft(String(config.min_round_players));
+      setBotFillEnabled(config.bot_fill_enabled === true);
+      setDraftBotFill(config.bot_fill_enabled === true);
     }).catch(error => {
       if (!controller.signal.aborted) setMessage({ text: requestMessage(error), error: true });
     });
@@ -124,11 +128,13 @@ function AdminMatchmaking() {
     setSaving(true);
     try {
       const config = await adminRequest<MatchmakingConfig>("/api/admin/config/matchmaking", {
-        method: "PATCH", body: JSON.stringify({ min_round_players: players }),
+        method: "PATCH", body: JSON.stringify({ min_round_players: players, bot_fill_enabled: draftBotFill }),
       });
       setMinimum(config.min_round_players);
       setDraft(String(config.min_round_players));
-      setMessage({ text: "تم حفظ الحد الأدنى للجولات الجديدة.", error: false });
+      setBotFillEnabled(config.bot_fill_enabled === true);
+      setDraftBotFill(config.bot_fill_enabled === true);
+      setMessage({ text: "تم حفظ إعدادات المطابقة لقوائم الانتظار الجديدة.", error: false });
     } catch (error) {
       setMessage({ text: requestMessage(error), error: true });
     } finally { setSaving(false); }
@@ -137,11 +143,13 @@ function AdminMatchmaking() {
   return <section className="adm-card adm-matchmaking" aria-labelledby="admin-matchmaking-title">
     <div>
       <h2 id="admin-matchmaking-title"><SlidersHorizontal aria-hidden="true" />إعدادات المطابقة</h2>
-      <p>تبدأ مهلة الانتظار بعد انضمام الحد الأدنى من اللاعبين الحقيقيين.</p>
+      <p>عند إيقاف الملء الآلي، تبدأ مهلة الانتظار بعد اكتمال الحد الأدنى من اللاعبين الحقيقيين.</p>
+      <p>التغييرات لقوائم الانتظار الجديدة فقط؛ القوائم والجولات المفتوحة تُكمل بإعداداتها المحفوظة.</p>
     </div>
     {minimum !== null ? <form onSubmit={save} aria-busy={saving}>
       <label>الحد الأدنى للاعبين<input type="number" dir="ltr" min={2} max={30} step={1} required value={draft} onChange={event => setDraft(event.target.value)} disabled={saving} /></label>
-      <button type="submit" className="adm-button adm-primary" disabled={saving || Number(draft) === minimum}>{saving ? "جارٍ الحفظ…" : "حفظ العدد"}</button>
+      <label className="adm-matchmaking-bot"><input type="checkbox" checked={draftBotFill} onChange={event => setDraftBotFill(event.target.checked)} disabled={saving} /><span>ملء جولات <bdi>0.01$</bdi> بلاعبين آليين<small>مهلة 15 ثانية من أول لاعب حقيقي، ثم استكمال العدد إلى الحد الأدنى فقط. الفئات الأخرى للاعبين الحقيقيين.</small></span></label>
+      <button type="submit" className="adm-button adm-primary" disabled={saving || (Number(draft) === minimum && draftBotFill === botFillEnabled)}>{saving ? "جارٍ الحفظ…" : "حفظ الإعدادات"}</button>
     </form> : message ? <button type="button" className="adm-button" onClick={() => { setMessage(null); setAttempt(value => value + 1); }}>إعادة التحميل</button>
       : <p role="status">جارٍ تحميل الإعداد…</p>}
     {message && <p className="adm-settings-status" data-error={message.error} role={message.error ? "alert" : "status"}>{message.text}</p>}

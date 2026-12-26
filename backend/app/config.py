@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     session_ttl_hours: int = 168
     round_duration_seconds: int = 300
     matchmaking_seconds: int = 10
+    bot_fill_enabled: bool = False
     round_capacity: int = Field(default=30, ge=2, le=30)
     vs_challenges_enabled: bool = False
     live_payments_enabled: bool = False
@@ -62,6 +63,13 @@ class Settings(BaseSettings):
 def configured_min_round_players(value: object) -> int:
     minimum = value.get("min_round_players") if isinstance(value, dict) else None
     return minimum if type(minimum) is int and 2 <= minimum <= 30 else 5
+
+
+def configured_bot_fill(value: object) -> bool:
+    """The pilot is opt-in; malformed persisted values fail closed."""
+    if isinstance(value, dict) and "bot_fill_enabled" in value:
+        return value["bot_fill_enabled"] is True
+    return get_settings().bot_fill_enabled
 
 
 @lru_cache

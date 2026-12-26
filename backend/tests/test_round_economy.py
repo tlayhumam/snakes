@@ -280,14 +280,20 @@ async def test_admin_can_change_matchmaking_minimum_without_resetting_core_setti
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
             assert (await client.patch(path, json={"min_round_players": 6})).status_code == 403
             current_account = admin
-            assert (await client.get(path)).json() == {"min_round_players": 5}
+            assert (await client.get(path)).json() == {"min_round_players": 5, "bot_fill_enabled": False}
             for value in (1, 31, 5.5, True, "6"):
                 assert (await client.patch(path, json={"min_round_players": value})).status_code == 422
-            assert (await client.patch(path, json={"min_round_players": 6})).json() == {"min_round_players": 6}
+            assert (await client.patch(path, json={"min_round_players": 6})).json() == {"min_round_players": 6, "bot_fill_enabled": False}
+            for value in (1, "true", "false"):
+                assert (await client.patch(path, json={"min_round_players": 6, "bot_fill_enabled": value})).status_code == 422
+            enabled = await client.patch(path, json={"min_round_players": 6, "bot_fill_enabled": True})
+            assert enabled.json() == {"min_round_players": 6, "bot_fill_enabled": True}
+            assert (await client.patch(path, json={"min_round_players": 7})).json() == {"min_round_players": 7, "bot_fill_enabled": True}
             assert database.get(AppSetting, "core").value["round_duration_seconds"] == 180
             legacy = await client.put("/api/admin/config", json=legacy_input)
-            assert legacy.status_code == 200 and legacy.json()["min_round_players"] == 6
-            assert (await client.get("/api/lobby")).json()["min_round_players"] == 6
+            assert legacy.status_code == 200 and legacy.json()["min_round_players"] == 7
+            assert legacy.json()["bot_fill_enabled"] is True
+            assert (await client.get("/api/lobby")).json()["min_round_players"] == 7
     finally:
         del main.app.dependency_overrides[current_user]
         del main.app.dependency_overrides[get_db]

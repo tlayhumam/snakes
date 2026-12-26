@@ -2,10 +2,11 @@ import random
 import string
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Literal
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import get_settings
@@ -14,6 +15,13 @@ from .models import (
     AppSetting, AuditEvent, Deposit, Kill, LedgerEntry, Participant, ReferralReward, Round,
     RouletteReward, ShopPurchase, Tier, User, Wallet, Withdrawal, WithdrawalQuote,
 )
+
+
+BOT_TIER_CENTS = 1
+BOT_BOUNTY_MICROS = EntrySplit.for_tier(BOT_TIER_CENTS).bounty_micros
+BOT_ENTRY_SOURCE = "bot"
+BOT_FUNDING_KIND = "bot_bounty_funding"
+BOT_FUNDING_KEY = "bot-bounty:"
 
 
 def make_referral_code() -> str:
@@ -270,6 +278,69 @@ async def reserve_entry(db: AsyncSession, user: User, round_id: str, tier_cents:
     return participant
 
 
+async def reserve_bot_entry(
+    db: AsyncSession, round_id: str, tier_cents: int, *, participant_id: str, display_name: str,
+) -> Participant:
+    """Reserve one sponsor-funded seat during formation of a one-cent cash-star round."""
+    row = await db.get(Round, round_id, with_for_update=True)
+    if not row or tier_cents != BOT_TIER_CENTS or row.tier_cents != tier_cents or not row.cash_star_rewards:
+        raise RuntimeError(f"Round {round_id} is not eligible for sponsored bot seats")
+    key = BOT_FUNDING_KEY + participant_id
+    existing = await db.get(Participant, participant_id, with_for_update=True)
+    if existing is not None:
+        sponsor = await db.scalar(select(LedgerEntry).where(LedgerEntry.idempotency_key == key).with_for_update())
+        if (
+            existing.round_id != round_id or not existing.is_bot or existing.user_id is not None
+            or existing.entry_source != BOT_ENTRY_SOURCE or existing.bounty_micros != BOT_BOUNTY_MICROS
+            or not sponsor or sponsor.round_id != round_id or sponsor.kind != BOT_FUNDING_KIND
+            or sponsor.user_id is not None or sponsor.mode != row.mode
+            or sponsor.amount_micros != -BOT_BOUNTY_MICROS or sponsor.bonus_amount_micros != 0
+        ):
+            raise RuntimeError(f"Bot seat {participant_id} does not match its sponsorship")
+        return existing
+
+    human = await db.scalar(select(Participant.id).where(
+        Participant.round_id == round_id, Participant.is_bot.is_(False),
+        Participant.user_id.is_not(None), Participant.state == "alive",
+    ).limit(1))
+    if row.state not in {"waiting", "starting"} or not human:
+        raise RuntimeError(f"Round {round_id} has no eligible human seat in formation")
+
+    participant = Participant(
+        id=participant_id, round_id=round_id, user_id=None, display_name=display_name,
+        is_bot=True, entry_source=BOT_ENTRY_SOURCE, bounty_micros=BOT_BOUNTY_MICROS,
+        platform_micros=0, bonus_bounty_micros=0, bonus_platform_micros=0,
+    )
+    db.add(participant)
+    add_ledger(
+        db, user_id=None, kind=BOT_FUNDING_KIND, amount_micros=-BOT_BOUNTY_MICROS,
+        key=key, round_id=round_id, details={"participant_id": participant_id}, mode=row.mode,
+    )
+    await db.flush()
+    return participant
+
+
+async def settle_bot_outcome(
+    db: AsyncSession, participant_id: str, *,
+    state: Literal["cashed_out", "survived", "timed_out"], stars: int, kills: int,
+) -> None:
+    """Close a bot seat. Its held value remains unawarded in the round pool."""
+    participant = await db.get(Participant, participant_id, with_for_update=True)
+    if not participant or not participant.is_bot or participant.user_id is not None or participant.entry_source != BOT_ENTRY_SOURCE:
+        raise RuntimeError(f"Participant {participant_id} is not a sponsored bot seat")
+    if participant.state == state:
+        return
+    if participant.state != "alive":
+        raise RuntimeError(f"Bot seat {participant_id} cannot close from {participant.state}")
+    participant.state = state
+    participant.kills = kills
+    participant.collected_stars = stars
+    participant.round_score_micros = 0
+    participant.bonus_round_score_micros = 0
+    participant.earnings_micros = 0
+    participant.bonus_earnings_micros = 0
+
+
 async def record_star_drop(
     db: AsyncSession, round_id: str, killer_id: str | None, victim_id: str, dropped_micros: int,
     *, bonus_dropped_micros: int = 0,
@@ -316,13 +387,28 @@ async def bank_round_progress(db: AsyncSession, participant_id: str, round_score
 async def unclaimed_round_bounty(db: AsyncSession, round_id: str) -> tuple[int, int]:
     """Return the remaining cash and promotional components of the bounty pool."""
     cash_stars = await round_pays_cash_stars(db, round_id)
+    human = Participant.is_bot.is_(False)
+    eligible = human
+    if cash_stars:
+        mode = select(Round.mode).where(Round.id == round_id, Round.tier_cents == BOT_TIER_CENTS).scalar_subquery()
+        sponsored = select(LedgerEntry.id).where(
+            LedgerEntry.idempotency_key == BOT_FUNDING_KEY + Participant.id,
+            LedgerEntry.round_id == Participant.round_id, LedgerEntry.kind == BOT_FUNDING_KIND,
+            LedgerEntry.user_id.is_(None), LedgerEntry.mode == mode,
+            LedgerEntry.amount_micros == -BOT_BOUNTY_MICROS, LedgerEntry.bonus_amount_micros == 0,
+        ).exists()
+        eligible |= (
+            Participant.is_bot.is_(True) & Participant.user_id.is_(None)
+            & (Participant.entry_source == BOT_ENTRY_SOURCE) & (Participant.bounty_micros == BOT_BOUNTY_MICROS)
+            & sponsored
+        )
     bounty, awarded, bonus_bounty, bonus_awarded = (await db.execute(
         select(
             func.coalesce(func.sum(Participant.bounty_micros), 0),
-            func.coalesce(func.sum(Participant.earnings_micros), 0),
+            func.coalesce(func.sum(case((human, Participant.earnings_micros), else_=0)), 0),
             func.coalesce(func.sum(Participant.bonus_bounty_micros), 0),
-            func.coalesce(func.sum(Participant.bonus_earnings_micros), 0),
-        ).where(Participant.round_id == round_id, Participant.is_bot.is_(False))
+            func.coalesce(func.sum(case((human, Participant.bonus_earnings_micros), else_=0)), 0),
+        ).where(Participant.round_id == round_id, eligible)
     )).one()
     if cash_stars and bonus_awarded:
         raise RuntimeError(f"Cash star round {round_id} has promotional payouts")

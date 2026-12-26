@@ -29,23 +29,24 @@ async def void_interrupted_round(db: AsyncSession, round_id: str) -> bool:
     for entry in debits:
         by_user.setdefault(entry.user_id, []).append(entry)
     for participant in participants:
-        if not participant.user_id:
+        if participant.user_id is None and not participant.is_bot:
             continue
-        wallet = await locked_wallet(db, participant.user_id)
-        for entry in by_user.pop(participant.user_id, []):
-            bonus_refund = -entry.bonus_amount_micros
-            cash_refund = -entry.amount_micros - bonus_refund
-            wallet.balance_micros += cash_refund
-            wallet.bonus_balance_micros += bonus_refund
-            add_ledger(
-                db, user_id=participant.user_id, kind="round_void_refund",
-                amount_micros=-entry.amount_micros, key=f"void-refund:{entry.id}",
-                bonus_amount_micros=bonus_refund,
-                round_id=round_id, details={"source_entry": entry.id}, mode=row.mode,
-            )
-        if participant.entry_source == "ticket":
-            field = f"tickets_{row.tier_cents}"
-            setattr(wallet, field, getattr(wallet, field) + 1)
+        if participant.user_id is not None:
+            wallet = await locked_wallet(db, participant.user_id)
+            for entry in by_user.pop(participant.user_id, []):
+                bonus_refund = -entry.bonus_amount_micros
+                cash_refund = -entry.amount_micros - bonus_refund
+                wallet.balance_micros += cash_refund
+                wallet.bonus_balance_micros += bonus_refund
+                add_ledger(
+                    db, user_id=participant.user_id, kind="round_void_refund",
+                    amount_micros=-entry.amount_micros, key=f"void-refund:{entry.id}",
+                    bonus_amount_micros=bonus_refund,
+                    round_id=round_id, details={"source_entry": entry.id}, mode=row.mode,
+                )
+            if participant.entry_source == "ticket":
+                field = f"tickets_{row.tier_cents}"
+                setattr(wallet, field, getattr(wallet, field) + 1)
         if participant.state != "cashed_out":
             participant.state = "voided"
             participant.round_score_micros = 0

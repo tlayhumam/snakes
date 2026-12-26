@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .admin_activity import router as admin_activity_router
 from .admin_reporting import router as admin_reporting_router
 from .admin_access import is_admin_host, is_admin_path, request_origin, require_admin_host
-from .config import configured_min_round_players, get_settings
+from .config import configured_bot_fill, configured_min_round_players, get_settings
 from .database import SessionLocal, get_db
 from .domain import MICROS_PER_CENT, display_money
 from .economy import (
@@ -279,6 +279,9 @@ async def lobby(user: User = Depends(current_user), db: AsyncSession = Depends(g
         "tiers": [{"cents": t.cents, "label": t.label_ar, "enabled": t.enabled, "eligible": t.cents == 1 or user.has_funded} for t in tier_rows],
         "round_capacity": settings.round_capacity,
         "min_round_players": min(settings.round_capacity, configured_min_round_players(core.value if core else None)),
+        "bot_fill_enabled": configured_bot_fill(core.value if core else None),
+        "bot_fill_tier_cents": 1,
+        "bot_matchmaking_seconds": 15,
         "mode": "live" if settings.live_payments_enabled else "demo",
         "demo_notice": None if settings.live_payments_enabled else "رصيد تجريبي — بلا قيمة نقدية",
     }
@@ -620,15 +623,16 @@ async def admin_config(payload: AdminConfigInput, admin: User = Depends(admin_us
 @app.get("/api/admin/config/matchmaking")
 async def read_matchmaking_config(_: User = Depends(admin_user), db: AsyncSession = Depends(get_db)) -> dict:
     row = await db.get(AppSetting, "core")
-    return {"min_round_players": configured_min_round_players(row.value if row else None)}
+    values = row.value if row else None
+    return {"min_round_players": configured_min_round_players(values), "bot_fill_enabled": configured_bot_fill(values)}
 
 
 @app.patch("/api/admin/config/matchmaking")
 async def update_matchmaking_config(
     payload: MatchmakingConfigInput, admin: User = Depends(admin_user), db: AsyncSession = Depends(get_db),
 ) -> dict:
-    await update_core_config(db, admin, payload.model_dump())
-    return {"min_round_players": payload.min_round_players}
+    values = await update_core_config(db, admin, payload.model_dump(exclude_none=True))
+    return {"min_round_players": configured_min_round_players(values), "bot_fill_enabled": configured_bot_fill(values)}
 
 
 @app.patch("/api/admin/withdrawals/{withdrawal_id}")

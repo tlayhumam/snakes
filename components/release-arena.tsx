@@ -8,6 +8,7 @@ import {
   drawArenaBoostTrail, drawArenaMinimap, drawArenaPickup, drawArenaSnake, paintArenaFloor,
 } from "@/lib/arena-art";
 import { readArenaPreferences } from "@/lib/arena-preferences";
+import { arenaPlayerCounts, opponentLabels, queuedPlayerCounts } from "@/lib/arena-labels";
 import { vibrateOnCrash } from "@/lib/crash-vibration";
 import { arenaSound, readAudioPreferences, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
 import { dollars, money, releaseSocket, type BalanceMode } from "@/lib/release-api";
@@ -91,7 +92,7 @@ function prepareSnakes(snapshot: Snapshot, before: Snapshot | null, playerId: st
   });
 }
 
-function paintOpponentBadge(context: CanvasRenderingContext2D, micros: number, bonusMicros: number, x: number, y: number, caption: string) {
+function paintOpponentBadge(context: CanvasRenderingContext2D, micros: number, bonusMicros: number, x: number, y: number, labels: ReturnType<typeof opponentLabels>) {
   const value = splitRoundValue(micros, bonusMicros);
   const cashText = money(value.cash) + " نقدي";
   const bonusText = value.bonus > 0 ? money(value.bonus) + " رصيد لعب" : "";
@@ -114,10 +115,22 @@ function paintOpponentBadge(context: CanvasRenderingContext2D, micros: number, b
     context.fillStyle = "#f4d28c";
     context.fillText(bonusText, x, y - 6);
   }
-  if (caption) {
+  if (labels.cashout) {
+    context.font = "bold 11px Tahoma, sans-serif";
+    const statusWidth = Math.max(width, context.measureText(labels.cashout).width + 16);
+    context.beginPath();
+    context.roundRect(x - statusWidth / 2, y - height - 24, statusWidth, 20, 6);
+    context.fillStyle = "#2c2108f5";
+    context.fill();
+    context.strokeStyle = "#ffdc70";
+    context.stroke();
+    context.fillStyle = "#fff0ad";
+    context.fillText(labels.cashout, x, y - height - 10);
+  }
+  if (labels.caption) {
     context.font = "9px Tahoma, sans-serif";
     context.fillStyle = "#c2cfdf";
-    context.fillText(caption, x, y + 10, 112);
+    context.fillText(labels.caption, x, y + 10, 140);
   }
   context.restore();
 }
@@ -185,6 +198,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
   const [openingGrace, setOpeningGrace] = useState(0);
   const [roundRemaining, setRoundRemaining] = useState<number | null>(null);
   const [collectionRemaining, setCollectionRemaining] = useState<number | null>(null);
+  const [playerCounts, setPlayerCounts] = useState<{ humans: number; bots: number } | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [notice, setNotice] = useState<{ text: string; elimination: boolean; at: number; subject?: string } | null>(null);
   const [feedback, setFeedback] = useState("");
@@ -294,6 +308,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
           setBonusBalance(payload.bonus_balance_micros ?? 0);
           setOpeningGrace(payload.body_collision_grace_seconds ?? 0);
           setRoundRemaining(payload.duration);
+          setPlayerCounts({ humans: payload.human_players, bots: payload.bot_players ?? 0 });
           setCollectionRemaining(null);
           setPhase("running");
           setArenaMusic(null);
@@ -314,6 +329,8 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
           }
           setOpeningGrace(payload.opening_grace_remaining_seconds ?? 0);
           setRoundRemaining(payload.remaining);
+          const counts = arenaPlayerCounts(payload);
+          setPlayerCounts(current => current?.humans === counts.humans && current.bots === counts.bots ? current : counts);
           setCollectionRemaining(payload.collection_remaining_seconds ?? null);
           setCashoutAvailable(payload.cashout_available === true);
           if (player) {
@@ -636,10 +653,11 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
           const tagY = Math.max(tagTop, Math.min(height - safeBottom - badgeHeight,
             above >= tagTop ? above : (headY - top + snake.size * 1.7) * zoom));
           cashoutBadge.style.transform = `translate3d(${Math.round(tagX)}px, ${Math.round(tagY)}px, 0)`;
-        } else if (snake.cashout_value_micros != null && headScreenX >= 0 && headScreenX <= width && badgeEdge >= -15 && badgeEdge <= height + 10) {
+        } else if ((snake.cashout_value_micros != null || snake.is_bot) && headScreenX >= 0 && headScreenX <= width && badgeEdge >= -15 && badgeEdge <= height + 10) {
           context.setTransform(dpr, 0, 0, dpr, 0, 0);
-          const caption = snake.is_bot ? "آلي" : preferences.showNames ? snake.name : "";
-          paintOpponentBadge(context, snake.cashout_value_micros, snake.bonus_round_score_micros ?? 0, headScreenX, Math.max(21, badgeEdge - (caption ? 7 : 0)), caption);
+          const labels = opponentLabels(snake, preferences.showNames);
+          const minimumY = (snake.bonus_round_score_micros ? 35 : 21) + (labels.cashout ? 24 : 0);
+          paintOpponentBadge(context, snake.cashout_value_micros ?? snake.round_score_micros, snake.bonus_round_score_micros ?? 0, headScreenX, Math.max(minimumY, badgeEdge - (labels.caption ? 7 : 0)), labels);
           context.setTransform(worldScale, 0, 0, worldScale, cameraX, cameraY);
         }
       }
@@ -806,6 +824,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
     setOpeningGrace(0);
     setRoundRemaining(null);
     setCollectionRemaining(null);
+    setPlayerCounts(null);
     setPhase("connecting");
     setAttempt(value => value + 1);
   };
@@ -813,7 +832,9 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
   const joining = phase === "connecting" || phase === "queue";
   const queueCapacity = queue?.capacity ?? 0;
   const queueMinimum = queue?.minimum ?? queueCapacity;
-  const queuePlayers = queue?.players ?? 0;
+  const queuedCounts = queuedPlayerCounts(queue);
+  const queuePlayers = queuedCounts.humans;
+  const botFillEnabled = queue?.bot_fill_enabled === true;
   const startsIn = queue?.starts_in ?? null;
   const waitingForPlayers = queue !== null && startsIn === null;
   const visibleSeats = Math.min(7, queueCapacity);
@@ -874,9 +895,14 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
         <button type="button" onClick={onHome} aria-label="مغادرة الجولة"><House /></button>
       </div>
       <div className="rel-arena-right-hud" dir="ltr">
-        {balance !== null && <div className="rel-arena-wallet" aria-label={live ? "رصيد المحفظة" : "رصيد المحفظة التجريبي"} dir="rtl">
-          <Coins aria-hidden="true" /><div><span>نقدي <bdi>{money(balance)}</bdi></span><span className="rel-bonus-value">رصيد لعب <bdi>{money(bonusBalance)}</bdi></span></div>
-        </div>}
+        <div className="rel-arena-status" dir="rtl">
+          {balance !== null && <div className="rel-arena-wallet" aria-label={live ? "رصيد المحفظة" : "رصيد المحفظة التجريبي"}>
+            <Coins aria-hidden="true" /><div><span>نقدي <bdi>{money(balance)}</bdi></span><span className="rel-bonus-value">رصيد لعب <bdi>{money(bonusBalance)}</bdi></span></div>
+          </div>}
+          {playerCounts && <div className="rel-arena-player-counts" aria-label="اللاعبون الباقون في الجولة">
+            <span>حقيقيون <bdi>{playerCounts.humans}</bdi></span><span>آليون <bdi>{playerCounts.bots}</bdi></span>
+          </div>}
+        </div>
         <div className="rel-arena-money-legend" data-cash-stars={cashStarRewards} aria-label={cashStarRewards ? "النجوم الذهبية مكاسب نقدية تُحفظ عند الفوز كآخر ناجٍ أو إتمام السحب" : "النجوم: الذهبي نقدي، الأزرق رصيد لعب، واللونان مختلط"}>
           <span><i data-fund="cash" aria-hidden="true" />{cashStarRewards ? "نجوم نقدية" : "نقدي"}</span>
           {cashStarRewards ? <small>تُحفظ بالفوز أو السحب</small> : <><span><i data-fund="bonus" aria-hidden="true" />رصيد لعب</span><span><i data-fund="mixed" aria-hidden="true" />مختلط</span></>}
@@ -913,7 +939,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
       <header className="rel-arena-queue-header">
         <h1 id="arena-queue-title">جولة جديدة</h1>
         <dl className="rel-arena-queue-metrics" dir="ltr">
-          <div><dt>{waitingForPlayers ? "لاعب لبدء الجولة" : "لاعب في الانتظار"}</dt><dd><bdi>{queueCapacity ? queuePlayers + "/" + (waitingForPlayers ? queueMinimum : queueCapacity) : "—"}</bdi></dd></div>
+          <div><dt>{botFillEnabled ? "لاعب حقيقي في الانتظار" : waitingForPlayers ? "لاعب حقيقي لبدء الجولة" : "لاعب حقيقي في الانتظار"}</dt><dd><bdi>{queueCapacity ? queuePlayers + "/" + (waitingForPlayers && !botFillEnabled ? queueMinimum : queueCapacity) : "—"}</bdi></dd></div>
           <div className="rel-arena-queue-clock"><dt>{!queue ? "جارٍ الاتصال…" : waitingForPlayers ? "بانتظار اكتمال العدد" : "بدء الجولة خلال"}</dt><dd><bdi>{startsIn === null ? "—:—:—" : queueTime(startsIn)}</bdi></dd></div>
           <div><dt>{live ? "قيمة الدخول" : "قيمة الدخول التجريبية"}</dt><dd><bdi>{dollars(tier)}</bdi></dd></div>
         </dl>
@@ -927,7 +953,10 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
           </span>)}
           {queueCapacity > visibleSeats && <span className="rel-arena-seat-more">···</span>}
         </div>
-        <p role="status">{notice?.text || (queueMinimum ? `الحد الأدنى ${queueMinimum} لاعبين، وتُخصم التذكرة أو الرسوم عند بدء الجولة.` : "يجري الاتصال بالحلبة.")}</p>
+        {botFillEnabled && <p className="rel-arena-queue-bots">حقيقيون: <bdi>{queuedCounts.humans}</bdi> · آليون متوقعون عند البدء: <bdi>{queuedCounts.expectedBots}</bdi>{queuedCounts.bots > 0 && <> · آليون انضموا: <bdi>{queuedCounts.bots}</bdi></>}</p>}
+        <p role="status">{notice?.text || (queueMinimum ? botFillEnabled
+          ? `مهلة الانضمام 15 ثانية من أول لاعب حقيقي. يُستكمل العدد إلى ${queueMinimum} بآليين عند الحاجة، وتُخصم الرسوم عند البدء.`
+          : `الحد الأدنى ${queueMinimum} لاعبين حقيقيين، وتُخصم التذكرة أو الرسوم عند بدء الجولة.` : "يجري الاتصال بالحلبة.")}</p>
       </div>
       <div className="rel-arena-actions">
         <button type="button" onClick={cancel} disabled={cancelling}>{cancelling ? "جارٍ الإلغاء…" : "إلغاء الانتظار"}</button>

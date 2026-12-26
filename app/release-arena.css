@@ -176,6 +176,10 @@
 }
 .rel-arena-wallet svg { width: 1em; height: 1em; }
 .rel-arena-wallet span { color: #e8dfc7; font-size: .75em; }
+.rel-arena-status { display: grid; justify-items: end; gap: 4px; }
+.rel-arena-player-counts { display: flex; gap: 8px; padding: 3px 6px; border: 1px solid #aa87476b; border-radius: 6px; background: #0b111be8; color: #d7dded; font-size: clamp(9px, calc(.028 * var(--release-height)), 12px); }
+.rel-arena-player-counts span { display: flex; gap: 4px; white-space: nowrap; }
+.rel-arena-player-counts bdi { color: #ffe297; font-weight: 800; }
 
 .rel-snake-cashout {
   position: absolute;
@@ -526,6 +530,7 @@
 .rel-arena-queue-roster { display: grid; justify-items: center; gap: 4px; }
 .rel-arena-queue-roster h2 { margin: 0; color: #fff5e0; font-size: clamp(.95rem, calc(0.048 * var(--release-height)), 1.7rem); font-weight: 900; line-height: 1.25; }
 .rel-arena-queue-roster p { margin: 0; font-size: clamp(.7rem, calc(0.03 * var(--release-height)), .91rem); color: #d3c5a6; }
+.rel-arena-queue-roster .rel-arena-queue-bots { color: #ffe7a4; font-weight: 750; }
 .rel-arena-queue-seats { display: flex; justify-content: center; gap: clamp(5px, calc(0.0165 * var(--release-width)), 15px); }
 .rel-arena-queue-seats > span {
   display: grid;

@@ -15,12 +15,13 @@ from fastapi import HTTPException, WebSocket, WebSocketDisconnect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .collisions import SnakeCollider, find_head_collisions
-from .config import configured_min_round_players, get_settings
+from .bots import BotController, ObservedSnake, ObservedStar, observe_arena
+from .config import configured_bot_fill, configured_min_round_players, get_settings
 from .database import SessionLocal
 from .domain import EntrySplit, split_star_value
 from .economy import (
     ARENA_POWER_PRICES_MICROS, bank_round_progress, purchase_arena_power, record_star_drop,
-    reserve_entry, settle_cashout, settle_round_fund, settle_round_survivor,
+    reserve_bot_entry, reserve_entry, settle_bot_outcome, settle_cashout, settle_round_fund, settle_round_survivor,
 )
 from .models import AppSetting, Participant, Round, SnakeProfile, Tier, User, Wallet
 from .transactions import run_transaction
@@ -36,6 +37,8 @@ BOOST_SECONDS = 5
 BODY_COLLISION_GRACE_SECONDS = 5
 LAST_SURVIVOR_COLLECTION_SECONDS = 10
 CASHOUT_SECONDS = 5
+BOT_MATCHMAKING_SECONDS = 15
+BOT_OBSERVATION_SECONDS = .10
 WALL_MARGIN = 10
 SNK_COIN_MICROS = 30_000
 STAR_COUNT = 8
@@ -63,11 +66,17 @@ class QueuedPlayer:
     user_id: str
 
 
+@dataclass(frozen=True)
+class MatchmakingPolicy:
+    minimum: int
+    bot_fill_enabled: bool
+
+
 @dataclass
 class SnakeState:
     id: str
     name: str
-    user_id: str
+    user_id: str | None
     x: float
     y: float
     angle: float
@@ -75,6 +84,7 @@ class SnakeState:
     accent: str = "#ffc65c"
     pattern: str = "bands"
     body: list[tuple[float, float]] = field(default_factory=list)
+    is_bot: bool = False
     alive: bool = True
     kills: int = 0
     earnings_micros: int = 0
@@ -117,6 +127,7 @@ class EventDelivery:
 class GameRoom:
     def __init__(
         self, round_id: str, tier_cents: int, minimum: int | None = None, *, cash_star_rewards: bool = True,
+        bot_fill_enabled: bool = False,
     ):
         self.round_id = round_id
         self.mode = "live" if get_settings().live_payments_enabled else "demo"
@@ -125,6 +136,14 @@ class GameRoom:
         self.state = "waiting"
         self.capacity = get_settings().round_capacity
         self.minimum = min(self.capacity, minimum if minimum is not None else configured_min_round_players(None))
+        self.bot_fill_enabled = bot_fill_enabled and tier_cents == 1 and cash_star_rewards
+        self._bot_seats = tuple(
+            (str(uuid.uuid5(uuid.NAMESPACE_URL, f"snakes:bot:{round_id}:{index}")), f"آلي {index + 1:02d}")
+            for index in range(self.capacity - 1)
+        )
+        self._bot_controllers: dict[str, BotController] = {}
+        self._bot_observations: deque = deque(maxlen=6)
+        self._bot_observation_at = 0.0
         self.queued: dict[str, QueuedPlayer] = {}
         self.snakes: dict[str, SnakeState] = {}
         self.websockets: dict[str, WebSocket] = {}
@@ -152,10 +171,12 @@ class GameRoom:
         random.shuffle(self._spawn_centers)
 
     def _update_queue_clock(self) -> None:
-        if len(self.queued) < self.minimum:
+        threshold = 1 if self.bot_fill_enabled else self.minimum
+        if len(self.queued) < threshold:
             self.queue_deadline = None
         elif self.queue_deadline is None:
-            self.queue_deadline = time.monotonic() + get_settings().matchmaking_seconds
+            seconds = BOT_MATCHMAKING_SECONDS if self.bot_fill_enabled else get_settings().matchmaking_seconds
+            self.queue_deadline = time.monotonic() + seconds
         self.queue_changed.set()
 
     async def enqueue(self, websocket: WebSocket, player: QueuedPlayer) -> bool:
@@ -182,7 +203,7 @@ class GameRoom:
             await self._send(websocket, {"type": "queue.cancelled", "round_id": self.round_id})
         return True
 
-    def _new_snake(self, pid: str, name: str, user_id: str) -> SnakeState:
+    def _new_snake(self, pid: str, name: str, user_id: str | None) -> SnakeState:
         center_x, center_y = self._spawn_centers.pop()
         wall_distance = min(center_x, ARENA_WIDTH - center_x, center_y, ARENA_HEIGHT - center_y)
         opening_travel = BASE_SPEED * BODY_COLLISION_GRACE_SECONDS
@@ -229,6 +250,9 @@ class GameRoom:
             await self.broadcast({
                 "type": "queue.status", "round_id": self.round_id,
                 "players": len(self.queued), "minimum": self.minimum, "capacity": self.capacity,
+                "human_players": len(self.queued), "bot_players": 0,
+                "expected_bot_players": max(0, self.minimum - len(self.queued)) if self.bot_fill_enabled else 0,
+                "bot_fill_enabled": self.bot_fill_enabled,
                 "starts_in": None if remaining is None else math.ceil(remaining), "mode": self.mode,
             }, include_participant=True)
             if remaining == 0 or len(self.queued) >= self.capacity:
@@ -241,7 +265,8 @@ class GameRoom:
 
     async def _start(self) -> None:
         async with self._lock:
-            if self.state != "waiting" or len(self.queued) < self.minimum or self.queue_deadline is None:
+            threshold = 1 if self.bot_fill_enabled else self.minimum
+            if self.state != "waiting" or len(self.queued) < threshold or self.queue_deadline is None:
                 return
             if len(self.queued) < self.capacity and time.monotonic() < self.queue_deadline:
                 # A seat opened while the last full-queue update was in flight.
@@ -269,6 +294,7 @@ class GameRoom:
             snake_designs = {}
             for participant, profile, balance_micros, bonus_balance_micros in accepted:
                 snake = self._new_snake(participant.id, participant.display_name, participant.user_id)
+                snake.is_bot = getattr(participant, "is_bot", False)
                 snake.bounty_micros = participant.bounty_micros
                 snake.bonus_bounty_micros = 0 if self.cash_star_rewards else participant.bonus_bounty_micros
                 if profile:
@@ -278,16 +304,21 @@ class GameRoom:
                     if profile.design is not None:
                         snake_designs[snake.id] = profile.design
                 self.snakes[snake.id] = snake
-                balances[snake.id] = {
-                    "balance_micros": balance_micros, "bonus_balance_micros": bonus_balance_micros,
-                }
+                if snake.is_bot:
+                    colors = ("#3edc8e", "#58baff", "#d06aff", "#ff7765", "#ffb83d")
+                    snake.color = colors[len(self._bot_controllers) % len(colors)]
+                    self._bot_controllers[snake.id] = BotController(f"{self.round_id}:{snake.id}")
+                else:
+                    balances[snake.id] = {
+                        "balance_micros": balance_micros, "bonus_balance_micros": bonus_balance_micros,
+                    }
             rejected_sockets = [
                 (self.websockets.pop(player_id, None), message) for player_id, message in rejected.items()
             ]
             for player_id in rejected:
                 self.queued.pop(player_id, None)
             self.duration = duration
-            human_players = len(self.snakes)
+            human_players = sum(not snake.is_bot for snake in self.snakes.values())
             if human_players:
                 self.queued.clear()
                 self.state = "running"
@@ -304,7 +335,9 @@ class GameRoom:
             return
         start_event = {
             "type": "match.start", "round_id": self.round_id, "duration": self.duration,
-            "players": human_players, "human_players": human_players, "mode": self.mode,
+            "players": len(self.snakes), "human_players": human_players,
+            "bot_players": len(self.snakes) - human_players, "bot_fill_enabled": self.bot_fill_enabled,
+            "mode": self.mode,
             "cash_star_rewards": self.cash_star_rewards,
             "arena_width": ARENA_WIDTH, "arena_height": ARENA_HEIGHT,
             "body_collision_grace_seconds": BODY_COLLISION_GRACE_SECONDS,
@@ -352,15 +385,22 @@ class GameRoom:
             wallet = await db.get(Wallet, player.user_id)
             profile = await db.get(SnakeProfile, player.user_id)
             accepted.append((participant, profile, wallet.balance_micros, wallet.bonus_balance_micros))
-        if len(accepted) < self.minimum:
+        threshold = 1 if self.bot_fill_enabled else self.minimum
+        if len(accepted) < threshold:
             raise InsufficientEntrants(rejected, duration)
+        if self.bot_fill_enabled:
+            for participant_id, display_name in self._bot_seats[:max(0, self.minimum - len(accepted))]:
+                bot = await reserve_bot_entry(
+                    db, self.round_id, self.tier_cents, participant_id=participant_id, display_name=display_name,
+                )
+                accepted.append((bot, None, 0, 0))
         row.state = "running"
         row.started_at = datetime.now(timezone.utc)
         return accepted, rejected, duration
 
     def input(self, participant_id: str, angle: float, sequence: int) -> None:
         snake = self.snakes.get(participant_id)
-        if (self.state == "running" and snake and snake.alive and snake.cashout_deadline is None
+        if (self.state == "running" and snake and not snake.is_bot and snake.alive and snake.cashout_deadline is None
             and math.isfinite(angle) and sequence > snake.last_sequence):
             snake.angle = angle % math.tau; snake.last_sequence = sequence
 
@@ -415,6 +455,17 @@ class GameRoom:
             for snake in due:
                 if not snake.alive:
                     continue
+                if snake.is_bot:
+                    await run_transaction(lambda db: settle_bot_outcome(
+                        db, snake.id, state="cashed_out", stars=snake.collected_stars, kills=snake.kills,
+                    ))
+                    snake.alive = False
+                    snake.cashed_out = True
+                    snake.cashout_deadline = None
+                    # The funded value remains in the single residual fund pool.
+                    snake.round_score_micros = snake.bonus_round_score_micros = 0
+                    snake.earnings_micros = snake.bonus_earnings_micros = 0
+                    continue
                 receipt = await run_transaction(lambda db: settle_cashout(
                     db, snake.id, snake.round_score_micros, snake.collected_stars, snake.collected_snk_coins, snake.kills,
                     bonus_round_score_micros=snake.bonus_round_score_micros,
@@ -442,7 +493,7 @@ class GameRoom:
             snake = self.snakes.get(participant_id)
             now = time.monotonic()
             if (self.state != "running" or not snake or not snake.alive
-                or snake.cashout_deadline is not None or snake.id in self._pending_deaths
+                or snake.is_bot or snake.cashout_deadline is not None or snake.id in self._pending_deaths
                 or self._remaining_players(exclude_pending=True) <= 1
                 or (self.started_at and now - self.started_at >= self.duration)):
                 raise HTTPException(409, "لا يمكنك استخدام الميزة الآن")
@@ -480,7 +531,7 @@ class GameRoom:
 
     def _last_survivor_ends_round(self, now: float | None = None) -> bool:
         survivors = [snake for snake in self.snakes.values() if snake.alive]
-        if not survivors:
+        if not any(not snake.is_bot for snake in survivors):
             return True
         if len(survivors) != 1 or survivors[0].cashout_deadline is not None:
             return False
@@ -541,10 +592,56 @@ class GameRoom:
                 send.cancel()
             await asyncio.gather(*sends, return_exceptions=True)
 
+    @staticmethod
+    def _observed_snake(snake: SnakeState, now: float) -> ObservedSnake:
+        return ObservedSnake(
+            snake.id, snake.x, snake.y, snake.angle, GameRoom._snake_size(snake), tuple(snake.body),
+            BOOST_SPEED if snake.speed_active_until > now else BASE_SPEED,
+        )
+
+    async def _drive_bots(self, now: float) -> None:
+        if not self._bot_controllers:
+            return
+        elapsed = max(0.0, now - self.started_at)
+        if not self._bot_observations or now - self._bot_observation_at >= BOT_OBSERVATION_SECONDS:
+            observation = observe_arena(
+                (self._observed_snake(snake, now) for snake in self.snakes.values() if snake.alive),
+                (ObservedStar(pickup.id, pickup.x, pickup.y) for pickup in self.pickups.values() if pickup.kind == "star"),
+                width=ARENA_WIDTH, height=ARENA_HEIGHT, elapsed=elapsed,
+            )
+            self._bot_observations.append((now, observation))
+            self._bot_observation_at = now
+        # Every controller sees the same prior frame, never another bot's new input.
+        observed = next((frame for stamp, frame in reversed(self._bot_observations)
+                         if stamp <= now - BOT_OBSERVATION_SECONDS), None)
+        if observed is None:
+            return
+        for snake in self.snakes.values():
+            if not snake.is_bot or not snake.alive or snake.cashout_deadline is not None:
+                continue
+            controller = self._bot_controllers.get(snake.id)
+            if controller is None:
+                continue
+            decision = controller.decide(
+                observed, self._observed_snake(snake, now), collected_micros=snake.round_score_micros,
+                elapsed=elapsed, remaining=max(0.0, self.duration - elapsed),
+                cashout_available=self._cashout_open(elapsed),
+            )
+            if math.isfinite(decision.angle):
+                snake.angle = decision.angle % math.tau
+            if decision.cashout_requested:
+                try:
+                    await self.request_cashout(snake.id, str(uuid.uuid5(uuid.NAMESPACE_URL, f"cashout:{snake.id}")))
+                except HTTPException:
+                    # A collision or round transition may have closed eligibility.
+                    pass
+
     async def _simulate(self, dt: float, *, allow_body_collisions: bool = True) -> None:
         self._sync_hourly_coins()
         now = time.monotonic()
+        await self._drive_bots(now)
         previous_heads = {snake.id: (snake.x, snake.y) for snake in self.snakes.values() if snake.alive}
+        mixed = any(snake.is_bot for snake in self.snakes.values())
         for snake in self.snakes.values():
             if not snake.alive: continue
             speed = BOOST_SPEED if snake.speed_active_until > now else BASE_SPEED
@@ -552,7 +649,10 @@ class GameRoom:
             snake.y += math.sin(snake.angle) * speed * dt
             snake.body.append((snake.x, snake.y))
             if len(snake.body) > 42: snake.body.pop(0)
-            self._collect_pickups(snake)
+            if not mixed:
+                self._collect_pickups(snake)
+        if mixed:
+            self._collect_contested_pickups(now)
         hits = find_head_collisions((
             SnakeCollider(snake.id, self._snake_size(snake), snake.body,
                           previous_heads[snake.id], (snake.x, snake.y))
@@ -602,6 +702,8 @@ class GameRoom:
             if pickup.expires_at and pickup.expires_at <= now:
                 self.pickups.pop(pickup_id, None)
                 continue
+            if snake.is_bot and pickup.kind != "star":
+                continue
             distance = math.hypot(snake.x - pickup.x, snake.y - pickup.y)
             radius = 155 if pickup.kind == "star" and snake.magnet_active_until > now else 24
             if distance > radius:
@@ -613,6 +715,46 @@ class GameRoom:
                 snake.collected_stars += 1
             else:
                 snake.collected_snk_coins += 1
+            self.pickups.pop(pickup_id, None)
+
+    def _collect_contested_pickups(self, now: float) -> None:
+        """Award once from post-movement positions, independent of actor ordering."""
+        grid: dict[tuple[int, int], list[SnakeState]] = {}
+        maximum_radius = 24
+        for snake in self.snakes.values():
+            if snake.alive:
+                grid.setdefault((math.floor(snake.x / CELL), math.floor(snake.y / CELL)), []).append(snake)
+                if snake.magnet_active_until > now:
+                    maximum_radius = 155
+        for pickup_id, pickup in list(self.pickups.items()):
+            if pickup.expires_at is not None and pickup.expires_at <= now:
+                self.pickups.pop(pickup_id, None)
+                continue
+            reach = maximum_radius if pickup.kind == "star" else 24
+            candidates = []
+            for cell_x in range(math.floor((pickup.x - reach) / CELL), math.floor((pickup.x + reach) / CELL) + 1):
+                for cell_y in range(math.floor((pickup.y - reach) / CELL), math.floor((pickup.y + reach) / CELL) + 1):
+                    for snake in grid.get((cell_x, cell_y), ()):
+                        if snake.is_bot and pickup.kind != "star":
+                            continue
+                        radius = 155 if pickup.kind == "star" and snake.magnet_active_until > now else 24
+                        distance = (snake.x - pickup.x) ** 2 + (snake.y - pickup.y) ** 2
+                        if distance <= radius ** 2:
+                            candidates.append((distance, snake))
+            if not candidates:
+                continue
+            nearest = min(distance for distance, _ in candidates)
+            tied = [snake for distance, snake in candidates if math.isclose(distance, nearest, rel_tol=0, abs_tol=1e-9)]
+            winner = tied[0] if len(tied) == 1 else min(
+                tied, key=lambda snake: uuid.uuid5(uuid.NAMESPACE_URL, f"pickup:{pickup_id}:{snake.id}").int,
+            )
+            if pickup.kind == "star":
+                winner.round_score_micros += pickup.value_micros
+                if not self.cash_star_rewards:
+                    winner.bonus_round_score_micros += pickup.bonus_value_micros
+                winner.collected_stars += 1
+            else:
+                winner.collected_snk_coins += 1
             self.pickups.pop(pickup_id, None)
 
     async def _eliminate(self, victim: SnakeState, killer: SnakeState | None, *, reason: str) -> None:
@@ -663,9 +805,9 @@ class GameRoom:
             ))
         event = {
             "type": "elimination", "round_id": self.round_id, "reason": reason,
-            "victim_id": victim.id, "victim_name": victim.name, "victim_is_bot": False,
+            "victim_id": victim.id, "victim_name": victim.name, "victim_is_bot": victim.is_bot,
             "killer_id": killer.id if killer else None, "killer_name": killer.name if killer else None,
-            "killer_is_bot": False,
+            "killer_is_bot": killer.is_bot if killer else False,
             "dropped_stars": STAR_COUNT, "dropped_micros": dropped_micros,
             "bonus_dropped_micros": bonus_dropped_micros,
         }
@@ -689,6 +831,8 @@ class GameRoom:
             "collection_survivor_id": self.collection_survivor_id,
             "cashout_available": self._cashout_open(elapsed),
             "alive_players": self._remaining_players(),
+            "human_players": sum(snake.alive and not snake.is_bot for snake in self.snakes.values()),
+            "bot_players": sum(snake.alive and snake.is_bot for snake in self.snakes.values()),
             "snakes": [self._snake_snapshot(snake, now) for snake in self.snakes.values()],
             "pickups": [
                 {"id": pickup.id, "kind": pickup.kind, "x": round(pickup.x, 2), "y": round(pickup.y, 2),
@@ -712,7 +856,7 @@ class GameRoom:
             "angle": round(snake.angle, 4), "body": [[round(x, 1), round(y, 1)] for x, y in samples],
             "size": self._snake_size(snake), "segments": len(snake.body),
             "color": snake.color, "accent": snake.accent, "pattern": snake.pattern,
-            "alive": snake.alive, "is_bot": False, "kills": snake.kills,
+            "alive": snake.alive, "is_bot": snake.is_bot, "kills": snake.kills,
             "bounty_micros": snake.bounty_micros, "bonus_bounty_micros": snake.bonus_bounty_micros,
             "death_reason": snake.death_reason, "round_score_micros": snake.round_score_micros,
             "bonus_round_score_micros": snake.bonus_round_score_micros,
@@ -836,7 +980,7 @@ class GameRoom:
              "collected_stars": snake.collected_stars, "collected_snk_coins": snake.collected_snk_coins,
              "size": self._snake_size(snake), "segments": len(snake.body),
              "survived": snake.alive or snake.cashed_out, "cashed_out": snake.cashed_out,
-             "is_bot": False, "death_reason": snake.death_reason}
+             "is_bot": snake.is_bot, "death_reason": snake.death_reason}
             for rank, snake in enumerate(ranked, start=1)
         ]
 
@@ -845,13 +989,15 @@ class GameRoom:
             if self.state != "running":
                 return
             survivors = [snake.id for snake in self.snakes.values() if snake.alive]
-            winner_id = survivors[0] if len(survivors) == 1 and not time_expired else None
-            winner_payout = await run_transaction(lambda db: self._settle_round(db, winner_id))
+            winner_id = (
+                survivors[0] if len(survivors) == 1 and not self.snakes[survivors[0]].is_bot and not time_expired else None
+            )
+            winner_payout = await run_transaction(lambda db: self._settle_round(db, winner_id, time_expired=time_expired))
             if winner_id:
                 winner = self.snakes[winner_id]
                 winner.earnings_micros = winner_payout
                 winner.bonus_earnings_micros = winner.bonus_round_score_micros
-            if not survivors:
+            if not any(not self.snakes[pid].is_bot for pid in survivors):
                 end_reason = "no_survivor"
             elif winner_id:
                 end_reason = "last_survivor"
@@ -875,16 +1021,27 @@ class GameRoom:
         ))
         await self.broadcast({"type": "round.end", "round_id": self.round_id, "leaderboard": rankings[:5], **outcome})
 
-    async def _settle_round(self, db: AsyncSession, winner_id: str | None) -> int:
+    async def _settle_round(self, db: AsyncSession, winner_id: str | None, *, time_expired: bool = False) -> int:
         row = await db.get(Round, self.round_id, with_for_update=True)
         if not row or row.state != "running":
             raise RuntimeError(f"Round {self.round_id} is not available for settlement")
         remaining = sorted(
             (snake for snake in self.snakes.values() if not snake.cashed_out),
-            key=lambda snake: snake.user_id,
+            key=lambda snake: (snake.user_id or "", snake.id),
         )
         winner_payout = 0
         for snake in remaining:
+            if snake.is_bot:
+                if snake.alive:
+                    await settle_bot_outcome(
+                        db, snake.id, state="timed_out" if time_expired else "survived",
+                        stars=snake.collected_stars, kills=snake.kills,
+                    )
+                else:
+                    participant = await db.get(Participant, snake.id)
+                    participant.kills = snake.kills
+                    participant.collected_stars = snake.collected_stars
+                continue
             if snake.alive:
                 winner = snake.id == winner_id
                 payout = await settle_round_survivor(
@@ -911,7 +1068,7 @@ class GameHub:
         self._lock = asyncio.Lock()
 
     async def join(self, websocket: WebSocket, user_id: str, tier_cents: int) -> tuple[GameRoom, QueuedPlayer]:
-        minimum = await self._check_eligibility(user_id, tier_cents)
+        policy = await self._check_eligibility(user_id, tier_cents)
         async with self._lock:
             self.memberships = {
                 member: (room, pid) for member, (room, pid) in self.memberships.items()
@@ -923,14 +1080,17 @@ class GameHub:
             entrant = QueuedPlayer(id=str(uuid.uuid4()), user_id=user_id)
             room = self.waiting.get(tier_cents)
             if not room or not await room.enqueue(websocket, entrant):
-                room = GameRoom(str(uuid.uuid4()), tier_cents, minimum, cash_star_rewards=True)
+                room = GameRoom(
+                    str(uuid.uuid4()), tier_cents, policy.minimum, cash_star_rewards=True,
+                    bot_fill_enabled=policy.bot_fill_enabled,
+                )
                 self.waiting[tier_cents] = room
                 await room.enqueue(websocket, entrant)
             self.memberships[user_id] = (room, entrant.id)
             return room, entrant
 
     @staticmethod
-    async def _check_eligibility(user_id: str, tier_cents: int) -> int:
+    async def _check_eligibility(user_id: str, tier_cents: int) -> MatchmakingPolicy:
         async with SessionLocal() as db:
             tier = await db.get(Tier, tier_cents)
             if not tier or not tier.enabled:
@@ -948,7 +1108,8 @@ class GameHub:
             if not getattr(wallet, f"tickets_{tier_cents}", 0) and play_balance < split.platform_micros + split.bounty_micros:
                 raise HTTPException(409, "الرصيد غير كافٍ")
             configured = await db.get(AppSetting, "core")
-            return configured_min_round_players(configured.value if configured else None)
+            values = configured.value if configured else None
+            return MatchmakingPolicy(configured_min_round_players(values), configured_bot_fill(values) and tier_cents == 1)
 
 
 hub = GameHub()

@@ -181,6 +181,7 @@ RoundPlayerMinimum = Annotated[int, Field(strict=True, ge=2, le=30)]
 
 class MatchmakingConfigInput(BaseModel):
     min_round_players: RoundPlayerMinimum
+    bot_fill_enabled: bool | None = Field(default=None, strict=True)
 
 
 class AdminConfigInput(BaseModel):
@@ -192,6 +193,7 @@ class AdminConfigInput(BaseModel):
     coinpayments_enabled: bool
     agent_enabled: bool
     min_round_players: RoundPlayerMinimum | None = None
+    bot_fill_enabled: bool | None = Field(default=None, strict=True)
 
 
 class WithdrawalDecision(BaseModel):

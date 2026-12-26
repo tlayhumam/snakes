@@ -90,6 +90,7 @@ const statusNames: Record<string, string> = {
 const activityNames: Record<string, string> = {
   cash_star_promo_funding: "تمويل جوائز رصيد اللعب",
   cash_star_bonus_retirement: "تسوية رصيد اللعب المستخدم في الجوائز",
+  bot_bounty_funding: "تمويل جوائز اللاعبين الآليين",
   admin_wallet_adjustment: "تعديل يدوي", round_entry: "دخول جولة", coinpayments_deposit: "إيداع CoinPayments",
   withdrawal_refund: "إعادة رصيد السحب",
   platform_entry_share: "حصة اللعبة من الدخول", round_fund: "صندوق اللعبة",

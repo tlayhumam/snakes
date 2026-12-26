@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Activity, ArrowDownToLine, ArrowUpFromLine, ChevronLeft, CircleDollarSign,
@@ -42,6 +42,10 @@ const leaders = [
 const tiers = ["0.01", "0.10", "1.00"] as const;
 const defaultSnake: SnakeStyle = { primary: "#a8bb42", secondary: "#ffc65c", pattern: "bands" };
 const snakeStyleKey = "snakes-skin";
+function subscribeToSavedPreferences(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  return () => window.removeEventListener("storage", onChange);
+}
 const primaryTabs = [
   { view: "lobby", href: "/", label: "الرئيسية", icon: Home },
   { view: "leaderboard", href: "/leaderboard", label: "الصدارة", icon: Trophy },
@@ -727,8 +731,8 @@ function ReferralsView() {
 function SettingsView() {
   const [sound, setSound] = useState(true);
   const [music, setMusic] = useState(false);
-  const [vibration, setVibration] = useState(true);
-  useEffect(() => { setVibration(isCrashVibrationEnabled()); }, []);
+  const savedVibration = useSyncExternalStore(subscribeToSavedPreferences, isCrashVibrationEnabled, () => true);
+  const [vibration, setVibration] = useState<boolean | null>(null);
   const [quality, setQuality] = useState("متوسطة");
   return <Page title="الإعدادات">
     <section className="arcade-settings">
@@ -741,7 +745,7 @@ function SettingsView() {
         <Setting icon={Volume2} label="المؤثرات الصوتية"><Switch aria-label="المؤثرات الصوتية" checked={sound} onCheckedChange={setSound} /></Setting>
         <Setting icon={Sparkles} label="الموسيقى"><Switch aria-label="الموسيقى" checked={music} onCheckedChange={setMusic} /></Setting>
         <Setting icon={Activity} label="الاهتزاز">
-          <Switch aria-label="الاهتزاز" checked={vibration} onCheckedChange={enabled => {
+          <Switch aria-label="الاهتزاز" checked={vibration ?? savedVibration} onCheckedChange={enabled => {
             setVibration(enabled);
             saveCrashVibration(enabled);
           }} />
@@ -814,19 +818,23 @@ function Stat({ icon: Icon, value, label }: { icon: typeof Home; value: string; 
 
 export function SnakesApp({ initialView }: { initialView: View }) {
   const [balance, setBalance] = useState(12);
-  const [snakeStyle, setSnakeStyle] = useState<SnakeStyle>(defaultSnake);
-  useEffect(() => {
+  const [editedSnakeStyle, setSnakeStyle] = useState<SnakeStyle | null>(null);
+  const storedSnakeStyle = useSyncExternalStore(subscribeToSavedPreferences, () => {
+    try { return window.localStorage.getItem(snakeStyleKey); } catch { return null; }
+  }, () => null);
+  let snakeStyle = editedSnakeStyle ?? defaultSnake;
+  if (editedSnakeStyle === null && storedSnakeStyle !== null) {
     try {
-      const saved = JSON.parse(window.localStorage.getItem(snakeStyleKey) ?? "null");
+      const saved = JSON.parse(storedSnakeStyle);
       const skin = skinPresets.find(preset => preset.primary === saved?.primary);
       if (skin && ["dots", "bands", "stars"].includes(saved.pattern)) {
         const secondary = accentColors.includes(saved.secondary) ? saved.secondary : skin.secondary;
-        setSnakeStyle({ primary: skin.primary, secondary, pattern: saved.pattern });
+        snakeStyle = { primary: skin.primary, secondary, pattern: saved.pattern };
       }
     } catch {
       // Storage can be unavailable in private browsing.
     }
-  }, []);
+  }
   let content: React.ReactNode;
   switch (initialView) {
     case "game": content = <GameView style={snakeStyle} />; break;
