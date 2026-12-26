@@ -158,6 +158,7 @@ class GameRoom:
         self.started_at = 0.0
         self.collection_deadline: float | None = None
         self.collection_survivor_id: str | None = None
+        self.winner_id: str | None = None
         self.pickups: dict[str, Pickup] = {}
         self.last_coin_hour: int | None = None
         self._pending_deaths: set[str] = set()
@@ -980,6 +981,7 @@ class GameRoom:
              "collected_stars": snake.collected_stars, "collected_snk_coins": snake.collected_snk_coins,
              "size": self._snake_size(snake), "segments": len(snake.body),
              "survived": snake.alive or snake.cashed_out, "cashed_out": snake.cashed_out,
+             "is_winner": self.state == "complete" and snake.id == self.winner_id,
              "is_bot": snake.is_bot, "death_reason": snake.death_reason}
             for rank, snake in enumerate(ranked, start=1)
         ]
@@ -989,20 +991,25 @@ class GameRoom:
             if self.state != "running":
                 return
             survivors = [snake.id for snake in self.snakes.values() if snake.alive]
-            winner_id = (
-                survivors[0] if len(survivors) == 1 and not self.snakes[survivors[0]].is_bot and not time_expired else None
-            )
-            winner_payout = await run_transaction(lambda db: self._settle_round(db, winner_id, time_expired=time_expired))
-            if winner_id:
-                winner = self.snakes[winner_id]
+            winner_id = survivors[0] if len(survivors) == 1 and not time_expired else None
+            winner_is_bot = winner_id is not None and self.snakes[winner_id].is_bot
+            paid_winner_id = winner_id if not winner_is_bot else None
+            winner_payout = await run_transaction(lambda db: self._settle_round(db, paid_winner_id, time_expired=time_expired))
+            if paid_winner_id:
+                winner = self.snakes[paid_winner_id]
                 winner.earnings_micros = winner_payout
                 winner.bonus_earnings_micros = winner.bonus_round_score_micros
-            if not any(not self.snakes[pid].is_bot for pid in survivors):
-                end_reason = "no_survivor"
-            elif winner_id:
+            if winner_id:
                 end_reason = "last_survivor"
+            elif not survivors:
+                end_reason = "no_survivor"
+            elif time_expired:
+                end_reason = "time_limit"
+            elif not any(not self.snakes[pid].is_bot for pid in survivors):
+                end_reason = "no_human_survivor"
             else:
                 end_reason = "time_limit"
+            self.winner_id = winner_id
             self.state = "complete"
             for task in self.disconnect_tasks.values():
                 task.cancel()
@@ -1010,7 +1017,7 @@ class GameRoom:
 
         rankings = self.standings()
         by_player = {result["participant_id"]: result for result in rankings}
-        outcome = {"end_reason": end_reason, "winner_id": winner_id}
+        outcome = {"end_reason": end_reason, "winner_id": winner_id, "winner_is_bot": winner_is_bot}
         await asyncio.gather(*(
             self._send(websocket, {
                 "type": "round_complete", "round_id": self.round_id, "mode": self.mode,

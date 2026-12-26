@@ -8,7 +8,7 @@ import {
   drawArenaBoostTrail, drawArenaMinimap, drawArenaPickup, drawArenaSnake, paintArenaFloor,
 } from "@/lib/arena-art";
 import { readArenaPreferences } from "@/lib/arena-preferences";
-import { arenaPlayerCounts, opponentLabels, queuedPlayerCounts } from "@/lib/arena-labels";
+import { arenaPlayerCounts, opponentLabels, queuedPlayerCounts, roundOutcome } from "@/lib/arena-labels";
 import { vibrateOnCrash } from "@/lib/crash-vibration";
 import { arenaSound, readAudioPreferences, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
 import { dollars, money, releaseSocket, type BalanceMode } from "@/lib/release-api";
@@ -841,6 +841,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
   const collecting = collectionRemaining !== null;
   const finalCountdown = !collecting && roundRemaining !== null && roundRemaining <= 15;
   const collected = splitRoundValue(cashoutValue ?? 0, cashoutBonus);
+  const outcome = result ? roundOutcome(result) : null;
   const cashoutPrompt = cashoutPending || cashoutRemaining !== null ? "جارٍ السحب…"
     : roundRemaining !== null && roundRemaining <= 5 ? "أُغلق السحب"
     : !dead && cashoutAvailable && cashoutValue ? "اسحب الآن" : "نهاية الجولة";
@@ -978,16 +979,23 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
         : <p>{cashoutOutcome.reason === "wall" ? "اصطدمت بحافة الساحة أثناء السحب." : cashoutOutcome.reason === "disconnect" ? "انقطع الاتصال أثناء السحب." : cashoutOutcome.reason === "time_limit" ? "انتهى وقت الجولة أثناء السحب." : "أُقصيت أثناء السحب."} قيمة السحب <bdi>{money(0)}</bdi>.</p>}
       <div className="rel-arena-actions"><button type="button" onClick={onHome}>العودة إلى الرئيسية</button></div>
     </section>}
-    {phase === "complete" && result && <section className="rel-arena-result rel-arena-result-podium" aria-labelledby="arena-result-title">
-      <header className="rel-arena-ribbon"><Trophy aria-hidden="true" /><h1 id="arena-result-title">{result.end_reason === "time_limit" ? "انتهى وقت الجولة" : "انتهت الجولة"}</h1></header>
-      <ol className="rel-arena-podium" data-finalists={result.top_three.length} aria-label="المراكز الأولى">
-        {result.top_three.map(player => <li key={player.participant_id} data-rank={player.rank}>
+    {phase === "complete" && result && outcome && <section className="rel-arena-result rel-arena-result-podium" aria-labelledby="arena-result-title">
+      <div className="rel-arena-result-heading">
+        <header className="rel-arena-ribbon"><Trophy aria-hidden="true" /><h1 id="arena-result-title">{outcome.title}</h1></header>
+        <div className="rel-arena-outcome" data-bot-winner={outcome.winnerIsBot} role="status">
+          <p><strong>{outcome.headline}{outcome.winner && <>: <bdi>{outcome.winner.name}</bdi>{outcome.winnerIsBot && <small>لاعب آلي</small>}</>}</strong></p>
+          <p>{outcome.detail}</p>
+        </div>
+      </div>
+      <ol className="rel-arena-podium" data-finalists={result.top_three.length} aria-label="ترتيب أداء اللاعبين في الجولة">
+        {result.top_three.map(player => <li key={player.participant_id} data-rank={player.rank} data-winner={outcome.winner?.participant_id === player.participant_id}>
           <div className="rel-arena-podium-portrait" aria-hidden="true" />
           <div className="rel-arena-podium-plaque">
             <span className="rel-arena-medal" aria-label={`المركز ${player.rank}`}>{player.rank}</span>
             <strong><bdi>{player.name}</bdi>{player.is_bot && !player.name.startsWith("آلي ") && <small>آلي</small>}</strong>
+            {outcome.winner?.participant_id === player.participant_id && <span className="rel-arena-winner-label">الفائز</span>}
             <bdi>{scoreText(player.round_score_micros)}</bdi>
-            <span className="rel-arena-podium-reward"><bdi>{money(splitRoundValue(player.earnings_micros, player.bonus_earnings_micros).cash)}</bdi> نقدي{(player.bonus_earnings_micros ?? 0) > 0 && <small className="rel-bonus-value">رصيد لعب <bdi>{money(player.bonus_earnings_micros ?? 0)}</bdi></small>}</span>
+            <span className="rel-arena-podium-reward"><bdi>{money(splitRoundValue(player.earnings_micros, player.bonus_earnings_micros).cash)}</bdi> نقدي{player.is_bot && <small>بلا محفظة</small>}{(player.bonus_earnings_micros ?? 0) > 0 && <small className="rel-bonus-value">رصيد لعب <bdi>{money(player.bonus_earnings_micros ?? 0)}</bdi></small>}</span>
           </div>
         </li>)}
       </ol>

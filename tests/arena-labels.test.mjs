@@ -7,7 +7,7 @@ const source = await readFile(new URL("../lib/arena-labels.ts", import.meta.url)
 const javascript = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText;
-const { opponentLabels, arenaPlayerCounts, queuedPlayerCounts } = await import(
+const { opponentLabels, arenaPlayerCounts, queuedPlayerCounts, roundOutcome } = await import(
   "data:text/javascript;base64," + Buffer.from(javascript).toString("base64")
 );
 
@@ -49,4 +49,50 @@ test("live counts distinguish humans from bots and exclude dead seats in legacy 
   assert.deepEqual(arenaPlayerCounts({ human_players: 2, bot_players: 4, snakes }), { humans: 2, bots: 4 });
   assert.deepEqual(arenaPlayerCounts({ snakes }), { humans: 1, bots: 1 });
   assert.deepEqual(arenaPlayerCounts({ human_players: 0, bot_players: 0, snakes: [] }), { humans: 0, bots: 0 });
+});
+
+const human = { participant_id: "human-1", name: "Player", rank: 2, is_bot: false, earnings_micros: 5_000 };
+const bot = { participant_id: "bot-1", name: "آلي 01", rank: 1, is_bot: true, earnings_micros: 0 };
+
+test("sole surviving bot is explicitly the winner while its prize stays in the fund", () => {
+  const outcome = roundOutcome({ end_reason: "last_survivor", winner_id: bot.participant_id, winner_is_bot: true, top_three: [bot, human], player: human });
+  assert.equal(outcome.winner.name, "آلي 01");
+  assert.equal(outcome.winnerIsBot, true);
+  assert.equal(outcome.winner.earnings_micros, 0);
+  assert(outcome.detail.includes("صندوق اللعبة"));
+  assert(outcome.detail.includes("لا يملك محفظة"));
+});
+
+test("human winner is selected by authoritative winner ID, not rank or another seat's stale winner flag", () => {
+  const outcome = roundOutcome({ end_reason: "last_survivor", winner_id: human.participant_id, winner_is_bot: false, top_three: [{ ...bot, is_winner: true }, human], player: human });
+  assert.equal(outcome.winner.participant_id, human.participant_id);
+  assert.equal(outcome.winnerIsBot, false);
+  assert(outcome.detail.includes("محفظته"));
+});
+
+test("several remaining bots close without declaring rank one an individual winner", () => {
+  const outcome = roundOutcome({ end_reason: "no_human_survivor", winner_id: null, winner_is_bot: false, top_three: [{ ...bot, is_winner: true }, { ...bot, participant_id: "bot-2", rank: 2 }], player: human });
+  assert.equal(outcome.winner, null);
+  assert.equal(outcome.winnerIsBot, false);
+  assert.equal(outcome.headline, "لا فائز فردي في الجولة");
+  assert(outcome.detail.includes("أكثر من لاعب آلي"));
+});
+
+test("deadline and all-dead endings have distinct summaries and preserve completed cash-outs", () => {
+  const base = { winner_id: null, top_three: [bot, human], player: human };
+  const timeout = roundOutcome({ ...base, end_reason: "time_limit" });
+  const noSurvivor = roundOutcome({ ...base, end_reason: "no_survivor" });
+  assert.equal(timeout.winner, null);
+  assert.equal(timeout.title, "انتهى وقت الجولة");
+  assert.equal(timeout.headline, "انتهى الوقت دون فائز");
+  assert.equal(noSurvivor.winner, null);
+  assert.equal(noSurvivor.headline, "لم يبقَ أي ناجٍ");
+  assert(timeout.detail.includes("السحوبات المكتملة محفوظة"));
+  assert(noSurvivor.detail.includes("السحوبات المكتملة محفوظة"));
+});
+
+test("missing declared winner never falls back to the first ranked participant", () => {
+  const outcome = roundOutcome({ end_reason: "last_survivor", winner_id: null, top_three: [{ ...bot, is_winner: true }], player: human });
+  assert.equal(outcome.winner, null);
+  assert.equal(outcome.headline, "لم يُعلن فائز في الجولة");
 });

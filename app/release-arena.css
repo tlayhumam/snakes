@@ -632,6 +632,12 @@
 }
 .rel-arena-ribbon h1 { color: #fff299; font-weight: 950; text-shadow: 0 2px 3px #261000, 0 0 9px #693206; }
 .rel-arena-ribbon svg { width: clamp(18px, calc(0.053 * var(--release-height)), 32px); height: clamp(18px, calc(0.053 * var(--release-height)), 32px); color: #fff0ab; filter: drop-shadow(0 2px 1px #663a12); }
+.rel-arena-result-heading { display: grid; justify-items: center; gap: 4px; }
+.rel-arena-outcome { display: grid; gap: 2px; max-width: 760px; }
+.rel-arena-outcome p { font-size: clamp(10px, calc(.029 * var(--release-height)), 14px); line-height: 1.4; }
+.rel-arena-outcome p:first-child { color: #fff0a0; }
+.rel-arena-outcome small { display: inline-block; margin-inline-start: 6px; padding: 1px 5px; border: 1px solid #d5ab6080; border-radius: 4px; color: #ffe193; font-size: .85em; }
+.rel-arena-winner-label { color: #fff0a0; font-weight: 850; font-size: .8em; }
 
 .rel-arena-podium {
   position: relative;

@@ -57,14 +57,17 @@ export type Standings = {
   segments: number;
   size: number;
   survived: boolean;
+  is_winner?: boolean;
+  death_reason?: string | null;
 };
 export type RoundResult = {
   mode?: BalanceMode;
   type: "round_complete";
   top_three: Standings[];
   player: Standings | null;
-  end_reason: "last_survivor" | "time_limit" | "no_survivor";
+  end_reason: "last_survivor" | "time_limit" | "no_survivor" | "no_human_survivor";
   winner_id: string | null;
+  winner_is_bot?: boolean;
 };
 export type CashoutOutcome =
   | { type: "cashout.complete"; request_id: string; payout_micros: number; bonus_payout_micros?: number; balance_micros: number; bonus_balance_micros?: number }

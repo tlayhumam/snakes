@@ -1,4 +1,4 @@
-import type { ArenaSnake, Queue, Snapshot } from "./game-protocol";
+import type { ArenaSnake, Queue, RoundResult, Snapshot } from "./game-protocol";
 
 type Opponent = Pick<ArenaSnake, "name" | "is_bot" | "alive" | "cashout_remaining_seconds">;
 
@@ -31,4 +31,38 @@ export function queuedPlayerCounts(queue: Queue | null) {
     bots: count(queue?.bot_players, 0),
     expectedBots: queue?.bot_fill_enabled ? count(queue.expected_bot_players, 0) : 0,
   };
+}
+
+export function roundOutcome(result: RoundResult) {
+  const winner = result.end_reason === "last_survivor" && result.winner_id
+    ? result.top_three.find(player => player.participant_id === result.winner_id)
+      ?? (result.player?.participant_id === result.winner_id ? result.player : null)
+    : null;
+  const winnerIsBot = Boolean(winner && (winner.is_bot || result.winner_is_bot));
+  const title = result.end_reason === "time_limit" ? "انتهى وقت الجولة" : "انتهت الجولة";
+  if (winner) return {
+    title, winner, winnerIsBot, headline: "الفائز بالجولة",
+    detail: winnerIsBot
+      ? "اللاعب الآلي هو الناجي الأخير. قيمته تبقى في صندوق اللعبة؛ لا يملك محفظة ولا يتلقى دفعة نقدية."
+      : "الناجي الأخير هو الفائز. أُضيفت مكاسب النجوم المحصّلة إلى محفظته.",
+  };
+  const summaries = {
+    time_limit: {
+      headline: "انتهى الوقت دون فائز",
+      detail: "القيم غير المسحوبة تعود إلى صندوق اللعبة؛ السحوبات المكتملة محفوظة.",
+    },
+    no_human_survivor: {
+      headline: "لا فائز فردي في الجولة",
+      detail: "خرج جميع اللاعبين الحقيقيين وبقي أكثر من لاعب آلي. القيمة المتبقية لصندوق اللعبة.",
+    },
+    no_survivor: {
+      headline: "لم يبقَ أي ناجٍ",
+      detail: "لم يبقَ أي ثعبان في الحلبة. القيم غير المسحوبة لصندوق اللعبة؛ السحوبات المكتملة محفوظة.",
+    },
+    last_survivor: {
+      headline: "لم يُعلن فائز في الجولة",
+      detail: "المراكز المعروضة توضّح ترتيب أداء اللاعبين في الجولة.",
+    },
+  };
+  return { title, winner: null, winnerIsBot: false, ...summaries[result.end_reason] };
 }
