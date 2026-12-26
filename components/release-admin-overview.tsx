@@ -262,14 +262,14 @@ function OverviewReport({ data }: { data: OverviewData }) {
     <div className="adm-overview-grid">
       <MovementChart key={period} entries={trend} period={period} />
       <section className="adm-card" aria-labelledby="admin-revenue-title">
-        <div className="adm-section-heading"><div><h2 id="admin-revenue-title">مصادر الإيراد</h2><p>{periods[period]}</p></div><Coins aria-hidden="true" /></div>
+        <div className="adm-section-heading"><div><h2 id="admin-revenue-title">تفاصيل صافي إيراد اللعبة</h2><p>{periods[period]} · المبالغ العائدة للصندوق قد تتضمن تمويلاً خُصص سابقاً للجوائز.</p></div><Coins aria-hidden="true" /></div>
         <Rows rows={[
           { label: "حصة رسوم الدخول", value: amount(totals.entry_share_micros - archivedEntryShare) },
           ...(archivedEntryShare ? [{ label: "حصة رسوم الدخول للمشاركات المؤرشفة", value: signedAmount(archivedEntryShare) }] : []),
-          { label: "عائد صندوق اللعبة", value: amount(totals.game_fund_micros) },
-          { label: "مشتريات المتجر والحلبة", value: amount(totals.shop_revenue_micros) },
-          { label: "رسوم السحب", value: amount(totals.withdrawal_fees_micros ?? 0) },
-          { label: "تمويل جوائز الجولات المجانية ورصيد اللعب", value: amount(archivedTicketFunding - totals.promo_cost_micros) },
+          { label: "المبالغ المتبقية من الجولات", value: amount(totals.game_fund_micros) },
+          { label: "مشتريات المتجر والمزايا", value: amount(totals.shop_revenue_micros) },
+          { label: "رسوم السحب الخارجي للعبة", value: amount(totals.withdrawal_fees_micros ?? 0) },
+          { label: "تكلفة تمويل الجوائز والمكافآت نقداً", value: amount(archivedTicketFunding - totals.promo_cost_micros) },
           ...(archivedTicketFunding ? [{ label: "تمويل تذاكر المشاركات المؤرشفة", value: signedAmount(-archivedTicketFunding) }] : []),
           ...(voidAdjustment ? [{ label: "تسويات الجولات الملغاة", value: signedAmount(voidAdjustment) }] : []),
           ...(otherAdjustment ? [{ label: "تسويات إيراد أخرى", value: signedAmount(otherAdjustment) }] : []),
@@ -299,16 +299,16 @@ function OverviewReport({ data }: { data: OverviewData }) {
         ]} />
       </section>
       <section className="adm-card" aria-labelledby="admin-flow-title">
-        <div className="adm-section-heading"><div><h2 id="admin-flow-title">حركة الأموال</h2><p>{periods[period]}</p></div><ArrowUpFromLine aria-hidden="true" /></div>
+        <div className="adm-section-heading"><div><h2 id="admin-flow-title">الإيداعات والسحوبات وتعديلات المحافظ</h2><p>{periods[period]}</p></div><ArrowUpFromLine aria-hidden="true" /></div>
         <Rows rows={[
-          { label: live ? "السحوبات المعتمدة" : "السحوبات التجريبية المعتمدة", value: amount(totals.approved_withdrawals_micros) },
+          { label: live ? "السحوبات الخارجية المعتمدة" : "السحوبات الخارجية التجريبية المعتمدة", value: amount(totals.approved_withdrawals_micros) },
           { label: "طلبات السحب المعلقة حالياً", value: amount(active.pending_withdrawals_micros) },
-          { label: "الإيداعات المستضافة المكتملة", value: amount(totals.hosted_deposits_micros) },
-          { label: live ? "الإضافات اليدوية" : "الإضافات اليدوية التجريبية", value: amount(totals.manual_credits_micros) },
-          { label: live ? "الخصومات اليدوية" : "الخصومات اليدوية التجريبية", value: amount(totals.manual_debits_micros) },
-          { label: live ? "صافي التمويل" : "صافي التمويل التجريبي", value: amount(deposits + totals.manual_credits_micros - totals.approved_withdrawals_micros - totals.manual_debits_micros), bold: true },
+          { label: "إيداعات بوابة الدفع المكتملة", value: amount(totals.hosted_deposits_micros) },
+          { label: live ? "إضافات نقدية يدوية للمحافظ" : "إضافات يدوية للمحافظ التجريبية", value: amount(totals.manual_credits_micros) },
+          { label: live ? "خصومات نقدية يدوية من المحافظ" : "خصومات يدوية من المحافظ التجريبية", value: amount(totals.manual_debits_micros) },
+          { label: live ? "صافي الإيداعات والسحوبات والتعديلات" : "صافي الإيداعات والسحوبات والتعديلات التجريبية", value: amount(deposits + totals.manual_credits_micros - totals.approved_withdrawals_micros - totals.manual_debits_micros), bold: true },
         ]} />
-        <a className="adm-card-link" href="/admin/transactions">عرض المعاملات</a>
+        <a className="adm-card-link" href="/admin/transactions">عرض سجل الحركات المالية</a>
       </section>
     </div>
     <section className="adm-card adm-activity-summary" aria-labelledby="admin-activity-title">

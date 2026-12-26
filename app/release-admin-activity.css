@@ -117,6 +117,13 @@
 .adm-activity-table tbody tr:hover { background: color-mix(in srgb, var(--adm-gold) 3%, var(--adm-surface)); }
 .adm-activity-table td small { display: block; margin-top: .18rem; color: var(--adm-muted); }
 .adm-activity-table time { color: var(--adm-muted); }
+.adm-activity-transaction-summary { display: grid; gap: .16rem; min-width: 145px; max-width: 330px; }
+.adm-activity-transaction-summary > strong { color: var(--adm-text); font-size: .88rem; line-height: 1.5; }
+.adm-activity-transaction-summary > p { margin: 0; color: var(--adm-muted); font-size: .75rem; line-height: 1.6; overflow-wrap: anywhere; }
+.adm-activity-transaction-summary > small { color: var(--adm-muted); font-size: .68rem; }
+.adm-activity-explanation { display: grid; gap: .25rem; margin-block-end: .85rem; padding: .7rem .8rem; border: 1px solid var(--adm-border); border-radius: 9px; background: color-mix(in srgb, var(--adm-gold) 5%, var(--adm-surface)); }
+.adm-activity-explanation > strong { color: var(--adm-gold); font-size: .8rem; }
+.adm-activity-explanation > p { margin: 0; color: var(--adm-text); font-size: .88rem; line-height: 1.7; }
 .adm-activity-contact bdi { display: block; overflow-wrap: anywhere; }
 .adm-activity-numeric { font-weight: 840; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .adm-activity-numeric[data-sign="1"] { color: var(--adm-green); }
@@ -303,6 +310,9 @@
 .adm-activity-recent { list-style: none; padding: 0; margin: 0; }
 .adm-activity-ticket-list li + li { margin-top: .15rem; }
 .adm-activity-recent li { display: flex; align-items: center; justify-content: space-between; gap: .6rem; padding: .5rem; border-bottom: 1px solid var(--adm-border); }
+.adm-activity-recent li > div { min-width: 0; }
+.adm-activity-recent .adm-activity-transaction-summary { min-width: 0; }
+.adm-activity-recent .adm-activity-amount { flex: 0 0 auto; }
 .adm-activity-recent time { display: block; margin-top: .14rem; color: var(--adm-muted); font-size: .75rem; }
 .adm-activity-muted { color: var(--adm-muted); }
 
@@ -330,5 +340,6 @@
 .adm-bonus-value { display: block; color: #b9d1ff; font-size: .77rem; line-height: 1.5; }
 .adm-activity-amount { display: grid; gap: 3px; justify-items: end; }
 .adm-activity-amount > small { color: #b6b7c0; font-size: .7rem; }
+.adm-activity-amount > .adm-activity-amount-scope { color: var(--adm-gold); white-space: nowrap; }
 .adm-activity-amount > small.adm-bonus-value { color: #b9d1ff; }
 .adm-activity-adjustment select { width: 100%; min-height: 42px; padding: 7px 10px; border: 1px solid #44434b; border-radius: 8px; background: #101113; color: #f5f2ea; }
