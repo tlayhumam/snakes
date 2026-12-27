@@ -1,4 +1,4 @@
-const adminDestinations = new Set(["/admin", "/admin/users", "/admin/transactions"]);
+const adminDestinations = new Set(["/admin", "/admin/users", "/admin/transactions", "/admin/voice"]);
 
 export function safeAdminNext(value: string | null): string {
   if (!value || !value.startsWith("/") || value.startsWith("//") || /[\\\u0000-\u001f\u007f]/.test(value)) return "/admin";

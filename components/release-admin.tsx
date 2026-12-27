@@ -4,7 +4,7 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
-import { Activity, ArrowUpRight, House, LayoutDashboard, ListChecks, LockKeyhole, LogOut, ShieldCheck, Users } from "lucide-react";
+import { Activity, ArrowUpRight, House, LayoutDashboard, ListChecks, LockKeyhole, LogOut, Mic, ShieldCheck, Users } from "lucide-react";
 import { adminRequest, RequestError, requestMessage, type Account, type BalanceMode } from "@/lib/release-api";
 
 const AdminModeContext = createContext<BalanceMode>("demo");
@@ -15,6 +15,7 @@ const sections = [
   { href: "/admin", label: "نظرة عامة", icon: LayoutDashboard },
   { href: "/admin/users", label: "المستخدمون", icon: Users },
   { href: "/admin/transactions", label: "المعاملات", icon: ListChecks },
+  { href: "/admin/voice", label: "الصوت", icon: Mic },
 ];
 
 export function AdminPortal({ children }: { children: ReactNode }) {

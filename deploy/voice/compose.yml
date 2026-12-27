@@ -1,0 +1,39 @@
+name: snickz-voice
+services:
+  livekit:
+    image: livekit/livekit-server:v1.14.1@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c
+    command: ["--config", "/etc/livekit/livekit.yaml"]
+    network_mode: host
+    user: "65532:65532"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 2
+    mem_limit: 1g
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    volumes:
+      - /etc/snickz/voice/livekit.yaml:/etc/livekit/livekit.yaml:ro
+      - /etc/snickz/voice/turn.secret:/etc/livekit/turn.secret:ro
+    logging:
+      options: {max-size: 10m, max-file: "3"}
+  turn:
+    image: coturn/coturn:4.19.2-r0@sha256:ccdbc51e6f072130b0fc9eebda21f8d026d0a25581746c52557e887818011a3f
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+    network_mode: host
+    user: "65532:65532"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    # Upstream turnserver carries this file capability. Keep it in the bounding
+    # set so Linux permits execution; all listeners still use unprivileged ports.
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 256m
+    tmpfs: ["/tmp:size=32m,mode=1777"]
+    volumes:
+      - /etc/snickz/voice/turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - /etc/snickz/voice/certs:/etc/coturn/certs:ro
+    logging:
+      options: {max-size: 10m, max-file: "3"}

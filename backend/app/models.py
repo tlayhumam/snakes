@@ -290,5 +290,31 @@ class AuditEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
 
 
+class VoiceReport(Base):
+    __tablename__ = "voice_reports"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    # A waiting room has no persisted Round until entries are reserved.
+    round_id: Mapped[str] = mapped_column(String(36), index=True)
+    reporter_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    target_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    target_participant_id: Mapped[str] = mapped_column(String(36))
+    reason: Mapped[str] = mapped_column(String(20))
+    details: Mapped[str] = mapped_column(String(500), default="")
+    status: Mapped[str] = mapped_column(String(12), default="open", index=True)
+    resolved_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    __table_args__ = (UniqueConstraint("round_id", "reporter_id", "target_id", name="uq_voice_report_match_pair"),)
+
+
+class VoiceBan(Base):
+    __tablename__ = "voice_bans"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    banned: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", index=True)
+    reason: Mapped[str] = mapped_column(String(200), default="")
+    updated_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
 Index("idx_participants_round_state", Participant.round_id, Participant.state)
 Index("idx_withdrawals_user_status", Withdrawal.user_id, Withdrawal.status)

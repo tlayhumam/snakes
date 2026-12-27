@@ -306,7 +306,7 @@ body:has(.adm-shell) .pwa-install { display: none; }
     border-inline-end: 0;
     border-block-end: 1px solid var(--adm-border);
   }
-  .adm-nav { grid-row: 2; grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .adm-nav { grid-row: 2; grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .adm-nav a { justify-content: center; gap: 5px; min-height: 40px; padding: 5px; font-size: .8rem; }
   .adm-nav svg { width: 15px; height: 15px; }
   .adm-return { margin-block-start: 0; min-height: 40px; }

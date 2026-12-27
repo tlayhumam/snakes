@@ -27,6 +27,7 @@ from .economy import (
 from .models import AppSetting, LedgerEntry, Participant, Round, SnakeProfile, Tier, User, Wallet
 from .transactions import run_transaction
 from .round_recovery import void_interrupted_round
+from .voice import manager as voice_manager
 
 # Double the previous map area while keeping the 7:4 landscape shape.
 ARENA_WIDTH = 2380
@@ -200,6 +201,7 @@ class GameRoom:
                 return False
             self.queued.pop(participant_id)
             websocket = self.websockets.pop(participant_id, None)
+            voice_manager.revoke(self.round_id, participant_id)
             if not self.queued:
                 self.state = "cancelled"
             self._update_queue_clock()
@@ -321,6 +323,7 @@ class GameRoom:
             ]
             for player_id in rejected:
                 self.queued.pop(player_id, None)
+                voice_manager.revoke(self.round_id, player_id)
             self.duration = duration
             human_players = sum(not snake.is_bot for snake in self.snakes.values())
             if human_players:
@@ -479,6 +482,7 @@ class GameRoom:
                 snake.cashout_deadline = None
                 snake.earnings_micros = receipt.earnings_micros
                 snake.bonus_earnings_micros = receipt.bonus_payout_micros
+                voice_manager.revoke(self.round_id, snake.id)
                 player = next(entry for entry in self.standings() if entry["participant_id"] == snake.id)
                 snake.cashout_event = {
                     "type": "cashout.complete", "request_id": snake.cashout_request_id,
@@ -581,6 +585,7 @@ class GameRoom:
         except Exception:
             logger.exception("Could not run or settle round %s", self.round_id)
             self.state = "failed"
+            voice_manager.close_room(self.round_id)
             try:
                 await run_transaction(lambda db: void_interrupted_round(db, self.round_id))
             except Exception:
@@ -767,6 +772,8 @@ class GameRoom:
             if not victim.alive or self.state != "running":
                 return
             victim.alive = False
+            if not victim.is_bot:
+                voice_manager.revoke(self.round_id, victim.id)
             victim.speed_active_until = 0.0
             victim.held_speed_request_id = None
             victim.death_reason = reason
@@ -964,6 +971,7 @@ class GameRoom:
             return
         async with self._lock:
             websocket = self.websockets.pop(participant_id, None)
+            voice_manager.revoke(self.round_id, participant_id)
             if websocket:
                 if pending := self._snapshot_sends.pop(websocket, None):
                     pending.cancel()
@@ -1043,6 +1051,7 @@ class GameRoom:
                 end_reason = "time_limit"
             self.winner_id = winner_id
             self.state = "complete"
+            voice_manager.close_room(self.round_id)
             for task in self.disconnect_tasks.values():
                 task.cancel()
             self.disconnect_tasks.clear()

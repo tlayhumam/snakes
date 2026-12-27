@@ -32,6 +32,34 @@ class Settings(BaseSettings):
     coinpayments_public_key: str | None = None
     coinpayments_private_key: SecretStr | None = None
     auto_withdrawals_enabled: bool = False
+    voice_enabled: bool = False
+    livekit_url: str | None = None
+    livekit_api_url: str | None = None
+    livekit_api_key: str | None = None
+    livekit_api_secret: SecretStr | None = None
+    voice_turn_url: str | None = None
+    voice_turn_secret: SecretStr | None = None
+
+    @model_validator(mode="after")
+    def validate_voice_config(self) -> Self:
+        if self.voice_enabled:
+            if not all((self.livekit_url, self.livekit_api_url, self.livekit_api_key, self.livekit_api_secret)):
+                raise ValueError("Voice requires LIVEKIT_URL, LIVEKIT_API_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET")
+            public = urlsplit(self.livekit_url)
+            internal = urlsplit(self.livekit_api_url)
+            if public.scheme not in {"wss", "ws"} or not public.hostname or public.username or public.password or public.query or public.fragment:
+                raise ValueError("LIVEKIT_URL must be a WebSocket URL without credentials or query parameters")
+            if internal.scheme not in {"https", "http"} or not internal.hostname or internal.username or internal.password or internal.query or internal.fragment:
+                raise ValueError("LIVEKIT_API_URL must be an HTTP URL without credentials or query parameters")
+            if self.session_cookie_secure and public.scheme != "wss":
+                raise ValueError("Production voice requires WSS")
+            if len(self.livekit_api_secret.get_secret_value()) < 32:
+                raise ValueError("LIVEKIT_API_SECRET must contain at least 32 characters")
+        if bool(self.voice_turn_url) != bool(self.voice_turn_secret):
+            raise ValueError("Set both VOICE_TURN_URL and VOICE_TURN_SECRET")
+        if self.voice_turn_url and (not self.voice_turn_url.startswith(("turn:", "turns:")) or any(c.isspace() for c in self.voice_turn_url)):
+            raise ValueError("VOICE_TURN_URL must be a TURN URL")
+        return self
 
     @field_validator("admin_origin")
     @classmethod

@@ -1,0 +1,41 @@
+# Generate the real configuration outside Git. Only the game backend receives
+# the API key pair. HTTP is bound to loopback and the game's Docker gateway.
+port: 7880
+bind_addresses: [127.0.0.1, __GAME_DOCKER_GATEWAY__]
+rtc:
+  node_ip: __PUBLIC_IPV4__
+  use_external_ip: false
+  ips:
+    includes: [__PUBLIC_IPV4__/32]
+  tcp_port: 7881
+  udp_port: 7882-7885
+  stun_servers: [turn.snakesgo.com:3478]
+  turn_servers:
+    - host: turn.snakesgo.com
+      port: 3478
+      protocol: udp
+      secret_file: /etc/livekit/turn.secret
+      ttl: 14400
+    - host: turn.snakesgo.com
+      port: 5349
+      protocol: tls
+      secret_file: /etc/livekit/turn.secret
+      ttl: 14400
+keys:
+  __LIVEKIT_API_KEY__: __LIVEKIT_API_SECRET__
+room:
+  auto_create: false
+  max_participants: 30
+  empty_timeout: 60
+  departure_timeout: 5
+  enable_remote_unmute: false
+  enabled_codecs:
+    - mime: audio/opus
+    - mime: audio/red
+webhook:
+  api_key: __LIVEKIT_API_KEY__
+  urls: [http://127.0.0.1:8010/api/voice/webhook]
+logging:
+  level: warn
+  pion_level: error
+  json: true

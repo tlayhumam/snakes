@@ -173,6 +173,8 @@ async def test_admin_origin_boundary_covers_reads_writes_and_preflight(isolated_
     ("POST", "/api/deposits/coinpayments/ipn"),
     ("POST", "/api/deposits/coinpayments/webhook"),
     ("POST", "/api/withdrawals/coinpayments/ipn"),
+    ("GET", "/api/voice/config"), ("POST", "/api/voice/token"),
+    ("POST", "/api/voice/webhook"),
 ])
 async def test_game_and_payment_routes_are_unavailable_on_admin_host(isolated_admin_app, method, path):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=isolated_admin_app.app), base_url=ADMIN) as client:
@@ -236,3 +238,22 @@ async def test_game_websocket_authentication_preserves_session_audience(isolated
     websocket = SimpleNamespace(cookies={security.COOKIE_NAME: token})
     user = await security.websocket_user(websocket)
     assert (user.id if user else None) == expected_id
+
+
+async def test_voice_moderation_uses_admin_host_and_voice_controls_keep_origin_protection(isolated_admin_app, monkeypatch):
+    from app import voice
+    configured = config.Settings(_env_file=None, voice_enabled=True, livekit_url="wss://voice.example.test",
+                                 livekit_api_url="http://internal.test", livekit_api_key="fixture-key",
+                                 livekit_api_secret="fixture-voice-secret-at-least-thirty-two-characters")
+    monkeypatch.setattr(voice, "get_settings", lambda: configured)
+    transport = httpx.ASGITransport(app=isolated_admin_app.app)
+    async with httpx.AsyncClient(transport=transport, base_url=GAME) as game_client:
+        assert (await game_client.get("/api/admin/voice/reports", headers=game_cookie())).status_code == 404
+        denied = await game_client.post("/api/voice/token", headers={**game_cookie(), "Origin": "https://untrusted.example.test"}, json={})
+        assert denied.status_code == 403
+        # A foreign Origin does not replace the required provider signature.
+        invalid_hook = await game_client.post("/api/voice/webhook", headers={"Origin": "https://untrusted.example.test", "Authorization": "invalid"}, content="{}")
+        assert invalid_hook.status_code == 401
+    async with httpx.AsyncClient(transport=transport, base_url=ADMIN) as admin_client:
+        assert (await admin_client.get("/api/admin/voice/reports", headers=admin_cookie("bound-player"))).status_code == 403
+        assert (await admin_client.get("/api/admin/voice/reports", headers=admin_cookie())).status_code == 200

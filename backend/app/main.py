@@ -49,6 +49,7 @@ from .security import (
 from .round_recovery import recover_interrupted_rounds
 from .transactions import run_transaction
 from .turnstile import verify_signup_token
+from .voice import manager as voice_manager, router as voice_router
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -60,12 +61,14 @@ async def lifespan(_: FastAPI):
     await payouts.recover_submitting()
     stop = asyncio.Event()
     task = asyncio.create_task(payouts.worker(stop))
+    voice_manager.start()
     try:
         yield
     finally:
         stop.set()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+        await voice_manager.shutdown()
 
 
 app = FastAPI(title="Snakes API", version="0.1.0", docs_url="/api/docs", lifespan=lifespan)
@@ -73,6 +76,7 @@ app.include_router(payment_router)
 app.include_router(payout_router)
 app.include_router(admin_activity_router)
 app.include_router(admin_reporting_router)
+app.include_router(voice_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_origin], allow_credentials=True,
@@ -90,7 +94,7 @@ async def browser_security(request: Request, call_next):
             return JSONResponse({"detail": "not found"}, status_code=404, headers={"Cache-Control": "no-store"})
         if on_admin_host and request.headers.get("origin") not in {None, settings.admin_origin}:
             return JSONResponse({"detail": "origin not allowed"}, status_code=403, headers={"Cache-Control": "no-store"})
-    signed_callbacks = {"/api/deposits/coinpayments/ipn", "/api/deposits/coinpayments/webhook", payouts.IPN_PATH}
+    signed_callbacks = {"/api/deposits/coinpayments/ipn", "/api/deposits/coinpayments/webhook", payouts.IPN_PATH, "/api/voice/webhook"}
     if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.url.path not in signed_callbacks:
         origin = request.headers.get("origin")
         if origin and origin != request_origin(request):
@@ -102,7 +106,7 @@ async def browser_security(request: Request, call_next):
         if len(bucket) >= 10: return JSONResponse({"detail": "محاولات كثيرة، حاول بعد دقيقة"}, status_code=429)
         bucket.append(now)
     response = await call_next(request)
-    if admin_request:
+    if admin_request or request.url.path.startswith("/api/voice/"):
         response.headers["Cache-Control"] = "no-store"
     return response
 

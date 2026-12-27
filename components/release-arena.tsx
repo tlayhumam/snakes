@@ -15,6 +15,8 @@ import { dollars, money, releaseSocket, type BalanceMode } from "@/lib/release-a
 import type { SnakeDesign } from "@/lib/snake-design";
 import type { ArenaEvent, ArenaSnake, CashoutOutcome, Pickup, Power, PowerPrices, Queue, RoundResult, Snapshot } from "@/lib/game-protocol";
 import { splitRoundValue } from "@/lib/wallet-balances";
+import { ReleaseVoice } from "./release-voice";
+import type { VoiceBinding } from "@/lib/voice-session";
 
 type Point = [number, number];
 type Phase = "connecting" | "queue" | "running" | "complete" | "cashout-result" | "error";
@@ -199,6 +201,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
   const [notice, setNotice] = useState<{ text: string; elimination: boolean; at: number; subject?: string } | null>(null);
   const [feedback, setFeedback] = useState("");
   const [dead, setDead] = useState(false);
+  const [voiceBinding, setVoiceBinding] = useState<VoiceBinding | null>(null);
   const [prices, setPrices] = useState<PowerPrices | null>(null);
   const [balance, setBalance] = useState<number | null>(null);
   const [bonusBalance, setBonusBalance] = useState(0);
@@ -268,6 +271,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
       setFeedback(message);
       setCollectionRemaining(null);
       setPhase("error");
+      setVoiceBinding(null);
       setArenaMusic(null);
     };
     let lastRemoteElimination = -Infinity;
@@ -285,16 +289,19 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
         case "queue.status":
           scene.playerId = payload.participant_id;
           setQueue(payload);
+          if (payload.round_id) setVoiceBinding(current => current?.round_id === payload.round_id && current?.participant_id === payload.participant_id ? current : { round_id: payload.round_id!, participant_id: payload.participant_id });
           setCollectionRemaining(null);
           setPhase("queue");
           break;
         case "queue.cancelled":
+          setVoiceBinding(null);
           finished = true;
           homeRef.current();
           break;
         case "match.start":
           playing = true;
           scene.playerId = payload.participant_id;
+          if (payload.round_id) setVoiceBinding(current => current?.round_id === payload.round_id && current?.participant_id === payload.participant_id ? current : { round_id: payload.round_id!, participant_id: payload.participant_id });
           scene.width = payload.arena_width;
           scene.height = payload.arena_height;
           scene.designs = payload.snake_designs ?? {};
@@ -799,6 +806,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
   };
 
   const retry = () => {
+    setVoiceBinding(null);
     setFeedback("");
     setQueue(null);
     setResult(null);
@@ -845,6 +853,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
   return <section className={expanded ? "rel-arena fullscreen" : "rel-arena"} ref={hostRef} aria-label="حلبة سنيكز"
     style={{ "--arena-joystick-scale": preferences.joystickScale / 100, "--arena-hud-opacity": preferences.hudOpacity / 100 } as CSSProperties}
     onPointerDown={() => void unlockArenaAudio()}>
+    {voiceBinding && !dead && !cancelling && (phase === "queue" || phase === "running") && <ReleaseVoice key={voiceBinding.round_id + ":" + voiceBinding.participant_id} binding={voiceBinding} waiting={phase === "queue"} />}
     {phase === "running" && <>
       <canvas ref={canvasRef} className="rel-arena-canvas" aria-label="ميدان اللعب" />
       <div className="rel-snake-cashout" ref={cashoutBadgeRef} dir="ltr">
