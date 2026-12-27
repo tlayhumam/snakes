@@ -149,3 +149,114 @@ test("render sampling reuses result, point array and point objects while the tra
   const initialDistance = Math.hypot(view.x - 100, view.y - 100);
   assert(initialDistance <= 215 * .2 + .001);
 });
+
+const width = 2380, height = 1360, margin = 10;
+const edgeSnake = (x, y, angle, speed = 140, overrides = {}) => snake({
+  x, y, angle, speed,
+  body: Array.from({ length: 22 }, (_, index) => [x - Math.cos(angle) * (21 - index) * 4, y - Math.sin(angle) * (21 - index) * 4]),
+  ...overrides,
+});
+const withinArena = view => {
+  assert(view.x >= margin - .000001 && view.x <= width - margin + .000001, `head x ${view.x} must stay within the arena`);
+  assert(view.y >= margin - .000001 && view.y <= height - margin + .000001, `head y ${view.y} must stay within the arena`);
+  for (const [x, y] of view.points) {
+    assert(x >= margin - .000001 && x <= width - margin + .000001, `trail x ${x} must stay within the arena`);
+    assert(y >= margin - .000001 && y <= height - margin + .000001, `trail y ${y} must stay within the arena`);
+  }
+};
+
+test("normal and boosted prediction stop at all four walls and corners, including half-RTT compensation", () => {
+  const starts = [
+    [15, 500, Math.PI], [2365, 500, 0], [1200, 15, -Math.PI / 2], [1200, 1345, Math.PI / 2],
+    [15, 15, -3 * Math.PI / 4], [2365, 15, -Math.PI / 4],
+    [15, 1345, 3 * Math.PI / 4], [2365, 1345, Math.PI / 4],
+  ];
+  for (const speed of [140, 215]) for (const rtt of [0, 200, 800]) for (const [x, y, angle] of starts) {
+    const prediction = new LocalSnakePrediction();
+    prediction.setArena(width, height);
+    const authoritative = edgeSnake(x, y, angle, speed);
+    const unchanged = structuredClone(authoritative);
+    prediction.receive(authoritative, 1000, rtt);
+    for (const at of [1000, 1040, 1150, 1250, 2000]) withinArena(prediction.sample(at));
+    assert.deepEqual(authoritative, unchanged);
+    assert.equal(prediction.sample(2000).active, true); // visual wall contact never declares a client-side death
+  }
+});
+
+test("a diagonal speculative segment stops at first wall contact without sliding along it", () => {
+  const prediction = new LocalSnakePrediction();
+  prediction.setArena(width, height);
+  prediction.receive(edgeSnake(15, 500, 3 * Math.PI / 4, 215), 1000);
+  const contact = prediction.sample(1150);
+  close(contact.x, 10);
+  close(contact.y, 505);
+  prediction.sample(1150, 0); // turn away before any new snapshot is received
+  const turned = prediction.sample(1160, 0);
+  close(turned.angle, 0);
+  close(turned.x, 12.15);
+  close(turned.y, 505);
+  withinArena(turned);
+});
+
+test("parallel and inward steering stays responsive at a wall instead of disabling prediction nearby", () => {
+  const prediction = new LocalSnakePrediction();
+  prediction.setArena(width, height);
+  prediction.receive(edgeSnake(10, 500, -Math.PI / 2), 1000, 200);
+  const along = prediction.sample(1050);
+  close(along.x, 10);
+  close(along.y, 479);
+  prediction.sample(1050, 0);
+  const inward = prediction.sample(1066, 0);
+  close(inward.x, 12.24);
+  close(inward.y, 479);
+  assert.equal(inward.active, true);
+  withinArena(inward);
+});
+
+test("wall-safe reconciliation constrains the whole trail, including a bend closer to a wall than the head", () => {
+  const prediction = new LocalSnakePrediction();
+  prediction.setArena(width, height);
+  prediction.receive(edgeSnake(10, 500, Math.PI / 2), 1000);
+  prediction.sample(1000);
+  const authoritative = edgeSnake(25, 500, Math.PI / 2, 140, { body: [[15, 420], [15, 460], [25, 500]] });
+  const unchanged = structuredClone(authoritative);
+  prediction.receive(authoritative, 1000);
+  const view = prediction.sample(1000);
+  withinArena(view);
+  close(view.x, 20); // only five units of the requested fifteen-unit correction fit the entire trail
+  assert.deepEqual(authoritative, unchanged);
+  for (const at of [1050, 1100, 1250, 5000]) withinArena(prediction.sample(at));
+});
+
+test("round reset clears arena bounds and newly configured bounds survive the first authoritative snapshot", () => {
+  const prediction = new LocalSnakePrediction();
+  prediction.setArena(100, 100);
+  const pose = edgeSnake(85, 50, 0, 140, { body: [[20, 50], [85, 50]] });
+  prediction.receive(pose, 1000);
+  close(prediction.sample(1250).x, 90);
+  prediction.reset();
+  prediction.receive(pose, 2000);
+  close(prediction.sample(2250).x, 120); // no old round dimensions leak
+  prediction.reset();
+  prediction.setArena(100, 100);
+  prediction.receive(pose, 3000);
+  close(prediction.sample(3250).x, 90);
+  prediction.receive({ ...pose, id: "another-round-seat" }, 4000);
+  close(prediction.sample(4250).x, 120); // unexpected identity changes also discard previous match bounds
+});
+
+test("configured arena bounds preserve legacy, cash-out, death and stalled-stream safeguards", () => {
+  const prediction = new LocalSnakePrediction();
+  prediction.setArena(width, height);
+  prediction.receive(edgeSnake(15, 500, Math.PI, 215, { last_input_sequence: undefined }), 1000, 200);
+  assert.equal(prediction.sample(1100), null);
+  prediction.receive(edgeSnake(15, 500, Math.PI, 215), 1200, 200);
+  const stopped = structuredClone(prediction.sample(1600));
+  withinArena(stopped);
+  assert.equal(stopped.stalled, true);
+  assert.deepEqual(prediction.sample(9000), stopped);
+  prediction.receive(edgeSnake(15, 500, Math.PI, 215, { cashout_remaining_seconds: 4.9 }), 9100, 200);
+  assert.equal(prediction.sample(9200), null);
+  prediction.receive(edgeSnake(15, 500, Math.PI, 215, { alive: false }), 9300, 200);
+  assert.equal(prediction.sample(9400), null);
+});

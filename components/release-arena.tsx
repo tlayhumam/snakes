@@ -7,6 +7,7 @@ import {
   arenaFloorColor, createArenaCoin, createSnakeArt,
   drawArenaBoostTrail, drawArenaMinimap, drawArenaPickup, drawArenaSnake, paintArenaFloor,
 } from "@/lib/arena-art";
+import { ArenaBadgePlacement } from "@/lib/arena-badge";
 import { readArenaPreferences } from "@/lib/arena-preferences";
 import { LocalSnakePrediction } from "@/lib/arena-prediction";
 import { arenaPlayerCounts, opponentLabels, playerPayoutExplanation, queuedPlayerCounts, roundFinancialSummary, roundOutcome } from "@/lib/arena-labels";
@@ -330,6 +331,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
         case "match.start":
           playing = true;
           prediction.reset();
+          prediction.setArena(payload.arena_width, payload.arena_height);
           scene.playerId = payload.participant_id;
           if (payload.round_id) setVoiceBinding(current => current?.round_id === payload.round_id && current?.participant_id === payload.participant_id ? current : { round_id: payload.round_id!, participant_id: payload.participant_id });
           scene.width = payload.arena_width;
@@ -541,6 +543,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
     const rightHud = canvas.parentElement?.querySelector<HTMLElement>(".rel-arena-right-hud");
     const timeHud = timeHudRef.current;
     const cashoutBadge = cashoutBadgeRef.current;
+    const badgePlacement = new ArenaBadgePlacement();
 
     const resize = () => {
       const nextWidth = canvas.clientWidth, nextHeight = canvas.clientHeight;
@@ -698,9 +701,10 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
           const tagTop = Math.max(safeTop,
             tagX + badgeWidth > hudLeft ? hudBottom : 0,
             tagX < timerRight && tagX + badgeWidth > timerLeft ? timerBottom : 0);
-          const tagY = Math.max(tagTop, Math.min(height - safeBottom - badgeHeight,
-            above >= tagTop ? above : (headY - top + snake.size * 1.7) * zoom));
-          cashoutBadge.style.transform = `translate3d(${Math.round(tagX)}px, ${Math.round(tagY)}px, 0)`;
+          const tag = badgePlacement.place({ x: tagX, aboveY: above,
+            belowY: (headY - top + snake.size * 1.7) * zoom,
+            minY: tagTop, maxY: height - safeBottom - badgeHeight, now });
+          cashoutBadge.style.transform = `translate3d(${Math.round(tag.x)}px, ${Math.round(tag.y)}px, 0)`;
         } else if ((snake.cashout_value_micros != null || snake.is_bot) && headScreenX >= 0 && headScreenX <= width && badgeEdge >= -15 && badgeEdge <= height + 10) {
           context.setTransform(dpr, 0, 0, dpr, 0, 0);
           const labels = opponentLabels(snake, preferences.showNames);

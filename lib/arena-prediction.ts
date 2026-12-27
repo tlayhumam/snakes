@@ -56,7 +56,15 @@ export class LocalSnakePrediction {
   private sampledAt = -Infinity;
   private enabled = false;
   private terminal = false;
+  private arena: { minX: number; minY: number; maxX: number; maxY: number } | null = null;
   private result: PredictedSnake = { x: 0, y: 0, angle: 0, points: [], active: true, stalled: false };
+
+  /** Match-scoped bounds; configure after reset once the server starts the round. */
+  setArena(width: number, height: number, margin = 10): void {
+    this.arena = Number.isFinite(width) && Number.isFinite(height) && Number.isFinite(margin) &&
+      margin >= 0 && width > margin * 2 && height > margin * 2
+      ? { minX: margin, minY: margin, maxX: width - margin, maxY: height - margin } : null;
+  }
 
   reset(): void {
     this.identity = "";
@@ -68,6 +76,7 @@ export class LocalSnakePrediction {
     this.sampledAt = -Infinity;
     this.enabled = false;
     this.terminal = false;
+    this.arena = null;
   }
 
   recordInput(input: PredictionInput): void {
@@ -89,7 +98,7 @@ export class LocalSnakePrediction {
     const ack = snake.last_input_sequence;
     if (snake.id === this.identity && snake.alive && snake.cashout_remaining_seconds == null &&
       ack !== undefined && ack < this.acknowledged) return;
-    if (snake.id !== this.identity) this.reset();
+    if (this.identity && snake.id !== this.identity) this.reset();
     this.identity = snake.id;
     if (!snake.alive || snake.cashout_remaining_seconds != null ||
       !Number.isFinite(snake.x) || !Number.isFinite(snake.y) || !Number.isFinite(snake.angle) ||
@@ -156,7 +165,22 @@ export class LocalSnakePrediction {
     }
     this.compute(now);
     const decay = Math.exp(-Math.max(0, Math.min(now, this.baseAt + horizonMs) - this.correctedAt) / correctionMs);
-    const correctionX = this.correctionX * decay, correctionY = this.correctionY * decay;
+    let correctionX = this.correctionX * decay, correctionY = this.correctionY * decay;
+    const arena = this.arena;
+    if (arena && (correctionX || correctionY)) {
+      // Reconciliation translates the whole drawn trail. Keep that translation
+      // within the same wall bounds, including an older bend near an edge.
+      let scale = 1;
+      for (const point of this.result.points) {
+        if (correctionX > 0) scale = Math.min(scale, (arena.maxX - point[0]) / correctionX);
+        else if (correctionX < 0) scale = Math.min(scale, (arena.minX - point[0]) / correctionX);
+        if (correctionY > 0) scale = Math.min(scale, (arena.maxY - point[1]) / correctionY);
+        else if (correctionY < 0) scale = Math.min(scale, (arena.minY - point[1]) / correctionY);
+      }
+      scale = Math.max(0, Math.min(1, scale));
+      correctionX *= scale;
+      correctionY *= scale;
+    }
     this.result.x += correctionX;
     this.result.y += correctionY;
     for (const point of this.result.points) { point[0] += correctionX; point[1] += correctionY; }
@@ -182,8 +206,24 @@ export class LocalSnakePrediction {
       const next = Math.min(end, time + 16, this.inputs[command]?.at ?? Infinity, previewAngle !== null ? previewAt : Infinity);
       if (next <= time) break;
       const distance = this.speed * (next - time) / 1000;
-      x += Math.cos(angle) * distance;
-      y += Math.sin(angle) * distance;
+      let dx = Math.cos(angle) * distance, dy = Math.sin(angle) * distance;
+      // Exact tangent headings can have tiny nonzero trig components. They
+      // must remain steerable along a wall instead of looking outward.
+      if (Math.abs(dx) < 1e-9) dx = 0;
+      if (Math.abs(dy) < 1e-9) dy = 0;
+      const arena = this.arena;
+      let step = 1;
+      if (arena) {
+        if (dx > 0) step = Math.min(step, (arena.maxX - x) / dx);
+        else if (dx < 0) step = Math.min(step, (arena.minX - x) / dx);
+        if (dy > 0) step = Math.min(step, (arena.maxY - y) / dy);
+        else if (dy < 0) step = Math.min(step, (arena.minY - y) / dy);
+        step = Math.max(0, Math.min(1, step));
+      }
+      x += dx * step;
+      y += dy * step;
+      // A speculative segment ends at its first wall contact. Remaining time
+      // still advances, so a later input can turn inward without diagonal sliding.
       const point = this.spine[count];
       point[0] = x; point[1] = y;
       count++;
