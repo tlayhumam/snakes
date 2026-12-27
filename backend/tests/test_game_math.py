@@ -1,5 +1,7 @@
 import math
 
+import pytest
+
 from app.game import (
     ARENA_HEIGHT, ARENA_WIDTH, BASE_SPEED, BODY_COLLISION_GRACE_SECONDS, BOOST_SPEED,
     SPAWN_COLUMNS, SPAWN_ROWS, WALL_MARGIN, GameRoom, Pickup,
@@ -110,3 +112,48 @@ def test_collecting_stars_builds_at_risk_score_and_coin_inventory():
     assert snake.collected_stars == 1
     assert snake.collected_snk_coins == 1
     assert room.pickups == {}
+
+
+def test_snapshot_acknowledges_only_accepted_monotonic_steering_without_changing_position():
+    room = GameRoom("prediction", 1)
+    room.state = "running"
+    snake = room._new_snake("human", "Player", "user")
+    room.snakes[snake.id] = snake
+    origin, trail = (snake.x, snake.y), list(snake.body)
+    assert room._snake_snapshot(snake, 10)["last_input_sequence"] == 0
+    room.input(snake.id, math.pi / 2, 4)
+    assert room._snake_snapshot(snake, 10)["last_input_sequence"] == 4
+    assert snake.angle == math.pi / 2
+    for angle, sequence in ((0, 4), (0, 3), (0, 0), (0, -1), (math.nan, 5), (math.inf, 6), (-math.inf, 7)):
+        room.input(snake.id, angle, sequence)
+        assert room._snake_snapshot(snake, 10)["last_input_sequence"] == 4
+        assert snake.angle == math.pi / 2
+    room.input(snake.id, math.pi, 8)
+    assert room._snake_snapshot(snake, 10)["last_input_sequence"] == 8
+    assert (snake.x, snake.y) == origin and snake.body == trail
+
+
+@pytest.mark.parametrize("blocked", ("bot", "dead", "cashout", "not_running"))
+def test_ineligible_steering_does_not_advance_the_snapshot_acknowledgement(blocked):
+    room = GameRoom("prediction", 1)
+    room.state = "running"
+    snake = room._new_snake("human", "Player", "user")
+    room.snakes[snake.id] = snake
+    room.input(snake.id, .5, 2)
+    if blocked == "bot": snake.is_bot = True
+    if blocked == "dead": snake.alive = False
+    if blocked == "cashout": snake.cashout_deadline = 20
+    if blocked == "not_running": room.state = "complete"
+    room.input(snake.id, 1.5, 99)
+    assert snake.last_sequence == 2 and snake.angle == .5
+    assert room._snake_snapshot(snake, 10)["last_input_sequence"] == (0 if blocked == "bot" else 2)
+
+
+def test_snapshot_speed_tracks_the_authoritative_boost_deadline():
+    room = GameRoom("prediction", 1)
+    snake = room._new_snake("human", "Player", "user")
+    assert room._snake_snapshot(snake, 10)["speed"] == BASE_SPEED
+    snake.speed_active_until = 15
+    assert room._snake_snapshot(snake, 14.999)["speed"] == BOOST_SPEED
+    assert room._snake_snapshot(snake, 15)["speed"] == BASE_SPEED
+    assert room._snake_snapshot(snake, 15.001)["speed"] == BASE_SPEED

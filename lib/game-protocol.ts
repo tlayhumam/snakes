@@ -14,6 +14,8 @@ export type ArenaSnake = {
   y: number;
   size: number;
   angle: number;
+  last_input_sequence?: number;
+  speed?: number;
   color: string;
   accent: string;
   pattern: Pattern;
@@ -94,6 +96,7 @@ export type Queue = {
   starts_in: number | null;
 };
 export type ArenaEvent = Queue | Snapshot | RoundResult | CashoutOutcome
+  | { type: "pong"; at: number }
   | { type: "match.start"; round_id?: string; participant_id: string; duration: number; arena_width: number; arena_height: number; players: number; human_players: number; bot_players: number; power_prices_micros?: PowerPrices; cash_star_rewards?: boolean; balance_micros?: number; bonus_balance_micros?: number; body_collision_grace_seconds?: number; snake_designs?: Record<string, SnakeDesign> }
   | { type: "elimination"; victim_id: string; victim_name: string; killer_id: string | null; killer_name: string | null; reason: string }
   | { type: "power.activated"; code: Power; request_id: string; consumed: boolean; price_micros: number; balance_micros: number | null; bonus_balance_micros?: number | null }

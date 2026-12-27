@@ -113,7 +113,19 @@ export function ReleaseVoice({ binding, waiting }: { binding: VoiceBinding; wait
   const microphoneLabel = !connected ? "إعدادات الميكروفون والانضمام للصوت" : pushToTalk ? "اضغط مطولاً للتحدث" : voice.microphone ? "إيقاف الميكروفون" : "تشغيل الميكروفون";
   const speakerLabel = !connected ? "الانضمام للاستماع إلى اللاعبين" : voice.playbackBlocked ? "اضغط لتشغيل صوت اللاعبين" : voice.listening ? "كتم صوت اللاعبين" : "الاستماع إلى اللاعبين";
 
-  return <div ref={host} className="rel-voice" data-waiting={waiting} dir="rtl" onKeyDown={event => event.stopPropagation()}>
+  return <div ref={host} className="rel-voice" data-waiting={waiting} dir="rtl" onKeyDown={event => {
+    if (event.key === "Escape") {
+      setOpen(false);
+      event.stopPropagation();
+      return;
+    }
+    const target = event.target;
+    const editing = target instanceof HTMLElement && (target.matches("input,textarea,select") || target.isContentEditable);
+    const inPanel = target instanceof HTMLElement && target.closest(".rel-voice-panel");
+    // Toolbar focus must not trap steering. Form/navigation keys stay local to
+    // the popover, and Space/Enter activate voice buttons without buying boost.
+    if (editing || event.defaultPrevented || event.code === "Space" || event.code === "Enter" || (inPanel && event.code !== "KeyV")) event.stopPropagation();
+  }}>
     <div className="rel-voice-controls" role="group" aria-label="المحادثة الصوتية">
       <button type="button" className="rel-voice-control" aria-label={microphoneLabel} title={microphoneLabel} aria-pressed={voice.microphone} aria-busy={voice.microphonePending}
         disabled={joining || (!pushToTalk && voice.microphonePending)} data-hold={pushToTalk} aria-keyshortcuts={pushToTalk ? "V" : undefined}

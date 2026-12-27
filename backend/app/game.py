@@ -865,6 +865,8 @@ class GameRoom:
         return {
             "id": snake.id, "name": snake.name, "x": round(snake.x, 2), "y": round(snake.y, 2),
             "angle": round(snake.angle, 4), "body": [[round(x, 1), round(y, 1)] for x, y in samples],
+            "last_input_sequence": 0 if snake.is_bot else snake.last_sequence,
+            "speed": BOOST_SPEED if snake.speed_active_until > now else BASE_SPEED,
             "size": self._snake_size(snake), "segments": len(snake.body),
             "color": snake.color, "accent": snake.accent, "pattern": snake.pattern,
             "alive": snake.alive, "is_bot": snake.is_bot, "kills": snake.kills,

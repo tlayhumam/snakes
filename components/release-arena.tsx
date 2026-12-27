@@ -8,6 +8,7 @@ import {
   drawArenaBoostTrail, drawArenaMinimap, drawArenaPickup, drawArenaSnake, paintArenaFloor,
 } from "@/lib/arena-art";
 import { readArenaPreferences } from "@/lib/arena-preferences";
+import { LocalSnakePrediction } from "@/lib/arena-prediction";
 import { arenaPlayerCounts, opponentLabels, playerPayoutExplanation, queuedPlayerCounts, roundFinancialSummary, roundOutcome } from "@/lib/arena-labels";
 import { vibrateOnCrash } from "@/lib/crash-vibration";
 import { arenaSound, readAudioPreferences, setArenaMusic, unlockArenaAudio } from "@/lib/release-audio";
@@ -25,6 +26,7 @@ type RenderState = {
   frames: Array<{ snapshot: Snapshot; at: number; receivedAt: number }>;
   streamOffset: number;
   playerId: string;
+  playerDead: boolean;
   designs: Record<string, SnakeDesign>;
   width: number;
   height: number;
@@ -44,7 +46,7 @@ const notificationTime = 3_000;
 const playbackDelay = 135;
 
 function frameState(): RenderState {
-  return { frames: [], streamOffset: 0, playerId: "", designs: {}, width: 0, height: 0, effects: [] };
+  return { frames: [], streamOffset: 0, playerId: "", playerDead: false, designs: {}, width: 0, height: 0, effects: [] };
 }
 
 function receiveSnapshot(scene: RenderState, snapshot: Snapshot, receivedAt: number) {
@@ -181,6 +183,7 @@ function pickupSprite(color: string, playCredit = false) {
 export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mode?: BalanceMode; onHome: () => void }) {
   const live = mode === "live";
   const [preferences] = useState(readArenaPreferences);
+  const [prediction] = useState(() => new LocalSnakePrediction());
   const [phase, setPhase] = useState<Phase>("connecting");
   const [attempt, setAttempt] = useState(0);
   const [queue, setQueue] = useState<Queue | null>(null);
@@ -219,6 +222,8 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
   const sceneRef = useRef<RenderState>(frameState());
   const pendingRef = useRef(new Map<Power, string>());
   const angleRef = useRef<number | null>(null);
+  const sendSteeringRef = useRef<(() => void) | null>(null);
+  const roundTripRef = useRef(0);
   const steeringPointer = useRef<SteeringGesture | null>(null);
   const keyboardBoost = useRef<string | null>(null);
   const heldArrows = useRef(new Set<string>());
@@ -246,7 +251,11 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
     let failure = false;
     let playing = false;
     let lastAngle: number | null = null;
+    let lastInputAt = -Infinity;
+    let lastPingAt: number | null = null;
     let sequence = 0;
+    prediction.reset();
+    roundTripRef.current = 0;
     sceneRef.current = frameState();
     pendingRef.current.clear();
     cashoutRequestRef.current = null;
@@ -258,13 +267,25 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
     const socket = releaseSocket(tier);
     socketRef.current = socket;
     // Keep steering independent of canvas rendering and number turns for this connection.
-    const steeringTimer = setInterval(() => {
+    const sendSteering = () => {
       const angle = angleRef.current;
+      const now = performance.now();
       if (!playing || finished || failure || angle === null || angle === lastAngle ||
-        socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 0) return;
+        now - lastInputAt < 25 || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 0) return;
       socket.send(JSON.stringify({ type: "input", angle, sequence: ++sequence }));
+      prediction.recordInput({ sequence, angle, at: now });
       lastAngle = angle;
-    }, 35);
+      lastInputAt = now;
+    };
+    sendSteeringRef.current = sendSteering;
+    const steeringTimer = setInterval(sendSteering, 35);
+    const ping = () => {
+      if (finished || failure || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 0) return;
+      lastPingAt = performance.now();
+      socket.send(JSON.stringify({ type: "ping", at: lastPingAt }));
+    };
+    socket.onopen = ping;
+    const pingTimer = setInterval(ping, 2_000);
     const reportFailure = (message: string) => {
       if (disposed || finished || failure) return;
       failure = true;
@@ -286,6 +307,14 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
       clearTimeout(openTimeout);
       const scene = sceneRef.current;
       switch (payload.type) {
+        case "pong": {
+          if (payload.at !== lastPingAt) break;
+          const sample = performance.now() - payload.at;
+          if (sample >= 0 && sample <= 10_000) {
+            roundTripRef.current = roundTripRef.current ? roundTripRef.current * .7 + sample * .3 : sample;
+          }
+          break;
+        }
         case "queue.status":
           scene.playerId = payload.participant_id;
           setQueue(payload);
@@ -300,6 +329,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
           break;
         case "match.start":
           playing = true;
+          prediction.reset();
           scene.playerId = payload.participant_id;
           if (payload.round_id) setVoiceBinding(current => current?.round_id === payload.round_id && current?.participant_id === payload.participant_id ? current : { round_id: payload.round_id!, participant_id: payload.participant_id });
           scene.width = payload.arena_width;
@@ -322,6 +352,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
           const player = payload.snakes.find(snake => snake.id === scene.playerId);
           const previous = scene.frames.at(-1)?.snapshot;
           const startsAt = receiveSnapshot(scene, payload, now);
+          if (player) prediction.receive(player, now, roundTripRef.current);
           if (previous?.pickups.length && player?.alive) {
             const remainingPickups = new Set(payload.pickups.map(pickup => pickup.id));
             for (const pickup of previous.pickups) {
@@ -337,7 +368,11 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
           setCollectionRemaining(payload.collection_remaining_seconds ?? null);
           setCashoutAvailable(payload.cashout_available === true);
           if (player) {
-            if (!player.alive) setDead(true);
+            if (!player.alive) {
+              scene.playerDead = true;
+              if (cashoutBadgeRef.current) cashoutBadgeRef.current.style.visibility = "hidden";
+              setDead(true);
+            }
             setCashoutValue(player.alive ? player.cashout_value_micros ?? null : null);
             setCashoutBonus(player.alive ? player.bonus_round_score_micros ?? 0 : 0);
             if (player.cashout_remaining_seconds != null) {
@@ -352,6 +387,9 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
         }
         case "elimination":
           if (payload.victim_id === scene.playerId) {
+            scene.playerDead = true;
+            prediction.reset();
+            if (cashoutBadgeRef.current) cashoutBadgeRef.current.style.visibility = "hidden";
             setDead(true);
             if (!cashoutRequestRef.current) {
               announce(payload.reason === "wall" ? "اصطدمت بحافة الساحة" : "أُقصيت من الجولة. يمكنك مواصلة المشاهدة.", true);
@@ -377,6 +415,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
         }
         case "cashout.started":
           if (payload.request_id !== cashoutRequestRef.current) break;
+          prediction.reset();
           setCashoutPending(false);
           setCashoutRemaining(Math.ceil(payload.remaining_seconds));
           break;
@@ -428,12 +467,15 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
       disposed = true;
       clearTimeout(openTimeout);
       clearInterval(steeringTimer);
+      clearInterval(pingTimer);
+      if (sendSteeringRef.current === sendSteering) sendSteeringRef.current = null;
+      prediction.reset();
       if (noticeTimer.current) clearTimeout(noticeTimer.current);
       socket.close();
       socketRef.current = null;
       setArenaMusic(null);
     };
-  }, [announce, attempt, tier]);
+  }, [announce, attempt, prediction, tier]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -555,11 +597,12 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
         snakes = prepareSnakes(state, before, scene.playerId);
         player = state.snakes.find(snake => snake.id === scene.playerId);
         anchor = snakes.find(snake => snake.current.id === scene.playerId) ?? snakes[0];
-        if (cashoutBadge) cashoutBadge.style.visibility = player?.alive && player.cashout_value_micros != null ? "visible" : "hidden";
+        if (cashoutBadge) cashoutBadge.style.visibility = !scene.playerDead && player?.alive && player.cashout_value_micros != null ? "visible" : "hidden";
       }
       const amount = prior ? Math.max(0, Math.min(1, (playAt - prior.at) / (current.at - prior.at))) : 1;
-      const focusX = anchor ? interpolate(anchor.previous?.x ?? anchor.current.x, anchor.current.x, amount) : player?.x ?? scene.width / 2;
-      const focusY = anchor ? interpolate(anchor.previous?.y ?? anchor.current.y, anchor.current.y, amount) : player?.y ?? scene.height / 2;
+      const predicted = scene.playerDead || cashoutRequestRef.current ? null : prediction.sample(now, angleRef.current ?? undefined);
+      const focusX = predicted?.active ? predicted.x : anchor ? interpolate(anchor.previous?.x ?? anchor.current.x, anchor.current.x, amount) : player?.x ?? scene.width / 2;
+      const focusY = predicted?.active ? predicted.y : anchor ? interpolate(anchor.previous?.y ?? anchor.current.y, anchor.current.y, amount) : player?.y ?? scene.height / 2;
       const wideView = player?.powers.camera;
       const targetZoom = Math.max(wideView ? .34 : .42, Math.min(1.48, height / (wideView ? 885 : 680)));
       const dt = Math.min(100, now - (lastFrameAt || now));
@@ -621,6 +664,8 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
       }
 
       for (const { current: snake, previous: old, points, bounds } of snakes) {
+        const isPlayer = snake.id === scene.playerId;
+        if (isPlayer && scene.playerDead) continue;
         if (bounds.right < left - 50 || bounds.left > right + 50 || bounds.bottom < top - 50 || bounds.top > bottom + 50) continue;
         const offset = (old?.body.length ?? 0) - snake.body.length;
         for (let i = 0; i < points.length; i++) {
@@ -629,7 +674,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
           points[i][0] = interpolate(previous?.[0] ?? x, x, amount);
           points[i][1] = interpolate(previous?.[1] ?? y, y, amount);
         }
-        const isPlayer = snake.id === scene.playerId;
+        const drawnPoints = isPlayer && predicted?.active ? predicted.points : points;
         const design = scene.designs[snake.id];
         const artKey = design ? snake.id : [snake.color, snake.accent, snake.pattern].join("/");
         let artVariant = art.get(artKey);
@@ -638,12 +683,12 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
           art.set(artKey, artVariant);
         }
         const size = interpolate(old?.size ?? snake.size, snake.size, amount);
-        if (snake.powers.speed) drawArenaBoostTrail(context, points, now / 16.67, size);
+        if (snake.powers.speed) drawArenaBoostTrail(context, drawnPoints, now / 16.67, size);
         const priorAngle = old?.angle ?? snake.angle;
         const turn = Math.atan2(Math.sin(snake.angle - priorAngle), Math.cos(snake.angle - priorAngle));
-        drawArenaSnake(context, points, artVariant, size, isPlayer, priorAngle + turn * amount);
+        drawArenaSnake(context, drawnPoints, artVariant, size, isPlayer, isPlayer && predicted?.active ? predicted.angle : priorAngle + turn * amount);
 
-        const [headX, headY] = points[points.length - 1];
+        const [headX, headY] = drawnPoints[drawnPoints.length - 1];
         const headScreenX = (headX - left) * zoom;
         const badgeEdge = (headY - top - snake.size * 1.75) * zoom;
         if (isPlayer && cashoutBadge) {
@@ -675,7 +720,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
       observer.disconnect();
       face.onload = null;
     };
-  }, [phase, preferences]);
+  }, [phase, prediction, preferences]);
 
   const controlsLocked = dead || cashoutPending || cashoutRemaining !== null;
 
@@ -684,6 +729,7 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
     const requestId = crypto.randomUUID();
     if (!transmit({ type: "cashout.request", request_id: requestId })) return;
     cashoutRequestRef.current = requestId;
+    prediction.reset();
     angleRef.current = null;
     heldArrows.current.clear();
     keyboardBoost.current = null;
@@ -713,7 +759,10 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
     const updateAngle = () => {
       let x = 0, y = 0;
       held.forEach(key => { x += arenaKeys[key][0]; y += arenaKeys[key][1]; });
-      if (x || y) angleRef.current = Math.atan2(y, x);
+      if (x || y) {
+        angleRef.current = Math.atan2(y, x);
+        sendSteeringRef.current?.();
+      }
     };
     const down = (event: KeyboardEvent) => {
       if (event.target instanceof HTMLElement && (event.target.matches("input,textarea,select") || event.target.isContentEditable)) return;
@@ -787,7 +836,10 @@ export function ReleaseArena({ tier, mode = "demo", onHome }: { tier: number; mo
     if (knobRef.current) {
       knobRef.current.style.transform = `translate3d(calc(-50% + ${x * scale}px), calc(-50% + ${y * scale}px), 0)`;
     }
-    if (magnitude > 5) angleRef.current = Math.atan2(y, x);
+    if (magnitude > 5) {
+      angleRef.current = Math.atan2(y, x);
+      sendSteeringRef.current?.();
+    }
   };
 
   const stopSteering = (event: React.PointerEvent<HTMLDivElement>) => {
